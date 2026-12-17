@@ -1,7 +1,7 @@
-name: AWS permissions probe
+name: AWS stack events
 on: { workflow_dispatch: {} }
 jobs:
-  probe:
+  events:
     runs-on: ubuntu-latest
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
@@ -10,14 +10,6 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ap-southeast-2
       - run: |
-          t() { if out=$(eval "$2" 2>&1); then echo "ALLOW $1"; else echo "DENY  $1 :: $(echo "$out" | grep -oE '(explicit deny|not authorized|AccessDenied|Unrecognized|error)[^.]*' | head -1)"; fi; }
-          export AWS_DEFAULT_REGION=ap-southeast-2
-          for b in $(aws s3api list-buckets --query "Buckets[?starts_with(Name,'nama-rail-probe-')].Name" --output text); do aws s3api delete-bucket --bucket $b && echo "deleted test bucket $b"; done
-          t lambda-get-account "aws lambda get-account-settings"
-          t lambda-create "aws lambda create-function --function-name nama-probe --runtime nodejs22.x --handler i.h --role arn:aws:iam::379454270135:role/none --zip-file fileb://<(echo) --dry-run 2>&1 || true; aws lambda create-function --function-name nama-probe --runtime nodejs22.x --handler i.h --role arn:aws:iam::379454270135:role/none --zip-file fileb://<(printf x)"
-          t ec2 "aws ec2 describe-instances --max-items 1"
-          t ec2-dry-run "aws ec2 run-instances --dry-run --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 --instance-type t3.micro 2>&1 | grep -q DryRunOperation"
-          t lightsail "aws lightsail get-instances"
-          t ecs "aws ecs list-clusters"
-          t apprunner "aws apprunner list-services"
-          t amplify-create "aws amplify create-app --name nama-probe --query app.appId --output text > /tmp/appid && aws amplify delete-app --app-id $(cat /tmp/appid) >/dev/null"
+          aws cloudformation describe-stack-events --stack-name nama-rail --query "StackEvents[?contains(ResourceStatus,'FAILED')].[LogicalResourceId,ResourceStatusReason]" --output text | head -12 || true
+          st=$(aws cloudformation describe-stacks --stack-name nama-rail --query Stacks[0].StackStatus --output text 2>/dev/null || true); echo "status: $st"
+          if [ "$st" = ROLLBACK_COMPLETE ]; then aws cloudformation delete-stack --stack-name nama-rail && aws cloudformation wait stack-delete-complete --stack-name nama-rail && echo "deleted failed stack"; fi
