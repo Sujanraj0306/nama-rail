@@ -38,14 +38,28 @@ jobs:
       - uses: aws-actions/setup-sam@v2
         with: { use-installer: true }
       - name: Deploy backend and hosting
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          WA_TOKEN: ${{ secrets.WA_TOKEN }}
+          WA_PHONE_ID: ${{ secrets.WA_PHONE_ID }}
+          WA_NUMBER: ${{ secrets.WA_NUMBER }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'anthropic' }}
         run: |
+          # VAPID keys for web push: generated once, kept in SSM
+          if ! aws ssm get-parameter --name /nama-rail/vapid >/dev/null 2>&1; then
+            aws ssm put-parameter --name /nama-rail/vapid --type SecureString --value "$(npx --yes web-push generate-vapid-keys --json)" >/dev/null
+          fi
+          V=$(aws ssm get-parameter --name /nama-rail/vapid --with-decryption --query Parameter.Value --output text)
+          PUB=$(echo "$V" | jq -r .publicKey); PRIV=$(echo "$V" | jq -r .privateKey)
+          P=("VapidPublic=$PUB" "VapidPrivate=$PRIV" "LlmProvider=$LLM_PROVIDER")
+          [ -n "$ANTHROPIC_API_KEY" ] && P+=("AnthropicKey=$ANTHROPIC_API_KEY")
+          [ -n "$RAPIDAPI_KEY" ] && P+=("RapidApiKey=$RAPIDAPI_KEY")
+          [ -n "$WA_TOKEN" ] && P+=("WaToken=$WA_TOKEN")
+          [ -n "$WA_PHONE_ID" ] && P+=("WaPhoneId=$WA_PHONE_ID")
+          [ -n "$WA_NUMBER" ] && P+=("WaNumber=$WA_NUMBER")
           sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capabilities CAPABILITY_IAM \
-            --no-fail-on-empty-changeset --no-confirm-changeset \
-            --parameter-overrides \
-              AnthropicKey='${{ secrets.ANTHROPIC_API_KEY }}' RapidApiKey='${{ secrets.RAPIDAPI_KEY }}' \
-              VapidPublic='${{ secrets.VAPID_PUBLIC }}' VapidPrivate='${{ secrets.VAPID_PRIVATE }}' \
-              WaToken='${{ secrets.WA_TOKEN }}' WaPhoneId='${{ secrets.WA_PHONE_ID }}' WaNumber='${{ secrets.WA_NUMBER }}' \
-              LlmProvider='${{ vars.LLM_PROVIDER || 'anthropic' }}'
+            --no-fail-on-empty-changeset --no-confirm-changeset --parameter-overrides "${P[@]}"
       - name: Upload web app
         run: |
           out() { aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
