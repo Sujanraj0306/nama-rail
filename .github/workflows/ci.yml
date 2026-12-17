@@ -25,7 +25,7 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    env: { AWS_REGION: us-east-1, STACK: nama-rail }
+    env: { AWS_REGION: ap-southeast-2, STACK: nama-rail }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -34,38 +34,35 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: us-east-1
-      - uses: aws-actions/setup-sam@v2
-        with: { use-installer: true }
-      - name: Deploy backend and hosting
+          aws-region: ap-southeast-2
+      - name: Upload app bundle
+        run: |
+          ACC=$(aws sts get-caller-identity --query Account --output text)
+          B=nama-rail-app-$ACC-apse2; echo "BUCKET=$B" >> $GITHUB_ENV
+          aws s3api head-bucket --bucket $B 2>/dev/null || { aws s3api create-bucket --bucket $B --create-bucket-configuration LocationConstraint=$AWS_REGION; aws s3api put-public-access-block --bucket $B --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true; }
+          mkdir -p bundle/server bundle/web && cp backend/dist/server/index.mjs bundle/server/ && cp -r apps/web/dist/. bundle/web/
+          tar czf app.tgz -C bundle . && aws s3 cp app.tgz s3://$B/app.tgz --quiet
+      - name: Deploy stack (EC2 + DynamoDB + CloudFront)
+        run: |
+          aws cloudformation deploy --template-file template-ec2.yaml --stack-name $STACK --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --parameter-overrides BundleBucket=$BUCKET
+          echo "APP_URL=$(aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='AppUrl'].OutputValue" --output text)" >> $GITHUB_ENV
+      - name: Upload runtime settings
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           WA_TOKEN: ${{ secrets.WA_TOKEN }}
-          WA_PHONE_ID: ${{ secrets.WA_PHONE_ID }}
-          WA_NUMBER: ${{ secrets.WA_NUMBER }}
-          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'anthropic' }}
+          WA_PHONE_ID: ${{ secrets.WA_PHONE_ID || '1590480854138212' }}
+          WA_NUMBER: ${{ secrets.WA_NUMBER || '+15556465795' }}
         run: |
-          P=("LlmProvider=$LLM_PROVIDER")
-          [ -n "$ANTHROPIC_API_KEY" ] && P+=("AnthropicKey=$ANTHROPIC_API_KEY")
-          [ -n "$RAPIDAPI_KEY" ] && P+=("RapidApiKey=$RAPIDAPI_KEY")
-          [ -n "$WA_TOKEN" ] && P+=("WaToken=$WA_TOKEN")
-          [ -n "$WA_PHONE_ID" ] && P+=("WaPhoneId=$WA_PHONE_ID")
-          [ -n "$WA_NUMBER" ] && P+=("WaNumber=$WA_NUMBER")
-          sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capabilities CAPABILITY_IAM \
-            --no-fail-on-empty-changeset --no-confirm-changeset --parameter-overrides "${P[@]}"
-      - name: Upload web app
-        run: |
-          out() { aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
-          aws s3 sync apps/web/dist "s3://$(out WebBucketName)" --delete --cache-control "public,max-age=31536000,immutable" --exclude index.html --exclude sw.js --exclude manifest.webmanifest
-          aws s3 cp apps/web/dist/index.html "s3://$(out WebBucketName)/index.html" --cache-control no-cache
-          for f in sw.js manifest.webmanifest; do [ -f apps/web/dist/$f ] && aws s3 cp apps/web/dist/$f "s3://$(out WebBucketName)/$f" --cache-control no-cache; done
-          aws cloudfront create-invalidation --distribution-id "$(out DistributionId)" --paths "/index.html" "/sw.js" > /dev/null
-          echo "APP_URL=$(out AppUrl)" >> $GITHUB_ENV
+          {
+            echo "APP_URL=$APP_URL"; echo "LLM_PROVIDER=${{ vars.LLM_PROVIDER || 'anthropic' }}"
+            for k in ANTHROPIC_API_KEY RAPIDAPI_KEY WA_TOKEN WA_PHONE_ID WA_NUMBER; do [ -n "${!k}" ] && echo "$k=${!k}"; done
+            echo "WA_VERIFY=nama-rail-verify"
+          } > env
+          aws s3 cp env s3://$BUCKET/env --sse AES256 --quiet && rm env
       - name: Smoke test the live app
         run: |
-          sleep 20
-          curl -fsS "$APP_URL/api/health"
+          for i in $(seq 1 40); do curl -fsS "$APP_URL/api/health" && break; sleep 15; done
           TOKEN=$(curl -fsS -X POST "$APP_URL/api/trips" -H 'content-type: application/json' -d '{"demo":true}' | jq -r .token)
           curl -fsS "$APP_URL/api/trips/$TOKEN" | jq -e '.legs | length == 2'
-          echo "Live: $APP_URL  demo: $APP_URL/t/$TOKEN" >> $GITHUB_STEP_SUMMARY
+          echo "Live: $APP_URL  demo: $APP_URL/t/$TOKEN  WhatsApp webhook: $APP_URL/api/whatsapp" | tee -a $GITHUB_STEP_SUMMARY

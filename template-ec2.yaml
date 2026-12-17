@@ -1,0 +1,135 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Nama Rail on EC2 + DynamoDB + CloudFront (used while Lambda is unavailable on the account)
+
+Parameters:
+  BundleBucket: { Type: String }
+  LatestAmi: { Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>', Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 }
+  InstanceType: { Type: String, Default: t3.micro }
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: nama-rail
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }, { AttributeName: sk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }, { AttributeName: sk, KeyType: RANGE }]
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: nama-rail
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'dynamodb:DescribeTable'], Resource: !GetAtt Table.Arn }
+              - { Effect: Allow, Action: ['s3:GetObject'], Resource: !Sub 'arn:aws:s3:::${BundleBucket}/*' }
+              - { Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }
+
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref Role] }
+
+  Sg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Nama Rail web (HTTP from CloudFront)
+      SecurityGroupIngress: [{ IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }]
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmi
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref Profile
+      SecurityGroupIds: [!GetAtt Sg.GroupId]
+      Tags: [{ Key: Name, Value: nama-rail }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -e
+          dnf install -y nodejs22 || dnf install -y nodejs
+          NODE=$(command -v node22 || command -v node)
+          mkdir -p /opt/nama
+          cat > /opt/nama/update.sh <<'EOS'
+          #!/bin/bash
+          # Pull a new app bundle or env file from S3 when they change, then restart.
+          cd /opt/nama
+          B=${BundleBucket}
+          NEW=$(aws s3api head-object --bucket $B --key app.tgz --query ETag --output text 2>/dev/null)$(aws s3api head-object --bucket $B --key env --query ETag --output text 2>/dev/null)
+          [ "$NEW" = "$(cat .etag 2>/dev/null)" ] && exit 0
+          aws s3 cp s3://$B/app.tgz app.tgz --quiet && rm -rf app && mkdir app && tar xzf app.tgz -C app
+          aws s3 cp s3://$B/env env --quiet || touch env
+          echo "$NEW" > .etag
+          systemctl restart nama
+          EOS
+          chmod +x /opt/nama/update.sh
+          cat > /etc/systemd/system/nama.service <<EOS
+          [Unit]
+          Description=Nama Rail
+          After=network-online.target
+          [Service]
+          WorkingDirectory=/opt/nama/app
+          EnvironmentFile=-/opt/nama/env
+          Environment=PORT=80 TABLE=nama-rail AWS_REGION=${AWS::Region} WEB_DIR=/opt/nama/app/web NODE_ENV=production
+          ExecStart=$NODE /opt/nama/app/server/index.mjs
+          Restart=always
+          RestartSec=3
+          [Install]
+          WantedBy=multi-user.target
+          EOS
+          cat > /etc/systemd/system/nama-update.service <<EOS
+          [Service]
+          Type=oneshot
+          ExecStart=/opt/nama/update.sh
+          EOS
+          cat > /etc/systemd/system/nama-update.timer <<EOS
+          [Timer]
+          OnBootSec=20
+          OnUnitActiveSec=60
+          [Install]
+          WantedBy=timers.target
+          EOS
+          systemctl daemon-reload
+          systemctl enable nama
+          systemctl enable --now nama-update.timer
+          /opt/nama/update.sh || true
+
+  Cdn:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        HttpVersion: http2and3
+        Origins:
+          - Id: app
+            DomainName: !GetAtt Server.PublicDnsName
+            CustomOriginConfig: { OriginProtocolPolicy: http-only, HTTPPort: 80 }
+        DefaultCacheBehavior:
+          TargetOriginId: app
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # CachingOptimized
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: app
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+          - PathPattern: /index.html
+            TargetOriginId: app
+            ViewerProtocolPolicy: redirect-to-https
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          - PathPattern: /sw.js
+            TargetOriginId: app
+            ViewerProtocolPolicy: redirect-to-https
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+
+Outputs:
+  AppUrl: { Value: !Sub 'https://${Cdn.DomainName}' }
+  ServerDns: { Value: !GetAtt Server.PublicDnsName }
