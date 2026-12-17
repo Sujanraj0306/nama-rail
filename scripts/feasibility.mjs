@@ -35,7 +35,7 @@ await probe('Claude (Anthropic API)', async () => {
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY ?? '', 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model: 'claude-haiku-4-5', max_tokens: 5, messages: [{ role: 'user', content: 'ok' }] }) });
   return { ok: r.status === 200, note: `${r.status}` };
 });
-for (const [name, cmd] of [['AWS credentials', 'aws sts get-caller-identity --query Account --output text'], ['Bedrock Claude models in Mumbai', "aws bedrock list-foundation-models --region ap-south-1 --by-provider anthropic --query 'length(modelSummaries)'"]])
+for (const [name, cmd] of [['AWS credentials', 'aws sts get-caller-identity --query Account --output text'], ['Bedrock Claude models (us-east-1)', "aws bedrock list-foundation-models --region us-east-1 --by-provider anthropic --query 'length(modelSummaries)'"]])
   await probe(name, async () => { const out = execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); return { ok: !!out, note: name.startsWith('AWS') ? 'account ok' : `${out} models` }; });
 
 console.log('| Check | Result | Detail | Time |\n| --- | --- | --- | --- |');

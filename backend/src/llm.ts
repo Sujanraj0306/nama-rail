@@ -7,7 +7,7 @@ import { ConnectionResult, istTime } from '@nama/engine';
 
 const PROVIDER = process.env.LLM_PROVIDER ?? 'anthropic'; // 'anthropic' | 'bedrock' | 'off'
 const MODEL = process.env.LLM_MODEL ?? 'claude-haiku-4-5';
-const BEDROCK_MODEL = process.env.BEDROCK_MODEL ?? 'apac.anthropic.claude-haiku-4-5-20251001-v1:0';
+const BEDROCK_MODEL = process.env.BEDROCK_MODEL ?? 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 const cache = new Map<string, string>();
 
 export async function ask(system: string, user: string, maxTokens = 200): Promise<string | null> {

@@ -2,8 +2,20 @@ import webpush from 'web-push';
 import { Alert, statusLine } from '@nama/engine';
 import { del, query } from './db';
 
-const PUB = process.env.VAPID_PUBLIC ?? '', PRIV = process.env.VAPID_PRIVATE ?? '';
-if (PUB && PRIV) webpush.setVapidDetails('mailto:alerts@namarail.app', PUB, PRIV);
+import { get, put } from './db';
+let keys: { publicKey: string; privateKey: string } | null = null;
+/** Web push keys: from env if set, else generated once and kept in the table. */
+export async function vapid() {
+  if (keys) return keys;
+  if (process.env.VAPID_PUBLIC && process.env.VAPID_PRIVATE) keys = { publicKey: process.env.VAPID_PUBLIC, privateKey: process.env.VAPID_PRIVATE };
+  else {
+    const k = await get<any>('CONFIG', 'VAPID');
+    keys = k ? { publicKey: k.publicKey, privateKey: k.privateKey } : webpush.generateVAPIDKeys();
+    if (!k) await put({ pk: 'CONFIG', sk: 'VAPID', ...keys });
+  }
+  webpush.setVapidDetails('mailto:alerts@namarail.app', keys.publicKey, keys.privateKey);
+  return keys;
+}
 export const APP_URL = process.env.APP_URL ?? 'https://namarail.app';
 
 export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'en') {
@@ -11,7 +23,8 @@ export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'e
   const text = statusLine({ level: alert.to, at: alert.at, reason: alert.reason, decideBy: alert.decideBy, link, lang });
   const [title, body] = [text.split('\n')[0], text.split('\n')[1]];
   const results: string[] = [];
-  if (PUB && PRIV) {
+  await vapid();
+  {
     const subs = await query<{ pk: string; sk: string; sub: any }>(`TRIP#${token}`, 'PUSH#');
     for (const s of subs) {
       try { await webpush.sendNotification(s.sub, JSON.stringify({ title, body, url: `/t/${token}`, level: alert.to }), { TTL: 3600, urgency: 'high' }); results.push('push'); }

@@ -25,7 +25,7 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    env: { AWS_REGION: ap-south-1, STACK: nama-rail }
+    env: { AWS_REGION: us-east-1, STACK: nama-rail }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -34,7 +34,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ap-south-1
+          aws-region: us-east-1
       - uses: aws-actions/setup-sam@v2
         with: { use-installer: true }
       - name: Deploy backend and hosting
@@ -46,13 +46,7 @@ jobs:
           WA_NUMBER: ${{ secrets.WA_NUMBER }}
           LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'anthropic' }}
         run: |
-          # VAPID keys for web push: generated once, kept in SSM
-          if ! aws ssm get-parameter --name /nama-rail/vapid >/dev/null 2>&1; then
-            aws ssm put-parameter --name /nama-rail/vapid --type SecureString --value "$(npx --yes web-push generate-vapid-keys --json)" >/dev/null
-          fi
-          V=$(aws ssm get-parameter --name /nama-rail/vapid --with-decryption --query Parameter.Value --output text)
-          PUB=$(echo "$V" | jq -r .publicKey); PRIV=$(echo "$V" | jq -r .privateKey)
-          P=("VapidPublic=$PUB" "VapidPrivate=$PRIV" "LlmProvider=$LLM_PROVIDER")
+          P=("LlmProvider=$LLM_PROVIDER")
           [ -n "$ANTHROPIC_API_KEY" ] && P+=("AnthropicKey=$ANTHROPIC_API_KEY")
           [ -n "$RAPIDAPI_KEY" ] && P+=("RapidApiKey=$RAPIDAPI_KEY")
           [ -n "$WA_TOKEN" ] && P+=("WaToken=$WA_TOKEN")

@@ -19,7 +19,7 @@ Globals:
     Runtime: nodejs22.x
     Architectures: [arm64]
     MemorySize: 512
-    Timeout: 25
+    Timeout: 29
     Environment:
       Variables:
         TABLE: !Ref Table

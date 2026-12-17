@@ -1,6 +1,7 @@
 import { ConnectionResult, Leg, Trip } from '@nama/engine';
 import { fare, station, TrainOption, trainsBetween } from './rail';
 import { summarise } from './llm';
+import { get, put } from './db';
 
 const M = 60_000;
 export interface Hotel { name: string; lat: number; lon: number; distM: number; walkMin: number; kind: string; bookingUrl: string; mmtUrl: string }
@@ -26,13 +27,15 @@ function dist(a: { lat: number; lon: number }, b: { lat: number; lon: number }) 
 export async function hotelsNear(code: string, night: number): Promise<Hotel[]> {
   const s = station(code);
   if (!s) return [];
+  const ck = await get<any>(`HOTELS#${code}`, ymd(night));
+  if (ck?.hotels?.length) return ck.hotels;
   const q = `[out:json][timeout:8];(node(around:1200,${s.lat},${s.lon})[tourism~"hotel|guest_house|hostel"];way(around:1200,${s.lat},${s.lon})[tourism~"hotel|guest_house|hostel"];);out center 25;`;
   try {
-    const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'NamaRail/0.1 (hackathon)' }, signal: AbortSignal.timeout(9000) });
+    const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'NamaRail/0.1 (hackathon)' }, signal: AbortSignal.timeout(20000) });
     if (!r.ok) return [];
     const j: any = await r.json();
     const ci = ymd(night), co = ymd(night + 86_400_000);
-    return (j.elements ?? [])
+    const list: Hotel[] = (j.elements ?? [])
       .map((e: any) => ({ name: e.tags?.name, lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, kind: e.tags?.tourism }))
       .filter((h: any) => h.name && h.lat)
       .map((h: any) => {
@@ -42,6 +45,8 @@ export async function hotelsNear(code: string, night: number): Promise<Hotel[]> 
       })
       .sort((a: Hotel, b: Hotel) => a.distM - b.distM)
       .slice(0, 6);
+    if (list.length) await put({ pk: `HOTELS#${code}`, sk: ymd(night), hotels: list, ttl: Math.floor(Date.now() / 1000) + 3 * 86400 });
+    return list;
   } catch { return []; }
 }
 
