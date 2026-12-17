@@ -2,6 +2,18 @@
 import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, extname } from 'node:path';
+// Simulated AWS: create the table on start (LocalStack / moto). Real AWS creates it with CloudFormation.
+if (process.env.CREATE_TABLE) {
+  const { DynamoDBClient, CreateTableCommand, DescribeTableCommand } = await import('@aws-sdk/client-dynamodb');
+  const c = new DynamoDBClient({}); const TableName = process.env.TABLE ?? 'nama-rail';
+  for (let i = 0; i < 30; i++) {
+    try { await c.send(new DescribeTableCommand({ TableName })); break; }
+    catch (e: any) {
+      if (e?.name === 'ResourceNotFoundException') { await c.send(new CreateTableCommand({ TableName, BillingMode: 'PAY_PER_REQUEST', AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }, { AttributeName: 'sk', AttributeType: 'S' }], KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }, { AttributeName: 'sk', KeyType: 'RANGE' }] })); break; }
+      await new Promise((r) => setTimeout(r, 2000)); // simulator still starting
+    }
+  }
+}
 const { handler } = await import('./handlers/api');
 const { handler: tick } = await import('./handlers/tick');
 const WEB = process.env.WEB_DIR ?? join(process.cwd(), 'apps/web/dist');

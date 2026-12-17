@@ -1,0 +1,22 @@
+# Simulated AWS for local runs: LocalStack (DynamoDB, S3) + the Nama Rail server.
+# Usage: docker compose up --build   then open http://localhost:3001
+services:
+  localstack:
+    image: localstack/localstack:3
+    ports: ["4566:4566"]
+    environment: { SERVICES: "dynamodb,s3", AWS_DEFAULT_REGION: ap-southeast-2 }
+  app:
+    build: .
+    depends_on: [localstack]
+    ports: ["3001:3001"]
+    environment:
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: ap-southeast-2
+      TABLE: nama-rail
+      PORT: "3001"
+      TICK_MS: "15000"
+      LLM_PROVIDER: ${LLM_PROVIDER:-off}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RAPIDAPI_KEY: ${RAPIDAPI_KEY:-}
