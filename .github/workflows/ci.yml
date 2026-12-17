@@ -23,7 +23,8 @@ jobs:
         with: { name: build, path: "backend/dist\napps/web/dist" }
   deploy:
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Turned on by adding a file named DEPLOY_AWS at the repo root (once AWS unblocks the account)
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && hashFiles('DEPLOY_AWS') != ''
     runs-on: ubuntu-latest
     env: { AWS_REGION: ap-southeast-2, STACK: nama-rail }
     steps:
