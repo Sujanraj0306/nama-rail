@@ -12,4 +12,5 @@ jobs:
       - run: |
           aws cloudformation describe-stack-events --stack-name nama-rail --query "StackEvents[?contains(ResourceStatus,'FAILED')].[LogicalResourceId,ResourceStatusReason]" --output text | head -12 || true
           st=$(aws cloudformation describe-stacks --stack-name nama-rail --query Stacks[0].StackStatus --output text 2>/dev/null || true); echo "status: $st"
-          if [ "$st" = ROLLBACK_COMPLETE ]; then aws cloudformation delete-stack --stack-name nama-rail && aws cloudformation wait stack-delete-complete --stack-name nama-rail && echo "deleted failed stack"; fi
+          aws cloudformation describe-stack-resources --stack-name nama-rail --query "StackResources[].[LogicalResourceId,ResourceStatus,ResourceStatusReason]" --output text || true
+          if [ "$st" = ROLLBACK_COMPLETE ]; then aws cloudformation delete-stack --stack-name nama-rail && echo "delete requested"; fi
