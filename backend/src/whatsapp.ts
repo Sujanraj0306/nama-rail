@@ -1,6 +1,6 @@
 /** WhatsApp Cloud API (Meta). Replies only inside the 24-hour window the passenger opens. */
 const TOKEN = process.env.WA_TOKEN ?? '', PHONE_ID = process.env.WA_PHONE_ID ?? '';
-const GRAPH = 'https://graph.facebook.com/v21.0';
+const GRAPH = process.env.WA_API_BASE ?? 'https://graph.facebook.com/v25.0';
 
 async function post(body: any): Promise<boolean> {
   if (!TOKEN || !PHONE_ID) { console.log('wa disabled', JSON.stringify(body).slice(0, 200)); return false; }

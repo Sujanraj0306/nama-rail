@@ -9,8 +9,8 @@ Parameters:
   VapidPublic: { Type: String, Default: '' }
   VapidPrivate: { Type: String, NoEcho: true, Default: '' }
   WaToken: { Type: String, NoEcho: true, Default: '' }
-  WaPhoneId: { Type: String, Default: '' }
-  WaNumber: { Type: String, Default: '' }
+  WaPhoneId: { Type: String, Default: '1590480854138212' }
+  WaNumber: { Type: String, Default: '+15556465795' }
   WaVerify: { Type: String, NoEcho: true, Default: 'nama-rail-verify' }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
 
