@@ -1,0 +1,117 @@
+import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
+import { maskPnr, statusLine } from '@nama/engine';
+import { get, put, query, ttl } from '../db';
+import { APP_URL, notify } from '../notify';
+import { buildRecovery } from '../recovery';
+import { addLegs, createTrip, evaluate, load, removeLeg, TripMeta, UserError, view } from '../trips';
+import { parseIncoming, sendText } from '../whatsapp';
+import { DEMO_SPEED } from '../demo';
+
+const json = (status: number, body: unknown): APIGatewayProxyResultV2 => ({ statusCode: status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify(body) });
+
+async function liveView(t: TripMeta) {
+  const ev = await evaluate(t);
+  // Demo trips advance on every read so judges see alerts at demo speed.
+  if (t.demo && ev.alerts.length) {
+    t.state = ev.state;
+    for (const a of ev.alerts) { t.alerts.push(a); await notify(t.token, a, t.lang); }
+    await put(t as any);
+  }
+  return view(t, ev);
+}
+
+function record(trainNo: string, rows: { delayMin: number }[]) {
+  let delays = rows.map((r) => r.delayMin);
+  let sample = false;
+  if (!delays.length && trainNo === 'DEMO1') { delays = [95, 160, 40, 0, 120, 185, 75, 140, 5, 110, 170, 60, 130, 0, 150, 100, 90, 145, 15, 125]; sample = true; }
+  if (!delays.length) return { trainNo, runs: 0 };
+  const sorted = [...delays].sort((a, b) => a - b);
+  return { trainNo, runs: delays.length, typicalDelayMin: sorted[Math.floor(sorted.length / 2)], onTime: delays.filter((d) => d <= 15).length, last: delays.slice(-14), sample };
+}
+
+async function whatsapp(body: any) {
+  for (const m of parseIncoming(body)) {
+    const text = m.text.trim();
+    const code = text.match(/NR-[A-Z0-9]{4}/i)?.[0]?.toUpperCase();
+    if (code) {
+      const c = await get<{ token: string }>(`CODE#${code}`, 'META');
+      if (c) { await put({ pk: `PHONE#${m.from}`, sk: 'META', token: c.token, ttl: ttl(30) }); await put({ pk: `TRIP#${c.token}`, sk: `WA#${m.from}`, phone: m.from, ttl: ttl(30) }); }
+    }
+    const link = await get<{ token: string }>(`PHONE#${m.from}`, 'META');
+    if (/^stop$/i.test(text)) { await sendText(m.from, 'Alerts stopped. Send your trip code again to restart.'); continue; }
+    if (!link) { await sendText(m.from, `Welcome to Nama Rail. Open the app and tap “WhatsApp”, or send your trip code (like NR-AB12). Add a trip at ${APP_URL}`); continue; }
+    const t = await load(link.token);
+    if (!t) { await sendText(m.from, `That trip has ended. Add a new one at ${APP_URL}`); continue; }
+    const v = await liveView(t);
+    const c = v.connections.find((x: any) => !x.dependsOnPlanB && x.level !== 'green') ?? v.connections[0];
+    const page = /option|plan|room|hotel|stay/i.test(text) ? `/t/${t.token}/recovery` : `/t/${t.token}`;
+    const msg = c ? statusLine({ level: c.level, at: c.at, reason: c.reason, decideBy: c.decideBy, link: APP_URL + page, lang: t.lang })
+      : `🟢 ${v.legs[0]?.trainName ?? 'Your train'}: ${v.legs[0]?.delayMin ? v.legs[0].delayMin + ' min late' : 'on time'}.\n${APP_URL}${page}`;
+    await sendText(m.from, msg, ['Status', 'My options', 'Rooms near station']);
+  }
+}
+
+export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
+  const method = e.requestContext.http.method;
+  const path = e.rawPath.replace(/^\/api/, '');
+  const body = e.body ? JSON.parse(e.isBase64Encoded ? Buffer.from(e.body, 'base64').toString() : e.body) : {};
+  const seg = path.split('/').filter(Boolean);
+  try {
+    if (path === '/health') return json(200, { ok: true, time: Date.now() });
+    if (path === '/config') return json(200, { vapidPublic: process.env.VAPID_PUBLIC ?? '', whatsapp: process.env.WA_NUMBER ?? '' });
+    if (path === '/whatsapp' && method === 'GET') {
+      const q = e.queryStringParameters ?? {};
+      return q['hub.verify_token'] === process.env.WA_VERIFY ? { statusCode: 200, body: q['hub.challenge'] ?? '' } : json(403, { error: 'bad token' });
+    }
+    if (path === '/whatsapp' && method === 'POST') { await whatsapp(body); return json(200, { ok: true }); }
+
+    if (seg[0] === 'trips' && seg.length === 1 && method === 'POST') return json(201, await createTrip(body));
+    if (seg[0] === 'trips' && seg[1]) {
+      const t = await load(seg[1]);
+      if (!t) return json(404, { error: 'Trip not found' });
+      if (seg.length === 2 && method === 'GET') return json(200, await liveView(t));
+      if (seg[2] === 'legs' && method === 'POST') return json(200, await addLegs(t.token, body));
+      if (seg[2] === 'legs' && seg[3] && method === 'DELETE') { await removeLeg(t.token, seg[3]); return json(200, { ok: true }); }
+      if (seg[2] === 'recovery') {
+        const ev = await evaluate(t);
+        const i = Number(e.queryStringParameters?.i ?? ev.result.connections.findIndex((c) => c.level !== 'green'));
+        const c = ev.result.connections[Math.max(0, i)];
+        if (!c) return json(200, { none: true });
+        return json(200, { ...(await buildRecovery({ id: t.token, legs: t.legs }, c, !!t.demo)), now: ev.now, speed: t.demo ? DEMO_SPEED : 1 });
+      }
+      if (seg[2] === 'push' && method === 'POST') {
+        if (!body?.subscription?.endpoint) throw new UserError('Missing subscription');
+        await put({ pk: `TRIP#${t.token}`, sk: `PUSH#${Buffer.from(body.subscription.endpoint).toString('base64url').slice(-40)}`, sub: body.subscription, ttl: ttl(30) });
+        return json(200, { ok: true });
+      }
+      if (seg[2] === 'position' && method === 'POST') {
+        const l = t.legs.find((x) => x.id === body.legId) ?? t.legs[0];
+        const { lat, lon, device } = body;
+        if (typeof lat !== 'number' || typeof lon !== 'number' || !device) throw new UserError('Bad position');
+        await put({ pk: `CROWD#${l.trainNo}#${new Date(l.schedDep).toISOString().slice(0, 10)}`, sk: `${Date.now()}#${String(device).slice(0, 12)}`, pt: { device: String(device).slice(0, 12), lat, lon, at: Date.now() }, ttl: ttl(1) });
+        return json(200, { ok: true });
+      }
+      if (seg[2] === 'review' && method === 'POST') {
+        const l = t.legs.find((x) => x.id === body.legId);
+        if (!l) throw new UserError('Unknown train');
+        if (Date.now() < l.schedArr && !t.demo) throw new UserError('Reviews open when the train arrives');
+        const stars = Math.max(1, Math.min(5, Math.round(Number(body.stars))));
+        const tags = (Array.isArray(body.tags) ? body.tags : []).slice(0, 5).map((x: string) => String(x).slice(0, 24));
+        await put({ pk: `REVIEW#${l.trainNo}`, sk: `${t.token}#${l.id}`, stars, tags, at: Date.now() });
+        return json(200, { ok: true });
+      }
+    }
+    if (seg[0] === 'trains' && seg[1] && seg[2] === 'record') {
+      const [rows, reviews] = await Promise.all([query<any>(`RECORD#${seg[1]}`, undefined, { desc: true, limit: 30 }), query<any>(`REVIEW#${seg[1]}`, undefined, { limit: 200 })]);
+      const tagCount: Record<string, number> = {};
+      for (const r of reviews) for (const tg of r.tags ?? []) tagCount[tg] = (tagCount[tg] ?? 0) + 1;
+      return json(200, { ...record(seg[1], rows.reverse()), reviews: reviews.length, rating: reviews.length >= 5 ? +(reviews.reduce((s, r) => s + r.stars, 0) / reviews.length).toFixed(1) : null, tags: Object.entries(tagCount).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k) });
+    }
+    return json(404, { error: 'Not found' });
+  } catch (err: any) {
+    if (err instanceof UserError) return json(err.status, { error: err.message });
+    console.error(err);
+    return json(500, { error: 'Something went wrong. Please try again.' });
+  }
+}
+void maskPnr;

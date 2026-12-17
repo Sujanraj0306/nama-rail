@@ -4,3 +4,4 @@ dist
 !.env.example
 .aws-sam
 *.log
+e2e/shots

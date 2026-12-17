@@ -1,0 +1,61 @@
+name: CI/CD
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+concurrency: { group: deploy-${{ github.ref }}, cancel-in-progress: false }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx tsc -p packages/engine/tsconfig.json && npx tsc -p backend/tsconfig.json && npx tsc -p apps/web/tsconfig.json
+      - run: npx vitest run
+      - name: Trip simulator (14 scenarios)
+        run: npm run sim
+      - run: npm run build:api && npm run build:web
+      - uses: actions/upload-artifact@v4
+        with: { name: build, path: "backend/dist\napps/web/dist" }
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env: { AWS_REGION: ap-south-1, STACK: nama-rail }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: build }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ap-south-1
+      - uses: aws-actions/setup-sam@v2
+        with: { use-installer: true }
+      - name: Deploy backend and hosting
+        run: |
+          sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capabilities CAPABILITY_IAM \
+            --no-fail-on-empty-changeset --no-confirm-changeset \
+            --parameter-overrides \
+              AnthropicKey='${{ secrets.ANTHROPIC_API_KEY }}' RapidApiKey='${{ secrets.RAPIDAPI_KEY }}' \
+              VapidPublic='${{ secrets.VAPID_PUBLIC }}' VapidPrivate='${{ secrets.VAPID_PRIVATE }}' \
+              WaToken='${{ secrets.WA_TOKEN }}' WaPhoneId='${{ secrets.WA_PHONE_ID }}' WaNumber='${{ secrets.WA_NUMBER }}' \
+              LlmProvider='${{ vars.LLM_PROVIDER || 'anthropic' }}'
+      - name: Upload web app
+        run: |
+          out() { aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+          aws s3 sync apps/web/dist "s3://$(out WebBucketName)" --delete --cache-control "public,max-age=31536000,immutable" --exclude index.html --exclude sw.js --exclude manifest.webmanifest
+          aws s3 cp apps/web/dist/index.html "s3://$(out WebBucketName)/index.html" --cache-control no-cache
+          for f in sw.js manifest.webmanifest; do [ -f apps/web/dist/$f ] && aws s3 cp apps/web/dist/$f "s3://$(out WebBucketName)/$f" --cache-control no-cache; done
+          aws cloudfront create-invalidation --distribution-id "$(out DistributionId)" --paths "/index.html" "/sw.js" > /dev/null
+          echo "APP_URL=$(out AppUrl)" >> $GITHUB_ENV
+      - name: Smoke test the live app
+        run: |
+          sleep 20
+          curl -fsS "$APP_URL/api/health"
+          TOKEN=$(curl -fsS -X POST "$APP_URL/api/trips" -H 'content-type: application/json' -d '{"demo":true}' | jq -r .token)
+          curl -fsS "$APP_URL/api/trips/$TOKEN" | jq -e '.legs | length == 2'
+          echo "Live: $APP_URL  demo: $APP_URL/t/$TOKEN" >> $GITHUB_STEP_SUMMARY

@@ -96,7 +96,7 @@ export function evaluateConnection(trip: Trip, i: number, obs: Observation[], no
   }
   const alertLevel: Level = level; // uncertainty alone does not trigger an alert
   if (uncertain && rank(level) < rank('amber')) level = 'amber';
-  if (uncertain) reason += ` Last update ${dataAge === Infinity ? 'not received' : dataAge + ' min ago'}; this is an estimate.`;
+  if (uncertain) reason += oa?.source === 'estimate' ? ' No live data: estimated from the saved timetable.' : ` Last update ${dataAge === Infinity ? 'not received' : dataAge + ' min ago'}; this is an estimate.`;
 
   // Decide-by: 60 min before the projected arrival, but never in the past.
   const decideBy = rank(level) >= rank('orange') ? Math.max(now, expectedArr - 60 * MIN) : undefined;

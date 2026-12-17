@@ -1,0 +1,142 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Nama Rail - connection watch for Indian rail journeys
+
+Parameters:
+  AnthropicKey: { Type: String, NoEcho: true, Default: '' }
+  RapidApiKey: { Type: String, NoEcho: true, Default: '' }
+  RapidApiHost: { Type: String, Default: irctc1.p.rapidapi.com }
+  VapidPublic: { Type: String, Default: '' }
+  VapidPrivate: { Type: String, NoEcho: true, Default: '' }
+  WaToken: { Type: String, NoEcho: true, Default: '' }
+  WaPhoneId: { Type: String, Default: '' }
+  WaNumber: { Type: String, Default: '' }
+  WaVerify: { Type: String, NoEcho: true, Default: 'nama-rail-verify' }
+  LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 25
+    Environment:
+      Variables:
+        TABLE: !Ref Table
+        ANTHROPIC_API_KEY: !Ref AnthropicKey
+        RAPIDAPI_KEY: !Ref RapidApiKey
+        RAPIDAPI_HOST: !Ref RapidApiHost
+        VAPID_PUBLIC: !Ref VapidPublic
+        VAPID_PRIVATE: !Ref VapidPrivate
+        WA_TOKEN: !Ref WaToken
+        WA_PHONE_ID: !Ref WaPhoneId
+        WA_NUMBER: !Ref WaNumber
+        WA_VERIFY: !Ref WaVerify
+        LLM_PROVIDER: !Ref LlmProvider
+        APP_URL: !Sub 'https://${Cdn.DomainName}'
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }, { AttributeName: sk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }, { AttributeName: sk, KeyType: RANGE }]
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration: { AllowOrigins: ['*'], AllowMethods: ['*'], AllowHeaders: ['*'] }
+
+  ApiFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/dist/api
+      Handler: index.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
+      Events:
+        Any: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: '/api/{proxy+}', Method: ANY } }
+
+  TickFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/dist/tick
+      Handler: index.handler
+      Timeout: 55
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
+      Events:
+        EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)' } }
+
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+
+  Oac:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig: { Name: !Sub '${AWS::StackName}-oac', OriginAccessControlOriginType: s3, SigningBehavior: always, SigningProtocol: sigv4 }
+
+  WebBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub '${WebBucket.Arn}/*'
+            Condition: { StringEquals: { 'AWS:SourceArn': !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Cdn}' } }
+
+  Cdn:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        Origins:
+          - Id: web
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !Ref Oac
+            S3OriginConfig: { OriginAccessIdentity: '' }
+          - Id: api
+            DomainName: !Sub '${Api}.execute-api.${AWS::Region}.amazonaws.com'
+            CustomOriginConfig: { OriginProtocolPolicy: https-only }
+        DefaultCacheBehavior:
+          TargetOriginId: web
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # CachingOptimized
+          FunctionAssociations: [{ EventType: viewer-request, FunctionARN: !GetAtt SpaRewrite.FunctionMetadata.FunctionARN }]
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+
+  SpaRewrite:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub '${AWS::StackName}-spa'
+      AutoPublish: true
+      FunctionConfig: { Comment: SPA routes to index.html, Runtime: cloudfront-js-2.0 }
+      FunctionCode: |
+        function handler(event) {
+          var r = event.request;
+          if (!r.uri.includes('.') ) { r.uri = '/index.html'; }
+          return r;
+        }
+
+Outputs:
+  AppUrl: { Value: !Sub 'https://${Cdn.DomainName}' }
+  ApiUrl: { Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com' }
+  WebBucketName: { Value: !Ref WebBucket }
+  DistributionId: { Value: !Ref Cdn }
