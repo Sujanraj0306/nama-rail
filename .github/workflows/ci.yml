@@ -3,7 +3,9 @@ on:
   push: { branches: [main] }
   pull_request:
   workflow_dispatch:
-concurrency: { group: deploy-${{ github.ref }}, cancel-in-progress: false }
+concurrency:
+  group: "deploy-${{ github.ref }}"
+  cancel-in-progress: false
 jobs:
   test:
     runs-on: ubuntu-latest
