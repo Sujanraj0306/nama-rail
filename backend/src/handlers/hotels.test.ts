@@ -16,7 +16,7 @@ const feature = (name: string, lat: number, lon: number) => ({ geometry: { coord
 describe('hotels function (Photon first, then OpenStreetMap Overpass)', () => {
   const old = globalThis.fetch;
   let log: ReturnType<typeof vi.spyOn>;
-  beforeEach(() => { store.clear(); delete process.env.GOOGLE_MAPS_KEY; log = vi.spyOn(console, 'log').mockImplementation(() => {}); });
+  beforeEach(() => { store.clear(); delete process.env.GOOGLE_MAPS_KEY; delete process.env.SEARCH_API_KEY; delete process.env.WEB_SEARCH_ON; log = vi.spyOn(console, 'log').mockImplementation(() => {}); });
   afterEach(() => { globalThis.fetch = old; delete process.env.GOOGLE_MAPS_KEY; vi.restoreAllMocks(); });
 
   it('mirrors in order; an HTML error page or a JSON runtime error is not "no hotels"; one log line per attempt', async () => {
