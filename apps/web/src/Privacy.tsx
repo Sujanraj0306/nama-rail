@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { navigate } from './App';
+import { navigate } from './nav';
 import type { Lang } from './i18n';
 import { acct } from './i18n-account';
 import { Icon } from './Icon';

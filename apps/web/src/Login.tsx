@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { myTrips, rememberTrip } from './api';
-import { navigate } from './App';
+import { navigate } from './nav';
 import { acct, type AccountDict } from './i18n-account';
 import type { Lang } from './i18n';
 import { Icon } from './Icon';
@@ -18,7 +18,7 @@ export async function afterSignIn() {
   const known = new Set(local.map((x) => x.token));
   const theirs = await session.accountTrips().catch(() => []);
   // the list shows the last added first: add the latest journey first so the soonest one ends on top
-  for (const x of [...theirs].sort((a, b) => b.firstDep - a.firstDep)) if (!known.has(x.token)) rememberTrip(x.token, x.title);
+  for (const x of [...theirs].sort((a, b) => b.firstDep - a.firstDep)) if (!known.has(x.token)) rememberTrip(x.token, x.title, { firstDep: x.firstDep, lastArr: x.lastArr });
   return session.me().catch(() => null);
 }
 
