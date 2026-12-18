@@ -1,0 +1,51 @@
+{
+ "success": true,
+ "data": {
+  "query": "Lucknow",
+  "count": 3,
+  "stations": [
+   {
+    "code": "LC",
+    "name": "LUCKNOW CITY",
+    "lat": 26.859109,
+    "lon": 80.917866,
+    "railway": "NER",
+    "railwayName": "North Eastern Railway",
+    "division": "LJN",
+    "divisionName": "Lucknow Jn.",
+    "state": "UTTARPRADESH",
+    "district": "LUCKNOW",
+    "category": "NSG5"
+   },
+   {
+    "code": "LJN",
+    "name": "LUCKNOW LJN",
+    "lat": 26.831967,
+    "lon": 80.918587,
+    "railway": "NER",
+    "railwayName": "North Eastern Railway",
+    "division": "LJN",
+    "divisionName": "Lucknow Jn.",
+    "state": "UTTARPRADESH",
+    "district": "LUCKNOW",
+    "stationType": "JUNCTION",
+    "category": "NSG2"
+   },
+   {
+    "code": "LKO",
+    "name": "LUCKNOW JN",
+    "lat": 26.830675,
+    "lon": 80.925291,
+    "railway": "NR",
+    "railwayName": "Northern Railway",
+    "division": "LKO",
+    "divisionName": "Lucknow",
+    "state": "UTTARPRADESH",
+    "district": "LUCKNOW",
+    "stationType": "JUNCTION",
+    "category": "NSG2",
+    "engineeringSection": "LKO-SLN"
+   }
+  ]
+ }
+}

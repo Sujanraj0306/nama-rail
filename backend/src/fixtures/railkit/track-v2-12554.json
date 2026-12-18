@@ -1,0 +1,153 @@
+{
+ "success": true,
+ "data": {
+  "startDate": "17-12-2026",
+  "lastUpdatedAt": "Dec 17, 2026, 20:40",
+  "status": "unknown",
+  "trainInfo": [
+   {
+    "number": "12554",
+    "name": "VAISHALI EXP",
+    "type": "MEX",
+    "category": null,
+    "source": {
+     "code": "NDLS",
+     "name": "New Delhi",
+     "lat": 28.64177,
+     "lng": 77.22027
+    },
+    "destination": {
+     "code": "LLP",
+     "name": "Lalitgram",
+     "lat": 26.357919,
+     "lng": 87.013108
+    },
+    "runDays": [],
+    "distance": 1370.7,
+    "duration": null,
+    "avgSpeed": null,
+    "totalHalts": 30,
+    "coachPosition": "SLRD,GEN,GEN,H1,A2,A1,M1,B5,B4,B3,B2,B1,PC,S6,S5,S4,S3,S2,S1,GEN,GEN,LPR",
+    "rakeType": null
+   }
+  ],
+  "isLive": false,
+  "statusText": "At New Delhi",
+  "currentLocation": {
+   "sequence": 1,
+   "stnCode": "NDLS",
+   "stnName": "New Delhi",
+   "status": "at-station",
+   "distanceToNextStationKm": null,
+   "nextStation": {
+    "sequence": 2,
+    "stnCode": "DSB",
+    "stnName": "Sadar Bazar"
+   },
+   "distanceFromOriginKm": null,
+   "distanceFromLastStationKm": null,
+   "delayMinutes": null
+  },
+  "previousHalt": null,
+  "nextHalt": {
+   "sequence": 9,
+   "stnCode": "GZB",
+   "stnName": "Ghaziabad Junction",
+   "distance": 24.9
+  },
+  "delayMinutes": null,
+  "route": [
+   {
+    "sequence": 1,
+    "stnCode": "NDLS",
+    "stnName": "New Delhi",
+    "isHalt": true,
+    "status": "at-station",
+    "distance": 0,
+    "platform": "16",
+    "day": 1,
+    "cord": {
+     "lat": 28.64177,
+     "lon": 77.22027
+    },
+    "arrival": {
+     "scheduled": "20:40 17-Dec",
+     "actual": "SRC",
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "20:40 17-Dec",
+     "actual": "20:40 17-Dec",
+     "delay": 0
+    }
+   },
+   {
+    "sequence": 2,
+    "stnCode": "DSB",
+    "stnName": "Sadar Bazar",
+    "isHalt": false,
+    "status": "upcoming",
+    "distance": 1.9,
+    "cord": {
+     "lat": 28.65854,
+     "lon": 77.217
+    },
+    "arrival": {
+     "scheduled": "20:43 17-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "20:43 17-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 3,
+    "stnCode": "DLI",
+    "stnName": "Delhi Junction",
+    "isHalt": false,
+    "status": "upcoming",
+    "distance": 3.31,
+    "cord": {
+     "lat": 28.661256,
+     "lon": 77.227711
+    },
+    "arrival": {
+     "scheduled": "20:46 17-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "20:46 17-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 4,
+    "stnCode": "DSA",
+    "stnName": "Delhi Shahdara Junction",
+    "isHalt": false,
+    "status": "upcoming",
+    "distance": 9.83,
+    "cord": {
+     "lat": 28.67319,
+     "lon": 77.29223
+    },
+    "arrival": {
+     "scheduled": "20:58 17-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "20:58 17-Dec",
+     "actual": null,
+     "delay": null
+    }
+   }
+  ],
+  "_provider": "wimt"
+ }
+}

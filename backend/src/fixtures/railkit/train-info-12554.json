@@ -1,0 +1,81 @@
+{
+ "success": true,
+ "data": {
+  "trainInfo": {
+   "train_no": "12554",
+   "train_name": "VAISHALI EXP",
+   "from_stn_name": "New Delhi",
+   "from_stn_code": "NDLS",
+   "to_stn_name": "Lalit Gram",
+   "to_stn_code": "LLP",
+   "from_time": "20:40",
+   "to_time": "22:30",
+   "travel_time": "25:50 hrs",
+   "running_days": "1111111",
+   "type": "SUPERFAST",
+   "train_id": "2173"
+  },
+  "route": [
+   {
+    "stnCode": "NDLS",
+    "stnName": "New Delhi",
+    "arrival": "--",
+    "departure": "20:40",
+    "halt": "0 min",
+    "haltMinutes": 0,
+    "distance": "0",
+    "day": "1",
+    "platform": 8,
+    "coordinates": {
+     "latitude": 28.6429164488347,
+     "longitude": 77.2196066379548
+    }
+   },
+   {
+    "stnCode": "GZB",
+    "stnName": "Ghaziabad",
+    "arrival": "21:23",
+    "departure": "21:25",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "26",
+    "day": "1",
+    "platform": 2,
+    "coordinates": {
+     "latitude": 28.6532734119297,
+     "longitude": 77.4286043643951
+    }
+   },
+   {
+    "stnCode": "ALJN",
+    "stnName": "Aligarh Jn",
+    "arrival": "22:33",
+    "departure": "22:35",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "132",
+    "day": "1",
+    "platform": 3,
+    "coordinates": {
+     "latitude": 27.8889193955883,
+     "longitude": 78.0745768547058
+    }
+   },
+   {
+    "stnCode": "TDL",
+    "stnName": "Tundla Jn",
+    "arrival": "23:38",
+    "departure": "23:40",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "210",
+    "day": "1",
+    "platform": 3,
+    "coordinates": {
+     "latitude": 27.2079564871294,
+     "longitude": 78.2331919670105
+    }
+   }
+  ]
+ }
+}
