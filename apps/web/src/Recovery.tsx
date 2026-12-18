@@ -79,7 +79,7 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
       </>}
       {tab === 'refund' && <>
         <section className="card center"><small className="over">{t.fileWithin}</small>
-          {notYet ? <p className="strong">{t.refundStarts(pretty(r.atName, r.at), tm(r.refund.deadline - 3 * 3.6e6))}</p> : <div className="countdown">{hms(left)}</div>}
+          {notYet ? <div className="countdown later">{t.refundStarts(pretty(r.atName, r.at), tm(r.refund.deadline - 3 * 3.6e6))}</div> : <div className="countdown">{hms(left)}</div>}
           <small className="muted">{t.refundFrom}</small></section>
         <ol className="card">{(lang === 'hi' && r.refund.trainNo ? t.refundSteps(r.refund.trainNo) : r.refund.steps).map((s: string) => <li key={s}>{s}</li>)}</ol>
         <p className="small card slim">{t.refundLinkNote}</p>

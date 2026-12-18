@@ -123,6 +123,8 @@ details[open] summary::after{transform:rotate(-135deg)}
 .planb{border-color:var(--blue-100);background:var(--blue-50);box-shadow:none;color:var(--ink);font-size:15px}
 .fares{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.fare{background:var(--blue-50);color:#12408F;border-radius:8px;padding:4px 10px;font-size:13px;font-weight:650}
 .countdown{font-size:clamp(48px,14vw,72px);font-weight:780;letter-spacing:-.04em;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
+.countdown.later{font-size:18px;font-weight:650;letter-spacing:0;line-height:1.35;margin:6px 0}
+.demo-link{margin-top:4px;font-weight:650}
 .over{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
 ol.card{padding-left:36px;gap:8px}
 .btn-card{text-decoration:none;color:inherit}
