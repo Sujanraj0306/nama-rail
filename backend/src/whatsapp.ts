@@ -1,9 +1,11 @@
 /** WhatsApp Cloud API (Meta). Replies only inside the 24-hour window the passenger opens. */
+import { maskPhone } from './privacy';
 const TOKEN = process.env.WA_TOKEN ?? '', PHONE_ID = process.env.WA_PHONE_ID ?? '';
 const GRAPH = process.env.WA_API_BASE ?? 'https://graph.facebook.com/v25.0';
 
 async function post(body: any): Promise<boolean> {
-  if (!TOKEN || !PHONE_ID) { console.log('wa disabled', JSON.stringify(body).slice(0, 200)); return false; }
+  // never the full number or the message (it can hold a sign-in code): last 4 digits and the type only
+  if (!TOKEN || !PHONE_ID) { console.log('wa disabled', maskPhone(body?.to), body?.type); return false; }
   const r = await fetch(`${GRAPH}/${PHONE_ID}/messages`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ messaging_product: 'whatsapp', ...body }), signal: AbortSignal.timeout(8000) }).catch(() => null);
   if (!r?.ok) console.warn('wa send', r?.status, await r?.text().catch(() => ''));
   return !!r?.ok;
