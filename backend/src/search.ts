@@ -269,15 +269,19 @@ function index(): Entry[] {
   for (const code of Object.keys(overrides.stations)) add(code, station(code)?.name ?? code);
   INDEX = [...names].flatMap(([code, set]) => {
     const s = station(code);
-    if (!s) return [];
+    // signal cabins, yards, goods sidings and panels are not where passengers board (unless trains stop there)
+    if (!s || (NOT_FOR_PASSENGERS.test(s.name) && !trainsAt(code).length)) return [];
     const all = [s.name.toLowerCase(), ...set];
     return [{ code, name: s.name, names: all, words: all.flatMap((n) => n.split(/[\s\-.()/,]+/).filter(Boolean)) }];
   });
   return INDEX;
 }
 
-/** Old and local spellings: each city's own words (cities.ts), plus a few station names. */
-const SYNONYMS: string[][] = [...CITIES.map((c) => c.names), ['madgaon', 'margao'], ['mughalsarai', 'deen dayal'], ['jhansi', 'virangana']];
+const NOT_FOR_PASSENGERS = /\b(CABIN|CABINE|CAB|YARD|GOODS?|PANEL|BLOCK HUT|SIDING|MARSHALL?ING)\b|\bJN\.?\s+[A-Z]$/i;
+
+/** Old and local spellings: each city's own words (cities.ts), plus a few station names (hill stations, old names). */
+const SYNONYMS: string[][] = [...CITIES.map((c) => c.names), ['madgaon', 'margao'], ['mughalsarai', 'deen dayal'], ['jhansi', 'virangana'],
+  ['ooty', 'udagamandalam', 'udhagamandalam'], ['tanjore', 'thanjavur'], ['simla', 'shimla']];
 
 /** The text as typed plus the same text in the other spellings: "bombay central" -> "mumbai central", "bangal" -> "bengaluru". */
 export function spellings(q: string): string[] {
@@ -310,7 +314,8 @@ export interface StationHit { code: string; name: string; city?: string }
 /**
  * Station picker: exact code (old codes too) first; then, when the text is a city (Chennai, Madras, Bombay, Goa...),
  * all its stations, main station first, then the busiest; then names or codes starting with the text in any spelling,
- * then names containing it. Busy stations first within each group. Each hit has its current name and its city.
+ * then (only when nothing starts with it) names containing it. Busy stations first within each group. Each hit has its
+ * current name and its city. Cabins, yards and goods sidings without trains are left out.
  */
 export function searchStations(q: string, max = 8): StationHit[] {
   const s = String(q ?? '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
@@ -331,7 +336,9 @@ export function searchStations(q: string, max = 8): StationHit[] {
     else if (st.code.startsWith(S) || vs.some((v) => st.words.some((w) => w.startsWith(v)) || st.names.some((n) => n.startsWith(v)))) better(st.code, 2);
     else if (vs.some((v) => st.names.some((n) => n.includes(v)))) better(st.code, 3);
   }
-  const hits = [...score].map(([code, sc]) => ({ code, sc, n: sc >= 2 ? busy(code) : 0, name: station(code)!.name }));
+  // a name merely containing the text ("Gooty" for "ooty") only when nothing starts with it
+  const all = [...score].map(([code, sc]) => ({ code, sc, n: sc >= 2 ? busy(code) : 0, name: station(code)!.name }));
+  const hits = all.some((h) => h.sc < 3) ? all.filter((h) => h.sc < 3) : all;
   hits.sort((a, b) => a.sc - b.sc || b.n - a.n || a.name.length - b.name.length);
   return hits.slice(0, Math.max(1, Math.min(max, 8))).map(({ code, name }) => hit(code, name));
 }

@@ -10,7 +10,8 @@
     "JHS": "VGLB",
     "FD": "AYC",
     "KCVL": "TVCN",
-    "MUV": "BSBS"
+    "MUV": "BSBS",
+    "CP": "KOAA"
   },
   "stations": {
     "CSMT": { "name": "Mumbai CSMT (Chhatrapati Shivaji Maharaj Terminus)", "coordsOf": "CSTM" },

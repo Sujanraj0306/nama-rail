@@ -129,4 +129,19 @@ describe('station picker: every spelling finds the place', () => {
     expect(codes('mumbai')).not.toContain('CSTM');
     for (const q of ['a', 'mumbai', 'chennai', 'ald']) expect(new Set(codes(q)).size).toBe(codes(q).length);
   });
+  it('hill stations and old names (review, 19 Dec): Ooty is Udhagamandalam, not Gooty; Tanjore, Simla', () => {
+    for (const q of ['ooty', 'Ooty', 'udhagamandalam', 'udagamandalam']) expect(codes(q), q).toEqual(['UAM']);
+    expect(codes('tanjore')[0]).toBe('TJ');
+    expect(codes('simla')[0]).toBe('SML');
+    expect(codes('gooty')[0]).toBe('GY'); // Gooty itself still found
+  });
+  it('signal cabins, yards and goods sidings without trains are not offered; CP (old Kolkata code) is Kolkata Terminal', () => {
+    for (const q of ['cochin', 'baroda', 'benares', 'cawnpore', 'mysore', 'vadodara', 'kanpur', 'varanasi', 'ernakulam']) {
+      for (const s of searchStations(q)) expect(s.name, `${q}: ${s.code}`).not.toMatch(/\b(CABIN|YARD|GOODS?|PANEL)\b|\bJN\.?\s+[A-Z]$/i);
+    }
+    expect(codes('kolkata')).not.toContain('CP');
+    expect(codes('calcutta')).not.toContain('CP');
+    expect(codes('cp')[0]).toBe('KOAA');
+    expect(codes('kolkata')).toContain('KOAA');
+  });
 });
