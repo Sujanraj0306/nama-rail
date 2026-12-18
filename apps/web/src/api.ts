@@ -9,7 +9,7 @@ export interface LegView {
 export interface TripView { token: string; code: string; demo: boolean; speed: number; now: number; lang: 'en' | 'hi'; level: Level; legs: LegView[]; connections: ConnectionResult[]; alerts: { to: Level; at: string; reason: string; time: number; kind: string }[] }
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error ?? `Request failed (${r.status})`);
   return j as T;

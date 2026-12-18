@@ -16,10 +16,23 @@ export async function vapid() {
   webpush.setVapidDetails('mailto:alerts@namarail.app', keys.publicKey, keys.privateKey);
   return keys;
 }
-export const APP_URL = process.env.APP_URL ?? 'https://namarail.app';
+let appUrl = process.env.APP_URL ?? '';
+/** Public URL of the app: env, else learned from the browser on first visit and kept in the table. */
+export async function getAppUrl(): Promise<string> {
+  if (appUrl) return appUrl;
+  const c = await get<any>('CONFIG', 'APP_URL');
+  if (c?.url) appUrl = c.url;
+  return appUrl || 'https://namarail.app';
+}
+export async function learnAppUrl(origin?: string) {
+  if (appUrl || !origin || !/^https:\/\/[a-z0-9.-]+$/i.test(origin) || /localhost/.test(origin)) return;
+  const c = await get<any>('CONFIG', 'APP_URL');
+  if (!c?.url) await put({ pk: 'CONFIG', sk: 'APP_URL', url: origin });
+  appUrl = c?.url ?? origin;
+}
 
 export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'en') {
-  const link = `${APP_URL}/t/${token}`;
+  const link = `${await getAppUrl()}/t/${token}`;
   const text = statusLine({ level: alert.to, at: alert.at, reason: alert.reason, decideBy: alert.decideBy, link, lang });
   const [title, body] = [text.split('\n')[0], text.split('\n')[1]];
   const results: string[] = [];

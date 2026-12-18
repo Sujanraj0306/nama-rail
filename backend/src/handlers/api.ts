@@ -1,7 +1,7 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { maskPnr, statusLine } from '@nama/engine';
 import { get, put, query, ttl } from '../db';
-import { APP_URL, notify, vapid } from '../notify';
+import { getAppUrl, learnAppUrl, notify, vapid } from '../notify';
 import { buildRecovery } from '../recovery';
 import { addLegs, createTrip, evaluate, load, removeLeg, TripMeta, UserError, view } from '../trips';
 import { parseIncoming, sendText } from '../whatsapp';
@@ -30,6 +30,7 @@ function record(trainNo: string, rows: { delayMin: number }[]) {
 }
 
 async function whatsapp(body: any) {
+  const APP_URL = await getAppUrl();
   for (const m of parseIncoming(body)) {
     const text = m.text.trim();
     const code = text.match(/NR-[A-Z0-9]{4}/i)?.[0]?.toUpperCase();
@@ -58,7 +59,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
   const seg = path.split('/').filter(Boolean);
   try {
     if (path === '/health') return json(200, { ok: true, time: Date.now() });
-    if (path === '/config') return json(200, { vapidPublic: (await vapid()).publicKey, whatsapp: process.env.WA_NUMBER ?? '' });
+    if (path === '/config') { await learnAppUrl(e.headers?.['x-app-origin']); } if (path === '/config') return json(200, { vapidPublic: (await vapid()).publicKey, whatsapp: process.env.WA_NUMBER ?? '' });
     if (path === '/whatsapp' && method === 'GET') {
       const q = e.queryStringParameters ?? {};
       return q['hub.verify_token'] === process.env.WA_VERIFY ? { statusCode: 200, body: q['hub.challenge'] ?? '' } : json(403, { error: 'bad token' });

@@ -21,6 +21,20 @@ jobs:
       - run: npm run build:api && npm run build:web
       - uses: actions/upload-artifact@v4
         with: { name: build, path: "backend/dist\napps/web/dist" }
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: build }
+      - name: Push ready-built app to the deploy branch (servers pull it every 5 min)
+        run: |
+          mkdir out && mkdir out/server out/web && cp backend/dist/server/index.mjs out/server/ && cp -r apps/web/dist/. out/web/
+          echo "${{ github.sha }}" > out/VERSION
+          cd out && git init -q -b deploy && git add -A && git -c user.name=ci -c user.email=ci@namarail.app commit -qm "build ${{ github.sha }}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" deploy
   deploy:
     needs: test
     # Turned on by adding a file named DEPLOY_AWS at the repo root (once AWS unblocks the account)
