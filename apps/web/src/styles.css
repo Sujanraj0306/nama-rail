@@ -178,6 +178,7 @@ ol.card{padding-left:36px;gap:8px}
 .res-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:6px}
 .res-head .dot{margin-right:6px}
 .results h3.over{margin:8px 0 0}
+#one-change{scroll-margin-top:72px}
 .empty{padding:4px 2px}
 .opt{gap:10px!important}
 .train-row{display:flex;flex-direction:column;gap:8px}
@@ -187,7 +188,7 @@ ol.card{padding-left:36px;gap:8px}
 .tr-times strong{display:block;font-size:20px;font-weight:720;letter-spacing:-.02em;line-height:1.1}
 .tr-times small{display:block;color:var(--mute);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42vw}
 .tr-times .end{text-align:right}.tr-times sup{font-size:11px;color:#9A5200;margin-left:2px}
-.tr-dur{display:flex;flex-direction:column;align-items:center;gap:4px}.tr-dur small{max-width:none}
+.tr-dur{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}.tr-dur small{max-width:100%;white-space:normal;text-align:center;line-height:1.15;font-size:11.5px}
 .tr-dur span{display:block;width:100%;height:2px;background:linear-gradient(90deg,var(--blue-100),var(--blue),var(--blue-100));border-radius:2px}
 .tr-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .cls{font-size:12px;font-weight:650;padding:2px 8px;border-radius:6px;background:#F3F7FC;color:var(--ink2);border:1px solid var(--line)}
@@ -307,6 +308,7 @@ ol.card{padding-left:36px;gap:8px}
 .hotel-meta .open{color:#0E7A3C;font-weight:650}.hotel-meta .closed{color:#B42318;font-weight:650}
 .hotel-actions{display:flex;flex-wrap:wrap;gap:8px}
 .hotel-actions .btn{flex:1 1 0;min-width:0;min-height:42px;padding:8px 10px;font-size:14px;gap:6px}
+.alt-book{display:inline-flex;align-items:center;gap:4px;align-self:flex-end;margin-top:6px;color:var(--blue);font-weight:600;text-decoration:none;min-height:32px}
 .attrib{color:var(--mute);text-align:right;padding:0 2px}
 /* Search across India: one-change routes on demand, a change that cannot be made */
 .more-routes{align-self:flex-start}
