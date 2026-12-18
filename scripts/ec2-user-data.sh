@@ -18,6 +18,10 @@ WA_TOKEN=
 WA_PHONE_ID=1590480854138212
 WA_NUMBER=+15556465795
 WA_VERIFY=nama-rail-verify
+# Meta app secret: without it the WhatsApp webhook stays shut (it cannot tell Meta from anyone else).
+WA_APP_SECRET=
+# The app's public https URL (the CloudFront address): every WhatsApp and alert link starts with it.
+APP_URL=
 ENV
 chmod 600 /opt/nama/env
 cat > /opt/nama/update.sh <<'UPD'

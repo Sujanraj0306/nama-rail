@@ -1,7 +1,7 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { maskPnr } from '@nama/engine';
 import { put, query, ttl } from '../db';
-import { learnAppUrl, notifyOnce, vapid } from '../notify';
+import { notifyOnce, vapid } from '../notify';
 import { buildRecovery, hotelsCached, queueHotels } from '../recovery';
 import { addLegs, createTrip, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
@@ -64,7 +64,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
   const seg = path.split('/').filter(Boolean);
   try {
     if (path === '/health') return json(200, { ok: true, time: Date.now() });
-    if (path === '/config') { await learnAppUrl(e.headers?.['x-app-origin']); } if (path === '/config') return json(200, { vapidPublic: (await vapid()).publicKey, whatsapp: process.env.WA_NUMBER ?? '' });
+    if (path === '/config') return json(200, { vapidPublic: (await vapid()).publicKey, whatsapp: process.env.WA_NUMBER ?? '' });
     if (path === '/whatsapp' && method === 'GET') {
       const q = e.queryStringParameters ?? {};
       return q['hub.verify_token'] === process.env.WA_VERIFY ? { statusCode: 200, body: q['hub.challenge'] ?? '' } : json(403, { error: 'bad token' });

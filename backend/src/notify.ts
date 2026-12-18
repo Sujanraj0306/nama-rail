@@ -20,18 +20,16 @@ export async function vapid() {
   return keys;
 }
 let appUrl = process.env.APP_URL ?? '';
-/** Public URL of the app: env, else learned from the browser on first visit and kept in the table. */
+/**
+ * Public URL of the app, used in every WhatsApp and alert link: APP_URL, else the CONFIG/APP_URL row that the tick
+ * writes from its own APP_URL (the API function cannot get it from the template). Never taken from a request header:
+ * a request could otherwise point every link, with its trip token, at another host.
+ */
 export async function getAppUrl(): Promise<string> {
   if (appUrl) return appUrl;
   const c = await get<any>('CONFIG', 'APP_URL');
   if (c?.url) appUrl = c.url;
   return appUrl || 'https://namarail.app';
-}
-export async function learnAppUrl(origin?: string) {
-  if (appUrl || !origin || !/^https:\/\/[a-z0-9.-]+$/i.test(origin) || /localhost/.test(origin)) return;
-  const c = await get<any>('CONFIG', 'APP_URL');
-  if (!c?.url) await put({ pk: 'CONFIG', sk: 'APP_URL', url: origin });
-  appUrl = c?.url ?? origin;
 }
 
 /**
