@@ -160,7 +160,7 @@ describe('auth (local mode)', () => {
     const mine = await call('GET', '/me/trips', undefined, auth(a.idToken));
     expect(mine.body.trips).toHaveLength(1);
     expect(mine.body.trips[0]).toMatchObject({ token: trip.body.token, legs: 2 });
-    expect(mine.body.trips[0].title).toContain('→');
+    expect(mine.body.trips[0].title).toBe('New Delhi → Darbhanga Jn');
     expect((await call('GET', '/me/trips', undefined, auth(b.idToken))).body.trips).toEqual([]);
     // B swaps the phone in its token's payload: signature no longer matches
     const [h, p, sig] = b.idToken.split('.');

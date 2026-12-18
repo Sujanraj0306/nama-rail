@@ -1,5 +1,6 @@
 import { AdminDeleteUserCommand, AdminUserGlobalSignOutCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { del, get, put, query } from './db';
+import { station } from './rail';
 import { load, type TripMeta } from './trips';
 
 /**
@@ -39,7 +40,11 @@ export async function setPrefs(phone: string, p: { waOptIn?: unknown; onboarded?
   return upsertUser(phone, patch);
 }
 
-const stopName = (l: TripMeta['legs'][number], code: string) => l.stops?.find((s) => s.code === code)?.name ?? code;
+const titleCase = (s: string) => s.toLowerCase().replace(/(^|[\s(\-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+const stopName = (l: TripMeta['legs'][number], code: string) => {
+  const n = station(code)?.name ?? l.stops?.find((s) => s.code === code)?.name;
+  return n ? titleCase(n) : code;
+};
 export function tripSummary(t: TripMeta): TripLink {
   const first = t.legs[0], last = t.legs[t.legs.length - 1];
   return {
