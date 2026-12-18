@@ -28,6 +28,33 @@ const log = (fn: RkFn, ms: number, ok: boolean, month: number, reason?: RkFail) 
 
 class Timeout extends Error {}
 
+/**
+ * When RailKit says the plan's quota is used up (or the key is not subscribed), it is not called again for an hour; after
+ * a plain rate limit (429), for a minute. Every function shares the pause through one row (RAILKIT / OFF), so searches
+ * go straight to the cache and the 2016 timetable with their honest notes instead of repeating failed calls.
+ */
+const OFF_QUOTA_MS = 60 * 60_000, OFF_RATE_MS = 60_000;
+let offUntil = 0; // this instance's copy of the row
+export function pauseFor(status: number | undefined, error: string): { ms: number; why: 'quota' | 'rate' } | null {
+  if (/quota|exceeded|not subscribed|subscription/i.test(error)) return { ms: OFF_QUOTA_MS, why: 'quota' };
+  if (status === 429 || /too many requests|rate limit|\b429\b/i.test(error)) return { ms: OFF_RATE_MS, why: 'rate' };
+  return null;
+}
+async function paused(now: number): Promise<boolean> {
+  if (offUntil > now) return true;
+  const row = await get<{ until?: number }>('RAILKIT', 'OFF').catch(() => undefined);
+  if ((row?.until ?? 0) > now) { offUntil = row!.until!; return true; }
+  return false;
+}
+async function pause(now: number, p: { ms: number; why: string }) {
+  if (offUntil > now) return;
+  offUntil = now + p.ms;
+  console.log(`railkit off ${p.why} ${Math.round(p.ms / 60_000)}m`);
+  await put({ pk: 'RAILKIT', sk: 'OFF', until: offUntil, why: p.why, ttl: Math.floor(offUntil / 1000) + 3600 }).catch(() => {});
+}
+/** For tests: forget this instance's copy of the pause. */
+export const resetPause = () => { offUntil = 0; };
+
 /** Counts the SDK calls (not cache hits) made inside one piece of work, e.g. one search (meta.railkitCalls). */
 const counter = new AsyncLocalStorage<{ n: number }>();
 export async function countCalls<T>(work: () => Promise<T>): Promise<{ value: T; calls: number }> {
@@ -48,6 +75,7 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
     const hit = await get<{ ok: boolean; data?: any; error?: string; at: number; exp: number }>(pk, 'V');
     if (hit && hit.exp > now) return hit.ok ? { ok: true, data: hit.data, at: hit.at, cached: true } : { ok: false, reason: 'api', error: hit.error, at: hit.at };
 
+    if (await paused(now)) return { ok: false, reason: 'budget', at: now }; // quota gone or rate-limited: no call, nothing counted
     const taken = await takeCall(now);
     if (taken === null) { log(fn, 0, false, monthlyCap(), 'budget'); return { ok: false, reason: 'budget', at: now }; }
     month = taken;
@@ -70,6 +98,8 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
     }
     const error = String(res?.error ?? 'empty response').slice(0, 200);
     log(fn, ms, false, month, 'api');
+    const p = pauseFor(res?.statusCode, error);
+    if (p) await pause(now, p);
     if (cacheableFailure(res?.statusCode)) {
       const s = Math.min(ttlSeconds, 600);
       await put({ pk, sk: 'V', ok: false, error, at: now, exp: now + s * 1000, ttl: Math.floor(now / 1000) + s + 3600 }).catch(() => {});
@@ -78,6 +108,8 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
   } catch (e) {
     const reason: RkFail = e instanceof Timeout ? 'timeout' : 'error';
     log(fn, Date.now() - now, false, month, reason);
+    const p = reason === 'error' ? pauseFor((e as any)?.status ?? (e as any)?.response?.status, String((e as Error)?.message ?? '')) : null;
+    if (p) await pause(now, p);
     return { ok: false, reason, at: now };
   }
 }
