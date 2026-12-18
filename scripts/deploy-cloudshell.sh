@@ -25,6 +25,10 @@ sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capa
   --no-fail-on-empty-changeset --no-confirm-changeset \
   --parameter-overrides VapidPublic="$PUB" VapidPrivate="$PRIV" LlmProvider="$LLM" UseCdn="${USE_CDN:-false}" \
   BedrockModel="${BEDROCK_MODEL:-apac.anthropic.claude-haiku-4-5-20251001-v1:0}"
+# Lambda makes its log groups with no expiry: keep 14 days (logs hold masked numbers and request ids only)
+for g in $(aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/$STACK-" --query 'logGroups[].logGroupName' --output text); do
+  aws logs put-retention-policy --log-group-name "$g" --retention-in-days 14 || echo "== could not set log retention on $g"
+done
 out() { aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 B=$(out WebBucketName)
 if [ -n "$B" ] && [ "$B" != None ]; then  # only with CloudFront: the bucket exists then

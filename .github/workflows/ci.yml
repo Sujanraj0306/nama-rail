@@ -90,6 +90,10 @@ jobs:
           P+=("UseCdn=${{ vars.USE_CDN || 'false' }}")  # set USE_CDN=true once AWS verifies the account for CloudFront
           sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capabilities CAPABILITY_IAM --region $AWS_REGION \
             --no-fail-on-empty-changeset --no-confirm-changeset --parameter-overrides "${P[@]}"
+          # Lambda makes its log groups with no expiry: keep 14 days (logs hold masked numbers and request ids only)
+          for g in $(aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/$STACK-" --query 'logGroups[].logGroupName' --output text); do
+            aws logs put-retention-policy --log-group-name "$g" --retention-in-days 14 || echo "::warning::could not set 14-day retention on $g"
+          done
           out() { aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
           echo "APP_URL=$(out AppUrl)" >> $GITHUB_ENV; echo "BUCKET=$(out WebBucketName)" >> $GITHUB_ENV; echo "DIST=$(out DistributionId)" >> $GITHUB_ENV
       - name: Upload web app and clear the CDN cache
