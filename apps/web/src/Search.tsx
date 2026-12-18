@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, Option, Route, SearchResult, Station, tripsAdded } from './api';
 import { addDays, checkedText, dayDiff, dur, istYmd, pretty, rupees, trainsFor } from './flow';
-import { Dict, Lang, LEVEL_UI, time } from './i18n';
+import { Dict, errText, Lang, LEVEL_UI, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
 import { StationInput } from './StationInput';
@@ -29,7 +29,7 @@ export function Search({ t, lang }: { t: Dict; lang: Lang }) {
       setRes(full);
       sessionStorage.setItem(SAVED, JSON.stringify({ q, res: full }));
       setTimeout(() => document.getElementById('results')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
-    } catch (e: any) { setErr(e.message); setRes(null); } finally { setBusy(false); }
+    } catch (e: any) { setErr(errText(e, lang)); setRes(null); } finally { setBusy(false); }
   }
 
   return (
@@ -78,7 +78,7 @@ function Results({ r, t, lang }: { r: SearchResult & { pax: number; cls: string;
       const c = await api.create({ trains: trainsFor(opts, r.cls), lang });
       tripsAdded(c, `${pretty(opts[0].fromName, opts[0].from)} → ${pretty(opts[opts.length - 1].toName, opts[opts.length - 1].to)}`, 'search');
       navigate(`/t/${c.token}`);
-    } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
+    } catch (e: any) { setErr(errText(e, lang)); } finally { setBusy(''); }
   }
   const actions = (key: string, opts: Option[], bookUrl: string) => (
     <div className="opt-actions">
@@ -92,9 +92,9 @@ function Results({ r, t, lang }: { r: SearchResult & { pax: number; cls: string;
       <div className="res-head">
         <h2>{t.resultsFor} {day}</h2>
         {/* 'Checked …' only next to live trains that came back, never next to the 2016 timetable or an empty list */}
-        {r.source === 'live' && (r.direct.length > 0 || r.oneChange.length > 0) && <span className="small muted"><span className="dot" />{checkedText(r.checkedAt, Date.now(), time, lang)}</span>}
+        {r.source === 'live' && (r.direct.length > 0 || r.oneChange.length > 0) && <span className="small muted"><span className="dot" />{checkedText(r.checkedAt, Date.now(), (x) => time(x, lang), lang)}</span>}
       </div>
-      {r.note && <div className="banner note"><Icon name="info" size={18} /><span>{r.note}</span></div>}
+      {r.note && <div className="banner note"><Icon name="info" size={18} /><span>{noteText(r.noteCode, r.note, lang)}</span></div>}
       {err && <p className="error" role="alert">{err}</p>}
 
       <h3 className="over">{t.direct} · {r.direct.length}</h3>

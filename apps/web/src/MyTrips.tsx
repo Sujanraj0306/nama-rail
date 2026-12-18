@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { accountTrips, onAccountChange } from './accountBridge';
 import { api, ApiError, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
 import { changeGap, countdown, dur, orderTrips, pretty, TripItem, tripsConnect as connects } from './flow';
-import { dayTime, Dict, Lang, LEVEL_UI } from './i18n';
+import { dayTime, Dict, errText, Lang, LEVEL_UI } from './i18n';
 import { Icon } from './Icon';
 import { linkTo } from './nav';
 
@@ -52,7 +52,7 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
 
   async function act(key: string, fn: () => Promise<string | void>) {
     setBusy(key); setMsg('');
-    try { const m = await fn(); if (m) setMsg(m); await load(); } catch (e: any) { setMsg(e.message); } finally { setBusy(''); }
+    try { const m = await fn(); if (m) setMsg(m); await load(); } catch (e: any) { setMsg(errText(e, lang)); } finally { setBusy(''); }
   }
   const split = (x: Item, legId: string) => act('s' + x.token + legId, async () => { const r = await api.split(x.token, legId); rememberTrip(r.token, lang === 'hi' ? 'नई यात्रा' : 'New trip'); });
   const join = (a: Item, b: Item) => act('j' + a.token, async () => { const r = await api.merge(a.token, b.token); forgetTrip(b.token); if (!a.device) rememberTrip(r.token, a.title); return r.warnings.join(' '); });
@@ -105,7 +105,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
                   <span className="leg-n" aria-label={t.trainN(i + 1)}>{i + 1}</span>
                   <div>
                     <div className="tl-name"><b>{l.trainName ?? l.trainNo}</b> <span className="muted small">{l.trainNo}</span></div>
-                    <div className="small tl-when">{pretty(l.fromName, l.from)} {l.schedDep ? dayTime(l.schedDep) : ''} → {pretty(l.toName, l.to)} {l.schedArr ? dayTime(l.schedArr) : ''}</div>
+                    <div className="small tl-when">{pretty(l.fromName, l.from)} {l.schedDep ? dayTime(l.schedDep, lang) : ''} → {pretty(l.toName, l.to)} {l.schedArr ? dayTime(l.schedArr, lang) : ''}</div>
                   </div>
                 </li>
                 {i < v.legs.length - 1 && (
@@ -129,7 +129,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
           : <button className="secondary" disabled={!!busy} onClick={() => onTrack(x)}><Icon name="radar" size={16} />{busy === 't' + x.token ? '…' : t.startTracking}</button>)}
         <a className="btn primary" {...linkTo(`/t/${x.token}`)}>{t.open}<Icon name="arrow" size={16} /></a>
       </div>
-      {v?.tracking && !v.tracking.started && <p className="small muted">{t.trackingFrom(dayTime(v.tracking.from))}</p>}
+      {v?.tracking && !v.tracking.started && <p className="small muted">{t.trackingFrom(dayTime(v.tracking.from, lang))}</p>}
       {x.device && <button className="link small remove" onClick={onRemove}>{t.removeHere}</button>}
     </article>
   );

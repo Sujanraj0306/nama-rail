@@ -15,8 +15,8 @@ export interface TripView { token: string; code: string; /** read-only token for
   arrivals?: ArrivalView[];
   /** live checks start at `from` (2 h before the first train unless the user starts them) */
   tracking?: { from: number; started: boolean };
-  /** honest note when live data failed or the 2016 timetable was used */
-  dataNote?: string }
+  /** honest note when live data failed or the 2016 timetable was used; dataNotes: the same as codes (for Hindi) */
+  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016')[] }
 
 /** GET /search (contract shapes) */
 export interface Option {
@@ -24,20 +24,20 @@ export interface Option {
   classes: string[]; runsOnDate: boolean; runningDaysUnknown?: boolean; fare?: { cls: string; perPerson: number; total: number }; seats?: string; bookUrl: string;
 }
 export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin?: number; level: Level; totalFare?: number; perPerson?: number }
-export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; direct: Option[]; oneChange: Route[] }
+export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: string; direct: Option[]; oneChange: Route[] }
 export interface Station { code: string; name: string }
 export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string }
 export interface Created { token: string; code: string; warnings: string[]; trips?: { token: string; code: string }[] }
 
 /** An API error with its HTTP status (404: the trip is gone, e.g. merged into another). */
-export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
+export class ApiError extends Error { constructor(message: string, public status: number, public code?: string, public params?: Record<string, string>) { super(message); } }
 
 async function req<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   const auth = await authHeader(); // signed in (optional): trips created now are linked to the account
   const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 401 && auth.authorization && !retried && (await refreshSession())) return req<T>(method, path, body, true);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(j.error ?? `Request failed (${r.status})`, r.status);
+  if (!r.ok) throw new ApiError(j.error ?? `Request failed (${r.status})`, r.status, j.code, j.params); // code: errText (i18n.ts) words it in Hindi
   return j as T;
 }
 

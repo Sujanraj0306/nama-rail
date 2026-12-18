@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, Created, Station, TrainInput, tripsAdded } from './api';
 import { addDays, fitWithin, istYmd, pretty } from './flow';
-import { Dict, Lang } from './i18n';
+import { Dict, errText, Lang } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
 import { StationInput } from './StationInput';
@@ -32,7 +32,7 @@ export function AddTickets({ t, lang }: { t: Dict; lang: Lang }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  async function run(fn: () => Promise<void>) { setBusy(true); setErr(''); try { await fn(); } catch (e: any) { setErr(e.message === 'bad-image' ? (lang === 'hi' ? 'यह तस्वीर नहीं खुली। PNG या JPEG स्क्रीनशॉट चुनें।' : 'Could not open that picture. Use a PNG or JPEG screenshot.') : e.message); } finally { setBusy(false); } }
+  async function run(fn: () => Promise<void>) { setBusy(true); setErr(''); try { await fn(); } catch (e: any) { setErr(e.message === 'bad-image' ? (lang === 'hi' ? 'यह तस्वीर नहीं खुली। PNG या JPEG स्क्रीनशॉट चुनें।' : 'Could not open that picture. Use a PNG or JPEG screenshot.') : errText(e, lang)); } finally { setBusy(false); } }
   const tabs = [['paste', 'paste', t.tabPaste], ['photo', 'camera', t.tabPhoto], ['train', 'hash', t.tabTrain]] as const;
   return (
     <section className="card add">

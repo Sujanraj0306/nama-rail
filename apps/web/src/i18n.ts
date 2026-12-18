@@ -41,6 +41,14 @@ const D = {
     sample: 'sample', removeHere: 'Remove from this phone', notFound: 'This trip is no longer available.', checkTimes: 'Check times',
     noOnward: 'No trains found from the live source. Check IRCTC directly.', noBack: 'No return trains found from the live source.',
     noLive: 'No live data yet', cancelled: 'Cancelled',
+    retiringSub: 'Inside the station · booked with your PNR', walk: (m: number, min: number) => `${m} m · ${min} min walk`, priceOn: 'Price on Booking.com',
+    refundFrom: "3 h from the first train's arrival", tdrBtn: 'IRCTC refund (TDR)',
+    refundLinkNote: "This refund needs the two PNRs to be linked as a connecting journey on IRCTC. Tickets from some third-party apps can't use this reason.",
+    refundStarts: (name: string, at: string) => `The 3 hours start when your train reaches ${name} (about ${at}).`,
+    recordLine: (typical: string, onTime: number, runs: number) => `usually ${typical} late · on time ${onTime}/${runs}`,
+    reviewTags: { 'On time': 'On time', Clean: 'Clean', Crowded: 'Crowded', 'Good food': 'Good food', 'Safe at night': 'Safe at night' } as Record<string, string>,
+    todayRule: '', tatkal: '', stayNote: '', refundSteps: (_trainNo: string): string[] => [], demoLink: 'See a 2-minute demo',
+    allOnTrack: 'All connections are on track.', back: 'Back', arrives: 'arrives',
   },
   hi: {
     tagline: 'आपकी पूरी रेल यात्रा, हमारी नज़र में।',
@@ -80,6 +88,17 @@ const D = {
     sample: 'नमूना', removeHere: 'इस फ़ोन से हटाएँ', notFound: 'यह यात्रा अब उपलब्ध नहीं है।', checkTimes: 'समय जाँच लें',
     noOnward: 'लाइव स्रोत से कोई ट्रेन नहीं मिली। सीधे IRCTC पर देखें।', noBack: 'लाइव स्रोत से वापसी की कोई ट्रेन नहीं मिली।',
     noLive: 'लाइव जानकारी अभी नहीं', cancelled: 'रद्द',
+    retiringSub: 'स्टेशन के अंदर · आपके PNR से बुक होता है', walk: (m: number, min: number) => `${m} मी · ${min} मिनट पैदल`, priceOn: 'Booking.com पर कीमत',
+    refundFrom: 'पहली ट्रेन के पहुँचने से 3 घंटे', tdrBtn: 'IRCTC रिफ़ंड (TDR)',
+    refundLinkNote: 'इस रिफ़ंड के लिए दोनों PNR IRCTC पर कनेक्टिंग यात्रा के रूप में जुड़े होने चाहिए। कुछ थर्ड-पार्टी ऐप के टिकट यह कारण नहीं ले सकते।',
+    refundStarts: (name: string, at: string) => `${name} पहुँचने पर 3 घंटे शुरू होंगे (लगभग ${at})।`,
+    recordLine: (typical: string, onTime: number, runs: number) => `आमतौर पर ${typical} देर · ${runs} में ${onTime} बार समय पर`,
+    reviewTags: { 'On time': 'समय पर', Clean: 'साफ़', Crowded: 'भीड़', 'Good food': 'अच्छा खाना', 'Safe at night': 'रात में सुरक्षित' } as Record<string, string>,
+    todayRule: 'चार्ट बनने के बाद, रवानगी से लगभग 30 मिनट पहले तक, उसी दिन की सीटें करंट बुकिंग में मिलती हैं।',
+    tatkal: 'तत्काल यात्रा से एक दिन पहले खुलता है (AC सुबह 10:00, नॉन-AC सुबह 11:00)। कल की ट्रेनों के लिए रिमाइंडर लगाएँ।',
+    stayNote: 'रिटायरिंग रूम स्टेशन के अंदर हैं और कन्फ़र्म या RAC PNR चाहिए। होटल सूची OpenStreetMap से; कीमत बुकिंग साइट पर।',
+    refundSteps: (trainNo: string): string[] => ['IRCTC खोलें → My Transactions → File TDR', `ट्रेन ${trainNo} का टिकट चुनें`, 'कारण: “पहली ट्रेन देर से चलने के कारण कनेक्टिंग ट्रेन छूटना”'],
+    demoLink: '2 मिनट का डेमो देखें', allOnTrack: 'सभी कनेक्शन समय पर हैं।', back: 'वापस', arrives: 'पहुँचे',
   },
 };
 export type Dict = typeof D.en;
@@ -94,14 +113,44 @@ export const LEVEL_UI: Record<Level, { color: string; tint: string; ink: string;
   red: { color: '#DC2626', tint: '#FEECEC', ink: '#B42318', en: 'Missed', hi: 'छूट गई', enLine: 'Connection gone. Here is the best way on.', hiLine: 'कनेक्शन छूट गया। आगे का रास्ता देखें।' },
 };
 
-export function time(t: number): string {
-  return new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const locale = (lang: Lang = 'en') => (lang === 'hi' ? 'hi-IN' : 'en-IN');
+export function time(t: number, lang: Lang = 'en'): string {
+  return new Date(t).toLocaleTimeString(locale(lang), { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 }
-export function dayTime(t: number): string {
-  return new Date(t).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+export function dayTime(t: number, lang: Lang = 'en'): string {
+  return new Date(t).toLocaleString(locale(lang), { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 }
-export function mins(m: number): string {
+export function mins(m: number, lang: Lang = 'en'): string {
   const s = m < 0 ? '−' : ''; m = Math.abs(Math.round(m));
   const h = Math.floor(m / 60), r = m % 60;
-  return s + (h ? `${h} h ${r} min` : `${r} min`);
+  const [uh, um] = lang === 'hi' ? ['घंटे', 'मिनट'] : ['h', 'min'];
+  return s + (h ? `${h} ${uh} ${r} ${um}` : `${r} ${um}`);
+}
+
+/** Notes the backend sends as codes (search, trip, options): Hindi text here; in English the backend's own text is shown. */
+const HI_NOTES: Record<string, string> = {
+  timetable2016: 'लाइव जानकारी नहीं मिली, 2016 का टाइमटेबल दिखा रहे हैं। यात्रा से पहले समय जाँच लें।',
+  nothing: 'इस तारीख़ को इन स्टेशनों के बीच कोई ट्रेन नहीं मिली। लाइव जानकारी शायद उपलब्ध नहीं; यात्रा से पहले IRCTC पर देखें।',
+  partly: 'कुछ ट्रेन खोजें नहीं हो पाईं; सूची अधूरी हो सकती है। यात्रा से पहले IRCTC पर देखें।',
+  liveDown: 'लाइव जानकारी नहीं मिली, टाइमटेबल दिखा रहे हैं',
+  tripTimetable2016: 'पुराना टाइमटेबल (2016), समय जाँच लें',
+  recLiveDown: 'लाइव ट्रेन खोज अभी उपलब्ध नहीं। फ़ैसला करने से पहले IRCTC या NTES देखें।',
+  recNoDirect: 'यहाँ से आगे आज या कल कोई सीधी ट्रेन नहीं मिली। बदलाव वाले रास्तों के लिए IRCTC देखें।',
+  recPartly: 'कुछ ट्रेन खोजें नहीं हो पाईं; सूची अधूरी हो सकती है।',
+};
+export const noteText = (code: string | undefined, english: string | undefined, lang: Lang) => (lang === 'hi' && code && HI_NOTES[code]) || english || '';
+
+/** API errors with a code (backend UserError): in Hindi from here, else the backend's English message. */
+const HI_ERRORS: Record<string, (p: Record<string, string>) => string> = {
+  'no-pnr': () => '10 अंकों का PNR नहीं मिला। बुकिंग SMS पेस्ट करें या PNR लिखें।',
+  'vision-off': () => 'टिकट की तस्वीर अभी नहीं पढ़ी जा सकती। PNR लिखें या पेस्ट करें।',
+  'no-pnr-picture': () => 'तस्वीर में 10 अंकों का PNR नहीं मिला। PNR लिखें या पेस्ट करें।',
+  'train-not-found': (p) => `ट्रेन ${p.trainNo} ${p.from} से ${p.to} तक नहीं मिली।${p.stops ? ` यह इन स्टेशनों पर रुकती है: ${p.stops}।` : ' ट्रेन नंबर जाँचें।'}`,
+  'not-running': (p) => `ट्रेन ${p.trainNo} ${p.date} को ${p.from} से नहीं चलती।${p.next ? ` अगली ${p.next} को है।` : ''}`,
+  'not-connected': () => 'ये ट्रेनें आपस में नहीं जुड़तीं। इन्हें अलग यात्राएँ रखें।',
+  'owner-only': () => 'इस यात्रा को बदलने के लिए उसी नंबर से साइन इन करें जिसकी यह यात्रा है।',
+};
+export function errText(e: unknown, lang: Lang): string {
+  const x = e as { message?: string; code?: string; params?: Record<string, string> };
+  return (lang === 'hi' && x?.code && HI_ERRORS[x.code]?.(x.params ?? {})) || x?.message || String(e);
 }

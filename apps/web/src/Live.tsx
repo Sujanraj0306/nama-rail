@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ArrivalState, type ConnectionResult, type Level, type MonitorState } from '@nama/engine';
 import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
 import { checkedText, countdown, istYmd, pretty, riskLine } from './flow';
-import { dayTime, Dict, Lang, LEVEL_UI, mins, time } from './i18n';
+import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
 import { localArrivals, localEvaluate } from './offline';
 import { RouteMap, StopList } from './RouteMap';
 import { Icon } from './Icon';
@@ -100,9 +100,9 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
         <div className="col">
           <h2 className="trip-h">{title}</h2>
           <TripStatus view={view} now={now} t={t} lang={lang} family={family} onTrack={async () => { try { await api.track(token); await load(); } catch (e: any) { setToast(e.message); } }} />
-          {view.dataNote && <div className="banner note"><Icon name="info" size={18} /><span>{view.dataNote}</span></div>}
+          {view.dataNote && <div className="banner note"><Icon name="info" size={18} /><span>{lang === 'hi' && view.dataNotes?.length ? view.dataNotes.map((c) => noteText(c === 'timetable2016' ? 'tripTimetable2016' : c, '', lang)).join('। ') : view.dataNote}</span></div>}
           {conns.length ? <RiskLines conns={conns} legs={view.legs} token={token} t={t} lang={lang} family={family} /> : (
-            <section className="level" style={lv(view.level)}><h1>{running?.delayMin ? mins(running.delayMin) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1><p>{view.legs[0]?.trainName}</p></section>
+            <section className="level" style={lv(view.level)}><h1>{running?.delayMin ? mins(running.delayMin, lang) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1><p>{view.legs[0]?.trainName}</p></section>
           )}
           {next && next.minutesAway <= 90 && !bannerShown && <p className="card slim arrive"><Icon name="pin" size={18} /><span><small className="over">{t.gettingDown}</small><br />{arrivalText({ name: next.name, minutes: next.minutesAway, final: next.final }, lang)}</span></p>}
           {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
@@ -132,8 +132,8 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
           {view.alerts.length > 0 && (
             <details className="card slim"><summary>{lang === 'hi' ? 'अलर्ट' : 'Alerts'} ({view.alerts.length})</summary>
               {view.alerts.slice().reverse().map((a, i) => a.kind === 'arrival'
-                ? <p key={i} className="alert"><Icon name="pin" size={14} /><span>{dayTime(a.time)} · {a.reason}</span></p>
-                : <p key={i} className="alert"><span className="dot" style={{ background: LEVEL_UI[a.to].color }} /><span>{dayTime(a.time)} · <b>{LEVEL_UI[a.to][lang]}</b> · {a.reason}</span></p>)}
+                ? <p key={i} className="alert"><Icon name="pin" size={14} /><span>{dayTime(a.time, lang)} · {a.reason}</span></p>
+                : <p key={i} className="alert"><span className="dot" style={{ background: LEVEL_UI[a.to].color }} /><span>{dayTime(a.time, lang)} · <b>{LEVEL_UI[a.to][lang]}</b> · {a.reason}</span></p>)}
             </details>
           )}
         </div>
@@ -157,8 +157,8 @@ function TripStatus({ view, now, t, lang, family, onTrack }: { view: TripView; n
         {cd.phase === 'before' ? <span className="departs before"><Icon name="clock" size={16} />{cd.text}</span> : <span />}
         {tr?.started && <span className="tracking on"><span className="dot" />{t.trackingOn}</span>}
       </div>
-      {cd.phase === 'before' && <p className="small muted">{pretty(a.trainName, a.trainNo)} · {pretty(a.fromName, a.from)} {dayTime(a.schedDep)}</p>}
-      {tr && !tr.started && <p className="small muted">{t.trackingFrom(dayTime(tr.from))}</p>}
+      {cd.phase === 'before' && <p className="small muted">{pretty(a.trainName, a.trainNo)} · {pretty(a.fromName, a.from)} {dayTime(a.schedDep, lang)}</p>}
+      {tr && !tr.started && <p className="small muted">{t.trackingFrom(dayTime(tr.from, lang))}</p>}
       {tr && !tr.started && !family && (
         <button className="secondary wide" disabled={busy} onClick={async () => { setBusy(true); try { await onTrack(); } finally { setBusy(false); } }}><Icon name="radar" size={17} />{busy ? '…' : t.startTracking}</button>
       )}
@@ -173,7 +173,7 @@ function RiskLines({ conns, legs, token, t, lang, family }: { conns: ConnectionR
     <>
       {conns.map((c, i) => {
         const name = pretty(legs[c.index]?.toName, c.at);
-        const line = riskLine(c, name, LEVEL_UI[c.level][lang], time, lang);
+        const line = riskLine(c, name, LEVEL_UI[c.level][lang], (x) => time(x, lang), lang);
         const isOpen = open === i;
         return (
           <section key={i} className={`level risk ${c.dependsOnPlanB ? 'planb-dep' : ''}`} style={lv(c.level)} aria-label={line.text}>
@@ -186,7 +186,7 @@ function RiskLines({ conns, legs, token, t, lang, family }: { conns: ConnectionR
                 <p>{c.reason}</p>
                 {/* 'You will make your connection' only when there is a reading (or a later level) behind it */}
                 {(c.level !== 'green' || legs[c.index]?.delayMin !== undefined) && <p className="strong">{lang === 'hi' ? LEVEL_UI[c.level].hiLine : LEVEL_UI[c.level].enLine}</p>}
-                <div className="metric"><b>{mins(Math.abs(c.marginMin))}</b>{c.marginMin >= 0 ? t.spare : t.short}</div>
+                <div className="metric"><b>{mins(Math.abs(c.marginMin), lang)}</b>{c.marginMin >= 0 ? t.spare : t.short}</div>
                 {!family && conns.length > 1 && c.level !== 'green' && <button className="link" onClick={() => navigate(`/t/${token}/recovery?i=${i}`)}>{t.optionsAt(name)}<Icon name="arrow" size={16} /></button>}
               </div>
             )}
@@ -212,7 +212,7 @@ function AddMore({ view, t, lang, onAdded, onDone }: { view: TripView; t: Dict; 
   );
   async function run(fn: () => Promise<string>) {
     setBusy(true); setMsg('');
-    try { const m = await fn(); setText(''); setAdding(false); onAdded(m); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
+    try { const m = await fn(); setText(''); setAdding(false); onAdded(m); } catch (e: any) { setMsg(errText(e, lang)); } finally { setBusy(false); }
   }
   return (
     <section className="card accent"><h3>{t.addNext}</h3>
@@ -246,20 +246,20 @@ function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: Connection
             <div className="row">
               <div><div className="name">{l.trainName ?? l.trainNo}</div><div className="muted small">{l.trainNo}{l.pnr ? ` · PNR ${l.pnr}` : ''}</div></div>
               {/* no reading is not "on time": a grey pill that says so */}
-              <div className={`delay ${l.cancelled ? 'bad' : l.delayMin === undefined ? 'unknown' : l.delayMin > 15 ? 'late' : 'ok'}`}>{l.cancelled ? t.cancelled : l.delayMin === undefined ? t.noLive : l.delayMin <= 0 ? (lang === 'hi' ? 'समय पर' : 'on time') : '+' + mins(l.delayMin)}</div>
+              <div className={`delay ${l.cancelled ? 'bad' : l.delayMin === undefined ? 'unknown' : l.delayMin > 15 ? 'late' : 'ok'}`}>{l.cancelled ? t.cancelled : l.delayMin === undefined ? t.noLive : l.delayMin <= 0 ? (lang === 'hi' ? 'समय पर' : 'on time') : '+' + mins(l.delayMin, lang)}</div>
             </div>
-            <div className="when"><span>{pretty(l.fromName, l.from)}</span><span>{dayTime(l.schedDep)}</span><span>{pretty(l.toName, l.to)}</span><span>{dayTime(l.schedArr)}</span></div>
+            <div className="when"><span>{pretty(l.fromName, l.from)}</span><span>{dayTime(l.schedDep, lang)}</span><span>{pretty(l.toName, l.to)}</span><span>{dayTime(l.schedArr, lang)}</span></div>
             {(l.scheduleSource || l.checkedAt) && (
               <div className="leg-src small">
                 {l.scheduleSource && <span className={`src-tag ${l.scheduleSource}`}>{t.schedSrc[l.scheduleSource] ?? l.scheduleSource}</span>}
-                {l.checkedAt && <span className="muted">{t.schedSrc.live} · {checkedText(l.checkedAt, Date.now(), time, lang)}</span>}
+                {l.checkedAt && <span className="muted">{t.schedSrc.live} · {checkedText(l.checkedAt, Date.now(), (x) => time(x, lang), lang)}</span>}
               </div>
             )}
-            <TrackRecord trainNo={l.trainNo} t={t} />
+            <TrackRecord trainNo={l.trainNo} t={t} lang={lang} />
             {c && (
               <div className="chip" style={{ color: LEVEL_UI[c.level].ink, background: LEVEL_UI[c.level].tint }}>
                 <span className="dot" style={{ background: LEVEL_UI[c.level].color }} />
-                {pretty(l.toName, c.at)} · {c.marginMin >= 0 ? mins(c.marginMin) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
+                {pretty(l.toName, c.at)} · {c.marginMin >= 0 ? mins(c.marginMin, lang) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin, lang)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
               </div>
             )}
           </div>
@@ -269,14 +269,14 @@ function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: Connection
   );
 }
 
-function TrackRecord({ trainNo, t }: { trainNo: string; t: Dict }) {
+function TrackRecord({ trainNo, t, lang }: { trainNo: string; t: Dict; lang: Lang }) {
   const [r, setR] = useState<any>(null);
   useEffect(() => { api.record(trainNo).then(setR).catch(() => {}); }, [trainNo]);
   if (!r?.runs) return null;
   const col = (d: number) => (d <= 15 ? '#16A34A' : d <= 60 ? '#D97706' : d <= 120 ? '#EA580C' : '#DC2626');
   return (
     <div className="record small">
-      <span className="muted">{t.record}: </span>usually {mins(r.typicalDelayMin)} late · on time {r.onTime}/{r.runs}{r.rating ? <> · <Icon name="star" size={12} fill /> {r.rating}</> : ''}{r.sample ? ' · sample' : ''}
+      <span className="muted">{t.record}: </span>{t.recordLine(mins(r.typicalDelayMin, lang), r.onTime, r.runs)}{r.rating ? <> · <Icon name="star" size={12} fill /> {r.rating}</> : ''}{r.sample ? ` · ${t.sample}` : ''}
       <div className="dots">{r.last.map((d: number, i: number) => <span key={i} style={{ background: col(d) }} />)}</div>
     </div>
   );
@@ -322,7 +322,7 @@ function Review({ view, t }: { view: TripView; t: Dict }) {
   }
   return (
     <section className="card slim"><b>{t.review}</b> <span className="muted small">{l.trainName}</span>
-      <div className="tags">{TAGS.map((x) => <button key={x} className={tags.includes(x) ? 'tag on' : 'tag'} onClick={() => setTags(tags.includes(x) ? tags.filter((y) => y !== x) : [...tags, x])}>{x}</button>)}</div>
+      <div className="tags">{TAGS.map((x) => <button key={x} className={tags.includes(x) ? 'tag on' : 'tag'} onClick={() => setTags(tags.includes(x) ? tags.filter((y) => y !== x) : [...tags, x])}>{t.reviewTags[x] ?? x}</button>)}</div>
       <div className="stars">{[1, 2, 3, 4, 5].map((s) => <button key={s} aria-label={`${s} of 5`} onClick={() => rate(s)}><Icon name="star" size={26} fill /></button>)}</div>
     </section>
   );
