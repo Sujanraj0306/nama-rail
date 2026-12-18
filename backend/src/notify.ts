@@ -49,7 +49,8 @@ export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'e
       catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
     }
   }
-  results.push(...(await whatsappAlert(token, alert, text, title, body ?? '', link)));
+  // a WhatsApp failure must not stop the caller saving the trip (the push would go again next minute)
+  results.push(...(await whatsappAlert(token, alert, text, title, body ?? '', link).catch((e) => { console.error('wa alert', (e as Error)?.message); return [] as string[]; })));
   return results;
 }
 

@@ -255,9 +255,11 @@ async function answer(c: Ctx, intent: Intent, t: TripMeta, stationQ: string): Pr
       const delay = o ? projectDelay(ev.obs, leg.trainNo, now, sched) : 0;
       const eta = fromView?.etaAt ?? sched + delay * M;
       const verb = s.getDown || s.stop?.arr !== undefined ? 'reaches' : 'leaves';
-      const late = o ? ` (${fmtDelay(Math.round((eta - sched) / M))})` : ` by the timetable.${noLive(t, v)}`;
+      // the delay expected there (the engine's projection), not the delay now
+      const by = Math.round((eta - sched) / M);
+      const late = o ? `, ${by > 0 ? `about ${fmtDelay(by)}` : 'on time'}.` : ` by the timetable.${noLive(t, v)}`;
       const line = eta >= now - 2 * M
-        ? `Train ${leg.trainNo} ${verb} ${nm(s.code, s.name)} around ${istTime(eta)}${late}${o ? '.' : ''}`
+        ? `Train ${leg.trainNo} ${verb} ${nm(s.code, s.name)} around ${istTime(eta)}${late}`
         : `Train ${leg.trainNo} was due at ${nm(s.code, s.name)} around ${istTime(eta)}.`;
       return say(c, `${demo}${line}\n${link}`);
     }

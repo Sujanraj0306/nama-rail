@@ -224,7 +224,7 @@ describe('whatsapp bot', () => {
     // arrives T0+2h+95min, the next train leaves T0+3h, 30 min to change at Lucknow Jn: 65 min short
     expect(textOf(conn)).toBe(`🔴 Missed · change at Lucknow Jn: 65 min short. Train 12554 is 1 h 35 min late. Decide by ${istTime(T0 + 2 * H + 95 * M - 60 * M)}.\nhttps://app.test/t/${token}/recovery`);
     const [eta] = await wa('when do I reach Lucknow?');
-    expect(textOf(eta)).toBe(`Train 12554 reaches Lucknow Jn around ${istTime(T0 + 2 * H + 95 * M)} (1 h 35 min late).\nhttps://app.test/t/${token}`);
+    expect(textOf(eta)).toBe(`Train 12554 reaches Lucknow Jn around ${istTime(T0 + 2 * H + 95 * M)}, about 1 h 35 min late.\nhttps://app.test/t/${token}`);
     const [status] = await wa('any update');
     expect(textOf(status)).toMatch(/^🔴 Missed · change at Lucknow Jn\. Decide by .+\.\nTrain 12554 is between New Delhi and Kanpur Central, 1 h 35 min late \(checked .+\)\.\nhttps:\/\/app\.test\/t\//);
     const [fam] = await wa('send the link to my family');
