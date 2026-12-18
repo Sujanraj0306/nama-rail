@@ -1,6 +1,7 @@
 # Nama Rail — context for Claude Code
 
 Read this first. It is the handoff from the planning and build session (17–18 Dec 2026).
+Full history of that session: `docs/HANDOFF.md`. Full product and build plan: `docs/PLAN.md`. Explainer video: `docs/media/Fog_Mode_explainer.mp4`.
 
 ## The hackathon
 - **Winter Hacks 2026** (WeMakeDevs × AWS Builder Center, Bharat Builds Tour). Page: https://www.wemakedevs.org/aws/winter (rules: /aws/winter/rules).
