@@ -105,6 +105,15 @@ with sync_playwright() as pw:
     step('My trips shows the trips in time order with countdowns', my_trips)
     step('My trips in Hindi', lambda: (p.get_by_role('button', name='हिंदी').click(), p.get_by_role('heading', name='आपकी यात्राएँ').wait_for(), p.get_by_text(re.compile('में रवाना|में शुरू')).first.wait_for(), shot('12b-my-trips-hindi'), p.get_by_role('button', name='English').click()))
     def fix_grouping():
+        # Join is offered only for trips that connect: add a train that leaves Darbhanga (where the others end) later on
+        p.goto(BASE); p.get_by_role('tab', name=re.compile('Train no')).click()
+        later = (datetime.now(timezone.utc) + timedelta(hours=5.5) + timedelta(days=2)).strftime('%Y-%m-%d')
+        p.fill('input[name=trainNo]', '14006'); p.fill('input[name=trainDate]', later)
+        pick_station('boardAt', 'DBG', 'DBG'); pick_station('getOffAt', 'sitamarhi', 'SMI')
+        p.get_by_role('button', name='Add this train').click()
+        p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+'), timeout=30000)
+        p.get_by_role('button', name='That is my whole trip').click()
+        p.get_by_role('link', name='My trips').click(); p.locator('.trip').filter(has_text='14006').wait_for(timeout=20000)
         n = p.locator('.trip').count()
         p.get_by_role('button', name='Join with the next trip').first.click()
         p.wait_for_function(f"() => document.querySelectorAll('.trip').length === {n - 1}", timeout=20000)
