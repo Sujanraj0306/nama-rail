@@ -21,7 +21,7 @@ import { sendTemplate, sendText } from './whatsapp';
  *   AUTH#<phone> / LOGIN#<key>   pending login { waHash, otpHash?, exp, verified, waAt? }   (key = sha256(loginId))
  *   LOGIN#<key> / META           { phone, exp } so verify can find the login from loginId alone
  *   AUTH#<phone> / START#<ms>…   one per start, for the 3-per-10-minutes limit
- *   AUTH#<phone> / FAIL#<n>, LOCK   wrong-code counters (15-minute buckets) and the lock
+ *   AUTH#<phone> / FAILS, LOCK   code attempts in a 15-minute window, and the lock
  *   AUTHRT#<hash> / META         local-mode refresh token { phone, exp }, indexed under USER#<phone> / RT#<hash>
  *   AUTHREVOKED#<origin_jti>     signed-out sessions; their id tokens stop working at once
  */
@@ -68,34 +68,50 @@ async function loadSecret(): Promise<Buffer> {
 }
 const mac = async (label: string, ...parts: string[]) => createHmac('sha256', await serverSecret()).update([label, ...parts].join('|')).digest('base64url');
 
-/** Atomic counter (DynamoDB ADD); local mode is one process so read-then-write is fine. */
-async function addCount(pk: string, sk: string, expMs: number): Promise<number> {
-  if (local()) { const r = await get<{ n: number }>(pk, sk); const n = (r?.n ?? 0) + 1; await put({ pk, sk, n, ttl: sec(expMs) }); return n; }
-  const r = await ddb.send(new UpdateCommand({ TableName: TABLE, Key: { pk, sk }, UpdateExpression: 'ADD #n :one SET #t = :t', ExpressionAttributeNames: { '#n': 'n', '#t': 'ttl' }, ExpressionAttributeValues: { ':one': 1, ':t': sec(expMs) }, ReturnValues: 'UPDATED_NEW' }));
-  return Number(r.Attributes?.n ?? 1);
-}
-
 // ---- limits ----
 async function assertNotLocked(phone: string) {
   const l = await get<{ until: number }>(`AUTH#${phone}`, 'LOCK');
   const left = (l?.until ?? 0) - Date.now();
   if (left > 0) throw new UserError(`Too many wrong codes. Try again in ${Math.ceil(left / MIN)} minutes.`, 429);
 }
-const bucket = (t = Date.now()) => Math.floor(t / LOCK_MS);
-async function clearFails(phone: string) { const b = bucket(); await del(`AUTH#${phone}`, `FAIL#${b}`); await del(`AUTH#${phone}`, `FAIL#${b - 1}`); }
-/** Count a wrong code (this and the previous 15-minute bucket); the 4th locks the number for 15 minutes. */
-async function wrongCode(phone: string): Promise<never> {
-  const now = Date.now(), b = bucket(now);
-  const n = await addCount(`AUTH#${phone}`, `FAIL#${b}`, now + 2 * LOCK_MS);
-  const fails = n + ((await get<{ n: number }>(`AUTH#${phone}`, `FAIL#${b - 1}`))?.n ?? 0);
-  if (fails >= MAX_FAILS) {
-    await put({ pk: `AUTH#${phone}`, sk: 'LOCK', until: now + LOCK_MS, ttl: sec(now + LOCK_MS) + 60 });
-    await clearFails(phone);
-    console.log('auth locked', maskPhone(phone));
-    throw new UserError('Too many wrong codes. Try again in 15 minutes.', 429);
+const clearFails = (phone: string) => del(`AUTH#${phone}`, 'FAILS');
+let localQueue: Promise<unknown> = Promise.resolve();
+/**
+ * Count a code attempt BEFORE comparing, atomically, so parallel guesses cannot all be checked before the lock lands.
+ * The count runs in a 15-minute window from the first attempt; it is not cleared by the lock (in-flight guesses keep
+ * counting up) and the window is over by the time the lock ends. A right code clears it.
+ */
+async function countAttempt(phone: string): Promise<number> {
+  const Key = { pk: `AUTH#${phone}`, sk: 'FAILS' }, now = Date.now(), cut = now - LOCK_MS, ttl = sec(now + 2 * LOCK_MS);
+  if (local()) { // one process: queue the read-then-write steps
+    const step = localQueue.then(async () => {
+      const r = await get<{ n: number; since: number }>(Key.pk, Key.sk);
+      const fresh = !r || r.since <= cut;
+      const row = { ...Key, n: fresh ? 1 : r!.n + 1, since: fresh ? now : r!.since, ttl };
+      await put(row);
+      return row.n;
+    });
+    localQueue = step.catch(() => {});
+    return step;
   }
-  const left = MAX_FAILS - fails;
-  throw new UserError(`Wrong code. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 400);
+  const names = { '#n': 'n', '#s': 'since', '#t': 'ttl' };
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await ddb.send(new UpdateCommand({ TableName: TABLE, Key, UpdateExpression: 'ADD #n :one SET #t = :t', ConditionExpression: '#s > :cut', ExpressionAttributeNames: names, ExpressionAttributeValues: { ':one': 1, ':t': ttl, ':cut': cut }, ReturnValues: 'UPDATED_NEW' }));
+      return Number(r.Attributes?.n);
+    } catch (e: any) { if (e?.name !== 'ConditionalCheckFailedException') throw e; }
+    try { // no window yet, or it ended: start a new one
+      await ddb.send(new UpdateCommand({ TableName: TABLE, Key, UpdateExpression: 'SET #n = :one, #s = :now, #t = :t', ConditionExpression: 'attribute_not_exists(#s) OR #s <= :cut', ExpressionAttributeNames: names, ExpressionAttributeValues: { ':one': 1, ':now': now, ':t': ttl, ':cut': cut } }));
+      return 1;
+    } catch (e: any) { if (e?.name !== 'ConditionalCheckFailedException') throw e; }
+  }
+  throw new Error('auth: attempt counter busy');
+}
+async function lockOut(phone: string): Promise<never> {
+  const now = Date.now();
+  await put({ pk: `AUTH#${phone}`, sk: 'LOCK', until: now + LOCK_MS, ttl: sec(now + LOCK_MS) + 60 });
+  console.log('auth locked', maskPhone(phone));
+  throw new UserError('Too many wrong codes. Try again in 15 minutes.', 429);
 }
 
 // ---- login ----
@@ -144,7 +160,13 @@ export async function verifyLogin(input: { loginId?: unknown; code?: unknown }):
     const code = input.code == null ? '' : String(input.code).replace(/\s/g, '');
     if (!code) return { status: 202, body: { pending: true } };
     if (!l.otpHash) throw new UserError('Send the LOGIN message on WhatsApp to finish signing in.');
-    if (!/^\d{6}$/.test(code) || !safeEqual(l.otpHash, await mac('otp', phone, code))) await wrongCode(phone);
+    const tries = await countAttempt(phone);
+    if (tries > MAX_FAILS) await lockOut(phone);
+    if (!/^\d{6}$/.test(code) || !safeEqual(l.otpHash, await mac('otp', phone, code))) {
+      if (tries >= MAX_FAILS) await lockOut(phone); // the 4th wrong code
+      const left = MAX_FAILS - tries;
+      throw new UserError(`Wrong code. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 400);
+    }
   }
   await del(`LOGIN#${key}`, 'META');
   await del(`AUTH#${phone}`, `LOGIN#${key}`);

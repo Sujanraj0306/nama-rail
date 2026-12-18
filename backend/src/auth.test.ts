@@ -127,6 +127,31 @@ describe('auth (local mode)', () => {
     expect(ok.body.idToken).toBeTruthy();
   });
 
+  it('parallel guesses: only 4 codes are ever checked, even the right one is refused after that', async () => {
+    process.env.WA_OTP_TEMPLATE = 'nama_login'; process.env.WA_TOKEN = 'test';
+    const s = await call('POST', '/auth/start', { phone: A });
+    const otp = templates[0].params[0];
+    const guesses = Array.from({ length: 11 }, (_, i) => String((Number(otp) + 1 + i) % 1_000_000).padStart(6, '0')).concat(otp);
+    const res = await Promise.all(guesses.map((code) => call('POST', '/auth/verify', { loginId: s.body.loginId, code })));
+    expect(res.filter((r) => r.status === 200)).toHaveLength(0);
+    expect(res.filter((r) => r.status === 400)).toHaveLength(3);
+    expect(res.filter((r) => r.status === 429)).toHaveLength(9);
+  });
+
+  it('wrong codes count in a 15-minute window', async () => {
+    process.env.WA_OTP_TEMPLATE = 'nama_login'; process.env.WA_TOKEN = 'test';
+    const t0 = Date.now();
+    vi.useFakeTimers({ now: t0, toFake: ['Date'] });
+    const s1 = await call('POST', '/auth/start', { phone: A });
+    const bad = (otp: string) => (otp === '000000' ? '111111' : '000000');
+    for (let i = 0; i < 3; i++) expect((await call('POST', '/auth/verify', { loginId: s1.body.loginId, code: bad(templates[0].params[0]) })).status).toBe(400);
+    vi.setSystemTime(t0 + 16 * 60_000);
+    const s2 = await call('POST', '/auth/start', { phone: A });
+    const r = await call('POST', '/auth/verify', { loginId: s2.body.loginId, code: bad(templates[1].params[0]) });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toContain('3 tries left');
+  });
+
   it('a 4th start within 10 minutes is refused', async () => {
     const t0 = Date.now();
     vi.useFakeTimers({ now: t0, toFake: ['Date'] });
@@ -224,7 +249,7 @@ describe('auth (local mode)', () => {
     expect((await call('DELETE', '/me', undefined, auth(a.idToken))).status).toBe(401); // already gone
     const left = [...store.values()].filter((r) => JSON.stringify(r).includes('9876543210'));
     // only the short-lived rate-limit rows stay, so deleting the account does not reset the limits
-    expect(left.filter((r) => !/^(START|FAIL)#|^LOCK$/.test(r.sk)).map((r) => `${r.pk}|${r.sk}`)).toEqual([]);
+    expect(left.filter((r) => !/^START#|^FAILS$|^LOCK$/.test(r.sk)).map((r) => `${r.pk}|${r.sk}`)).toEqual([]);
     for (const r of left) expect(r.ttl * 1000 - Date.now()).toBeLessThanOrEqual(30 * 60_000);
     expect((await call('GET', '/me', undefined, auth(a.idToken))).status).toBe(401);
     expect((await call('POST', '/auth/refresh', { refreshToken: a.refreshToken })).status).toBe(401);
