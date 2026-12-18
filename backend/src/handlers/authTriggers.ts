@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { CreateAuthChallengeTriggerEvent, DefineAuthChallengeTriggerEvent, VerifyAuthChallengeResponseTriggerEvent } from 'aws-lambda';
-import { del, get } from '../db';
+import { DeleteCommand } from '@aws-sdk/lib-dynamodb';
+import { ddb, del, get } from '../db';
 
 /**
  * Cognito custom auth for phone sign-in. The backend proves the phone first (WhatsApp message or code), then signs the user in
@@ -10,6 +11,15 @@ import { del, get } from '../db';
 export const nonceKey = (nonce: string) => `AUTHNONCE#${createHash('sha256').update(nonce).digest('hex')}`;
 
 type Event = DefineAuthChallengeTriggerEvent | CreateAuthChallengeTriggerEvent | VerifyAuthChallengeResponseTriggerEvent;
+type Nonce = { phone: string; exp: number };
+
+/** Read and delete in one step: a nonce works once. DynamoDB returns the deleted item from the leader, so a nonce written
+ *  a few milliseconds earlier is always seen (a plain read could miss it). */
+async function takeNonce(pk: string): Promise<Nonce | undefined> {
+  if (process.env.LOCAL_DB) { const n = await get<Nonce>(pk, 'META'); if (n) await del(pk, 'META'); return n; }
+  const r = await ddb.send(new DeleteCommand({ TableName: process.env.TABLE ?? 'nama-rail', Key: { pk, sk: 'META' }, ReturnValues: 'ALL_OLD' }));
+  return r.Attributes as Nonce | undefined;
+}
 
 export async function handler(event: Event): Promise<Event> {
   switch (event.triggerSource) {
@@ -33,9 +43,7 @@ export async function handler(event: Event): Promise<Event> {
       const answer = String(event.request.challengeAnswer ?? '');
       let ok = false;
       if (answer.length >= 16) {
-        const key = nonceKey(answer);
-        const n = await get<{ phone: string; exp: number }>(key, 'META');
-        if (n) await del(key, 'META'); // one use, whatever the result
+        const n = await takeNonce(nonceKey(answer));
         ok = !!n && n.exp > Date.now() && n.phone === event.userName;
       }
       event.response.answerCorrect = ok;
