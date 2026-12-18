@@ -128,9 +128,12 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
       )) : <p className="muted small empty">{t.noDirect}</p>}
       {r.direct.length > 5 && !all && <button className="link" onClick={() => setAll(true)}>{t.showAll(r.direct.length)}<Icon name="down" size={16} /></button>}
 
-      <h3 className="over" id="one-change">{t.oneChange} · {r.oneChange.length}</h3>
-      {r.oneChange.length ? r.oneChange.map((rt) => <RouteCard key={`${rt.legs[0].trainNo}-${rt.legs[1].trainNo}-${rt.legs[1].dep}`} rt={rt} r={r} t={t} lang={lang} actions={actions} />)
-        : <p className="muted small empty">{skipped ? t.changesSkipped : t.noChange}</p>}
+      {/* two stations of one city: no one-change routes are looked for, so no such section */}
+      {!r.meta?.sameCity && <>
+        <h3 className="over" id="one-change">{t.oneChange} · {r.oneChange.length}</h3>
+        {r.oneChange.length ? r.oneChange.map((rt) => <RouteCard key={`${rt.legs[0].trainNo}-${rt.legs[1].trainNo}-${rt.legs[1].dep}`} rt={rt} r={r} t={t} lang={lang} actions={actions} />)
+          : <p className="muted small empty">{skipped ? t.changesSkipped : t.noChange}</p>}
+      </>}
       {places && <p className="small muted meta-line">{t.changesVia(places)}</p>}
       {offerChanges(r, !!r.changesAsked) && (
         <button className="secondary more-routes" disabled={more} onClick={askChanges}>

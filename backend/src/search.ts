@@ -20,6 +20,8 @@ export const BOOK_URL = 'https://www.irctc.co.in/nget/train-search';
 export const TIMETABLE_NOTE = 'Live data unavailable, showing the 2016 timetable. Check times before you travel.';
 export const NOTHING_NOTE = 'No trains found between these stations on this date. Live data may be unavailable; check IRCTC before you travel.';
 export const PARTLY_NOTE = 'Some train searches failed; the list may be incomplete. Check IRCTC before you travel.';
+/** Two stations of one city (MAS -> MS): only trains between exactly these two are listed; none found. */
+export const sameCityNote = (city: string) => `Both stations are in ${city}: only trains between these two stations are listed, and none was found. Crossing town is quicker by road or local train.`;
 const MAX_CHANGE_MIN = 12 * 60;
 const PRICE_DEADLINE = 25_000;
 /** One-change routes are looked for when fewer direct trains than this run that day (or the query asks, changes=1). */
@@ -46,9 +48,11 @@ export interface SearchMeta {
   changePlaceNames: string[];
   /** fares and seats were looked up (not with fares=0, never on the old timetable) */
   faresSearched: boolean;
+  /** both stations are in this city: only trains between exactly these two, never one-change routes */
+  sameCity?: string;
 }
 /** noteCode names the note for the app (shown in the user's language); note is the English text. */
-export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: 'timetable2016' | 'nothing' | 'partly'; direct: Option[]; oneChange: Route[]; meta: SearchMeta }
+export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: 'timetable2016' | 'nothing' | 'partly' | 'sameCity'; direct: Option[]; oneChange: Route[]; meta: SearchMeta }
 /** changes: true = always look for one-change routes, false = never, undefined = when fewer than 3 direct trains run. */
 export interface SearchQuery { from: string; to: string; date: string; pax: number; cls: string; changes?: boolean; fares: boolean }
 
@@ -122,10 +126,10 @@ async function live(from: string, to: string, date: string): Promise<{ opts: Opt
   try { r = await trainsBetweenResult(from, to, date); } catch { r = { list: [], ok: false }; }
   return { opts: (Array.isArray(r.list) ? r.list : []).map((o) => option(o, runsOn(o, date))).filter(isOption), ok: r.ok, at: r.at };
 }
-/** 2016 timetable between every station of both cities (the given stations first), one entry per train. */
-function old(from: string, to: string, date: string): Option[] {
+/** 2016 timetable between every station of both cities (the given stations first), one entry per train; `exact`: only these two. */
+function old(from: string, to: string, date: string, exact = false): Option[] {
   const seen = new Set<string>(), out: Option[] = [];
-  for (const f of cityCodes(from)) for (const t of cityCodes(to)) for (const o of oldTrainsBetween(f, t, date)) {
+  for (const f of exact ? [from] : cityCodes(from)) for (const t of exact ? [to] : cityCodes(to)) for (const o of oldTrainsBetween(f, t, date)) {
     if (seen.has(o.trainNo)) continue;
     seen.add(o.trainNo);
     const opt = option(o, false, true);
@@ -134,6 +138,8 @@ function old(from: string, to: string, date: string): Option[] {
   return out.sort((a, b) => a.dep - b.dep);
 }
 const usable = (o: Option) => o.runsOnDate || !!o.runningDaysUnknown;
+/** The city both stations belong to (MAS and MS: Chennai), else undefined. */
+const oneCity = (a: string, b: string) => { const c = cityOf(a); return c && c === cityOf(b) ? c : undefined; };
 
 /** Pair first legs with second legs that leave the same station (or same city) after the transfer time and within 12 h. */
 export function pairRoutes(first: Option[], second: Option[]): Route[] {
@@ -191,12 +197,15 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   await Promise.all([raw.from, raw.to].map((c) => within(stationAsync(String(c ?? '')).catch(() => undefined), 8_000)));
   const q = parseSearch(raw, now);
   const next = addDays(q.date, 1);
-  // RailKit lists the trains from and to the other stations of both cities too (MDU -> MAS includes Chennai Egmore)
+  // RailKit lists the trains from and to the other stations of both cities too (MDU -> MAS includes Chennai Egmore).
+  // Two stations of ONE city (MAS -> MS, SBC -> YPR): only trains between exactly these two, never the city's other
+  // stations (they would include trains going the other way) and no change routes (they would start and end in the city).
+  const city = oneCity(q.from, q.to);
   const searches: Awaited<ReturnType<typeof live>>[] = [];
   const ask = async (from: string, to: string, date: string) => { const r = await live(from, to, date); searches.push(r); return r.opts; };
-  const direct = await ask(q.from, q.to, q.date);
+  const direct = (await ask(q.from, q.to, q.date)).filter((o) => !city || (currentCode(o.from) === q.from && currentCode(o.to) === q.to));
   // one-change routes cost RailKit calls: only when few direct trains run that day, or when asked (changes=1)
-  const wantChanges = (opts: Option[]) => q.changes ?? opts.filter(usable).length < ENOUGH_DIRECT;
+  const wantChanges = (opts: Option[]) => !city && (q.changes ?? opts.filter(usable).length < ENOUGH_DIRECT);
   let places: string[] = [], routes: Route[] = [], liveLegs = false, changesSearched = false;
   if (wantChanges(direct)) {
     changesSearched = true;
@@ -215,12 +224,12 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   if (direct.length || liveLegs) { if (worked.length < searches.length) note = PARTLY_NOTE; }
   else {
     // nothing live at all: no key, budget used up, or the provider is down
-    const oldDirect = old(q.from, q.to, q.date);
+    const oldDirect = old(q.from, q.to, q.date, !!city);
     changesSearched = wantChanges(oldDirect);
     places = changesSearched ? (places.length ? places : changeCandidates(q.from, q.to, CHANGE_PLACES)) : [];
     const oldRoutes = places.flatMap((b) => pairRoutes(old(q.from, b, q.date), [...old(b, q.to, q.date), ...old(b, q.to, next)]));
     if (oldDirect.length || oldRoutes.length) { source = 'timetable'; note = TIMETABLE_NOTE; directOpts = oldDirect; routes = oldRoutes; }
-    else note = NOTHING_NOTE;
+    else note = city ? sameCityNote(city.name) : NOTHING_NOTE;
   }
   directOpts.sort((a, b) => Number(b.runsOnDate) - Number(a.runsOnDate) || a.dep - b.dep);
   // a route using a train that also runs direct is pointless: board that train at the start instead
@@ -237,10 +246,10 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   // when the live list was fetched (the oldest answer used; cached answers can be up to 15 minutes old)
   const ats = worked.map((x) => x.at).filter((x): x is number => typeof x === 'number');
   const checkedAt = source === 'live' && ats.length ? Math.min(...ats) : Date.now();
-  const noteCode = note === TIMETABLE_NOTE ? 'timetable2016' as const : note === NOTHING_NOTE ? 'nothing' as const : note === PARTLY_NOTE ? 'partly' as const : undefined;
+  const noteCode = note === TIMETABLE_NOTE ? 'timetable2016' as const : note === NOTHING_NOTE ? 'nothing' as const : note === PARTLY_NOTE ? 'partly' as const : city && note ? 'sameCity' as const : undefined;
   return {
     checkedAt, source, ...(note ? { note, noteCode } : {}), direct: directOpts, oneChange,
-    meta: { railkitCalls: 0, changesSearched, changePlaces: places, changePlaceNames: places.map((c) => station(c)?.name ?? c), faresSearched },
+    meta: { railkitCalls: 0, changesSearched, changePlaces: places, changePlaceNames: places.map((c) => station(c)?.name ?? c), faresSearched, ...(city ? { sameCity: city.name } : {}) },
   };
 }
 

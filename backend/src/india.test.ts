@@ -142,6 +142,34 @@ describe('search through RailKit (SDK mocked with real answers)', () => {
     expect(sdk.searchTrainBetweenStations).toHaveBeenCalledWith('CSMT', 'MAO', '24-12-2026');
     expect(r.direct.some((o) => o.fromName.startsWith('Mumbai CSMT'))).toBe(true);
   });
+
+  it('two stations of one city (MAS -> MS, SBC -> YPR): only trains between exactly those two, no round-trip change routes', async () => {
+    // RailKit answers a same-city search with trains of the whole city, both ways (in its own answer shape)
+    const t = (no: string, from: string, to: string, dep: string, arr: string, hrs: string) => ({ train_no: no, train_name: `TEST ${no}`, from_stn_code: from, to_stn_code: to, from_time: dep, to_time: arr, travel_time: `${hrs} hrs`, running_days: '1111111', classes_of_travel: 'SL,3A' });
+    const city: Record<string, unknown> = {
+      'MAS MS': { success: true, data: [t('06002', 'PER', 'MAS', '05:10', '05:30', '00:20'), t('11064', 'TBM', 'MS', '06:00', '06:40', '00:40'), t('16100', 'MAS', 'MS', '07:00', '07:20', '00:20')] },
+      'SBC YPR': { success: true, data: [t('16209', 'YPR', 'SBC', '05:00', '05:25', '00:25'), t('56233', 'SBC', 'RMGM', '06:00', '07:30', '01:30'), t('16591', 'SBC', 'YPR', '08:00', '08:15', '00:15')] },
+    };
+    sdk.searchTrainBetweenStations.mockImplementation(async (f: string, to: string) => city[`${f} ${to}`] ?? { success: false, error: 'No direct trains found' });
+    const mas = await search({ from: 'MAS', to: 'MS', date: DATE, fares: '0', changes: '1' }, NOW);
+    expect(mas.direct.map((o) => `${o.trainNo} ${o.from}-${o.to}`)).toEqual(['16100 MAS-MS']);
+    expect(mas.oneChange).toEqual([]);
+    expect(mas.meta).toMatchObject({ changesSearched: false, changePlaces: [], sameCity: 'Chennai', railkitCalls: 1 });
+    const sbc = await search({ from: 'SBC', to: 'YPR', date: DATE, fares: '0', changes: '1' }, NOW);
+    expect(sbc.direct.map((o) => `${o.trainNo} ${o.from}-${o.to}`)).toEqual(['16591 SBC-YPR']);
+    expect(sbc.oneChange).toEqual([]);
+    expect(sdk.searchTrainBetweenStations).toHaveBeenCalledTimes(2); // no change places asked
+    // none at all: an honest note that says why, not "live data may be unavailable"
+    sdk.searchTrainBetweenStations.mockImplementation(async () => ({ success: true, data: [t('06002', 'PER', 'MAS', '05:10', '05:30', '00:20')] }));
+    const none = await search({ from: 'MS', to: 'MAS', date: '2026-12-26', fares: '0' }, NOW);
+    expect(none.direct).toEqual([]);
+    expect(none).toMatchObject({ noteCode: 'sameCity', note: expect.stringMatching(/^Both stations are in Chennai/) });
+    // two different cities still cover every station of both (MDU -> MAS lists Egmore and Tambaram too)
+    sdk.searchTrainBetweenStations.mockImplementation(async (f: string, to: string) => (answers[`${f} ${to}`] ? fx(answers[`${f} ${to}`]) : { success: false }));
+    const mdu = await search({ from: 'MDU', to: 'MAS', date: DATE, fares: '0', changes: '0' }, NOW);
+    expect(new Set(mdu.direct.map((o) => o.to))).toEqual(new Set(['MS', 'TBM', 'MAS']));
+    expect(mdu.meta.sameCity).toBeUndefined();
+  });
 });
 
 describe('tickets that do not connect', () => {

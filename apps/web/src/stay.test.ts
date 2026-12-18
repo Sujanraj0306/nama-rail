@@ -160,6 +160,7 @@ describe('search across India', () => {
     expect(offerChanges({ direct: [o(), o(), o()], oneChange: [] }, false)).toBe(true); // an older server sends no meta
     expect(offerChanges({ direct: [o(), o(), o()], oneChange: [], meta: { changesSearched: false } }, true)).toBe(false); // asked already
     expect(offerChanges({ direct: [o(), o(), o()], oneChange: [], meta: { changesSearched: true } }, false)).toBe(false);
+    expect(offerChanges({ direct: [o(), o(), o()], oneChange: [], meta: { changesSearched: false, sameCity: 'Delhi' } }, false)).toBe(false); // NDLS -> NZM
     expect(offerChanges({ direct: [o(), o(), o(false)], oneChange: [], meta: { changesSearched: false } }, false)).toBe(false); // only 2 run that day
     expect(offerChanges({ direct: [o(), o(), o()], oneChange: [1, 2, 3], meta: { changesSearched: false } }, false)).toBe(false);
   });

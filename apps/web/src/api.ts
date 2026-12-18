@@ -37,6 +37,8 @@ export interface SearchMeta {
   changePlaceNames?: string[];
   /** fares and seats were looked up (not with fares=0, never on the old timetable) */
   faresSearched?: boolean;
+  /** both stations are in this city: only trains between exactly these two, no one-change routes */
+  sameCity?: string;
 }
 export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: string; direct: Option[]; oneChange: Route[]; meta?: SearchMeta }
 /** A station from GET /stations; city: the city it belongs to (Bengaluru for SBC), when known */

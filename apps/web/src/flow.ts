@@ -123,6 +123,6 @@ const usable = (o: Runs) => o.runsOnDate || !!o.runningDaysUnknown;
  * 'Show routes with one change': the server skips one-change routes when 3 or more direct trains run (to save lookups).
  * Offered then, while fewer than 3 routes are shown, until the user has asked once.
  */
-export function offerChanges(r: { direct: Runs[]; oneChange: unknown[]; meta?: { changesSearched?: boolean } }, asked: boolean): boolean {
-  return !asked && r.meta?.changesSearched !== true && r.direct.filter(usable).length >= 3 && r.oneChange.length < 3;
+export function offerChanges(r: { direct: Runs[]; oneChange: unknown[]; meta?: { changesSearched?: boolean; sameCity?: string } }, asked: boolean): boolean {
+  return !asked && !r.meta?.sameCity && r.meta?.changesSearched !== true && r.direct.filter(usable).length >= 3 && r.oneChange.length < 3;
 }
