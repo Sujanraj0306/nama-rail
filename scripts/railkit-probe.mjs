@@ -5,16 +5,7 @@ rk.configure(process.env.RAPIDAPI_KEY ?? '');
 const ist = (days) => new Date(Date.now() + 19800000 + days * 86400000).toISOString().slice(0, 10).split('-').reverse().join('-');
 const today = ist(0), later = ist(2);
 const calls = [
-  ['between MDU MAS', () => rk.searchTrainBetweenStations('MDU', 'MAS', ist(3))],
-  ['between MAS SBC', () => rk.searchTrainBetweenStations('MAS', 'SBC', ist(3))],
   ['between CSMT MAO', () => rk.searchTrainBetweenStations('CSMT', 'MAO', ist(3))],
-  ['between GHY HWH', () => rk.searchTrainBetweenStations('GHY', 'HWH', ist(3))],
-  ['between ADI JP', () => rk.searchTrainBetweenStations('ADI', 'JP', ist(3))],
-  ['between BPL NGP', () => rk.searchTrainBetweenStations('BPL', 'NGP', ist(3))],
-  ['between MDU SBC', () => rk.searchTrainBetweenStations('MDU', 'SBC', ist(3))],
-  ['info 12636', () => rk.getTrainInfo('12636')],
-  ['stationByCode SMVB', () => rk.stationByCode('SMVB')],
-  ['stationsByName Bengaluru', () => rk.stationsByName('Bengaluru')],
 ];
 for (const [name, fn] of calls) {
   const t = Date.now();
