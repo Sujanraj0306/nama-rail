@@ -59,6 +59,9 @@ export function tripSummary(t: TripMeta): TripLink {
 export async function linkTrip(phone: string, t: TripMeta): Promise<TripLink> {
   const s = tripSummary(t);
   await put({ pk: pk(phone), sk: `TRIP#${t.token}`, ...s });
+  // whatsapp unit: the account's number follows this trip on WhatsApp; alerts go only while waOptIn is on (notify.ts)
+  const wa = phone.replace(/\D/g, '');
+  await put({ pk: `TRIP#${t.token}`, sk: `WA#${wa}`, phone: wa, ttl: Math.max(Math.floor(Date.now() / 1000) + 30 * 86400, Math.floor(s.lastArr / 1000) + 2 * 86400) });
   return s;
 }
 

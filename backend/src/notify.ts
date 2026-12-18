@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import webpush from 'web-push';
-import { Alert, arrivalLine, statusLine } from '@nama/engine';
+import { Alert, arrivalLine, scrub, statusLine } from '@nama/engine';
 import { del, query } from './db';
+import { getUser } from './accounts';
+import { maskPhone } from './privacy';
 
 import { get, put } from './db';
 let keys: { publicKey: string; privateKey: string } | null = null;
@@ -46,11 +49,53 @@ export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'e
       catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
     }
   }
-  // WhatsApp business-initiated messages need an approved template; only send if configured.
-  const phones = await query<{ phone: string }>(`TRIP#${token}`, 'WA#');
-  if (process.env.WA_TEMPLATE && phones.length) {
-    const { sendTemplate } = await import('./whatsapp');
-    for (const p of phones) if (await sendTemplate(p.phone, process.env.WA_TEMPLATE, [title, body ?? '', link])) results.push('whatsapp');
-  }
+  results.push(...(await whatsappAlert(token, alert, text, title, body ?? '', link)));
   return results;
+}
+
+// ---- WhatsApp alerts (whatsapp unit) ----
+const H = 3_600_000, M = 60_000;
+/** Meta allows free-form messages for 24 h after the passenger's last message; keep a small margin. */
+export const WA_WINDOW_MS = 24 * H - 10 * M;
+const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 24);
+/** Same alert for the same number: same transition, and for arrivals about the same ETA (a re-armed station is new). */
+const sameAlert = (prev: { id?: string; etaAt?: number } | undefined, id: string, a: Alert) =>
+  !!prev && prev.id === id && (!a.arrival || Math.abs((prev.etaAt ?? 0) - a.arrival.etaAt) < 10 * M);
+
+/**
+ * Level and arrival alerts on WhatsApp, to every number that follows the trip (TRIP#<token> / WA#<digits>: a trip code
+ * sent from that number, or a trip linked to the account) and to the trip's owner. An account number gets them only while
+ * its waOptIn is on; a number without an account until it sends STOP. Inside 24 h of the number's last message the alert
+ * goes as free text; after that only as the approved template WA_TEMPLATE (skipped and logged when not set).
+ * The tick and a page read can raise the same alert at the same moment: the last alert sent per connection and number is
+ * kept (WASENT#<token>), and an identical one is not sent again.
+ */
+async function whatsappAlert(token: string, alert: Alert, text: string, title: string, body: string, link: string): Promise<string[]> {
+  const trip = await get<{ owner?: string; demo?: unknown }>(`TRIP#${token}`, 'META');
+  const rows = await query<{ phone: string }>(`TRIP#${token}`, 'WA#');
+  const nums = new Set(rows.map((r) => String(r.phone).replace(/\D/g, '')).filter(Boolean));
+  if (trip?.owner) nums.add(trip.owner.replace(/\D/g, ''));
+  if (!nums.size) return [];
+  const { sendTemplate, sendText } = await import('./whatsapp');
+  const tpl = process.env.WA_TEMPLATE;
+  const demo = trip?.demo ? 'Demo trip (sample data)\n' : '';
+  const id = `${alert.kind}|${alert.from}>${alert.to}`;
+  const out: string[] = [];
+  for (const d of nums) {
+    const user = await getUser('+' + d);
+    const phoneLink = await get<{ waLastInbound?: number; optOut?: boolean }>(`PHONE#${d}`, 'META');
+    if (user ? !user.waOptIn : phoneLink?.optOut) continue;
+    const key = { pk: `WASENT#${token}`, sk: `${hash(d)}#${alert.key}` };
+    if (sameAlert(await get(key.pk, key.sk), id, alert)) continue;
+    const last = Math.max(user?.waLastInbound ?? 0, phoneLink?.waLastInbound ?? 0);
+    let ok = false;
+    if (Date.now() - last < WA_WINDOW_MS) ok = await sendText(d, scrub(demo + text));
+    // outside the window (or Meta says it closed): only an approved template may open the conversation
+    if (!ok && tpl) ok = await sendTemplate(d, tpl, [scrub(demo ? `${title} (demo)` : title), scrub(body), link]);
+    else if (!ok && Date.now() - last >= WA_WINDOW_MS) console.log('wa alert skipped', maskPhone(d), 'outside the 24 h window and no WA_TEMPLATE');
+    if (!ok) continue;
+    await put({ ...key, id, etaAt: alert.arrival?.etaAt, at: Date.now(), ttl: Math.floor(Date.now() / 1000) + 3 * 86400 });
+    out.push('whatsapp');
+  }
+  return out;
 }
