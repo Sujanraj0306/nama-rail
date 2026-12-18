@@ -1,10 +1,14 @@
 /**
- * Train data providers. Indian Railways has no open official API, so live data comes from a
- * third-party API (RapidAPI "IRCTC API" style), with field names normalised here.
- * Every call fails soft: a provider error means "no data", never a crash.
+ * Train data from RailKit (railkit.ts adds the cache, budget and timeouts), normalised to the engine's shapes.
+ * Every function fails soft: no data means null / undefined / [], never a throw.
+ * Dates are IST journey dates 'YYYY-MM-DD'; RailKit wants 'DD-MM-YYYY'. Shapes: backend/src/fixtures/railkit/.
  */
 import stations from '../../packages/engine/data/stations.json';
 import { Leg, Observation, Stop } from '@nama/engine';
+import { call, RkFail } from './railkit';
+
+const IST = 5.5 * 3_600_000, DAY = 86_400_000, M = 60_000;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 const ALIAS: Record<string, string> = { PRYJ: 'ALD', PRRB: 'ALD' };
 export function station(code: string): { code: string; lat: number; lon: number; name: string } | undefined {
@@ -12,101 +16,258 @@ export function station(code: string): { code: string; lat: number; lon: number;
   return s ? { code, lat: s[0], lon: s[1], name: s[2] } : undefined;
 }
 
+export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
+/**
+ * A trip leg as stored: the engine's Leg plus the ticket class, the run's start date (for live status), where its times
+ * came from, the last live reading time, and the train's actual arrival at `to` once known.
+ */
+export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: ScheduleSource; checkedAt?: number; arrivedAt?: number };
 export interface PnrInfo { pnr: string; trainNo: string; trainName?: string; from: string; to: string; date: string; schedDep?: number; schedArr?: number; cls?: string; status?: string; chartPrepared?: boolean }
-export interface TrainOption { trainNo: string; trainName: string; from: string; to: string; dep: number; arr: number; classes: string[]; fares?: Record<string, number>; seats?: Record<string, string> }
-
-const KEY = process.env.RAPIDAPI_KEY ?? '';
-const HOST = process.env.RAPIDAPI_HOST ?? 'irctc1.p.rapidapi.com';
-const timeoutMs = 8000;
-
-async function rapid(path: string, params: Record<string, string>): Promise<any | null> {
-  if (!KEY) return null;
-  const url = `https://${HOST}${path}?${new URLSearchParams(params)}`;
-  try {
-    const r = await fetch(url, { headers: { 'x-rapidapi-key': KEY, 'x-rapidapi-host': HOST }, signal: AbortSignal.timeout(timeoutMs) });
-    if (!r.ok) { console.warn('rapid', path, r.status); return null; }
-    const j = await r.json();
-    return j?.data ?? j;
-  } catch (e) { console.warn('rapid fail', path, String(e)); return null; }
+export interface TrainOption {
+  trainNo: string; trainName: string; from: string; to: string; fromName?: string; toName?: string;
+  dep: number; arr: number; durationMin?: number; classes: string[]; runsOnDate?: boolean;
+  fares?: Record<string, number>; seats?: Record<string, string>;
 }
+export interface Schedule { stops: Stop[]; source: 'railkit'; runDate: string }
 
-/** "24-12-2026" + "22:30" in IST -> epoch ms */
+/** "24-12-2026" or "2026-12-24" + "22:30" in IST -> epoch ms */
 export function istToEpoch(date: string, time: string): number {
   const [d, m, y] = date.includes('-') && date.split('-')[0].length === 4 ? date.split('-').reverse() : date.split(/[-/]/);
   const [hh, mm] = time.split(':').map(Number);
-  return Date.UTC(Number(y), Number(m) - 1, Number(d), hh, mm) - 5.5 * 3_600_000;
+  return Date.UTC(Number(y), Number(m) - 1, Number(d), hh, mm) - IST;
+}
+export const istYmd = (t: number) => new Date(t + IST).toISOString().slice(0, 10);
+export const ymdToDmy = (ymd: string) => ymd.split('-').reverse().join('-');
+/**
+ * Wait for `p` at most `ms` (undefined after that). Requests have 29 s in API Gateway; a RailKit call that is still
+ * running keeps going and lands in the cache for the next request.
+ */
+export async function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), Math.max(0, ms)); })]).finally(() => clearTimeout(timer));
+}
+const hhmm = (s: unknown) => { const m = String(s ?? '').trim().match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : undefined; };
+const num = (x: unknown) => (x === undefined || x === null || x === '' || !Number.isFinite(Number(x)) ? undefined : Number(x));
+
+// ---------- PNR ----------
+
+/** "22 Aug 2026, 04:35:00 pm", "22-08-2026" or "2026-08-22" (IST) -> date, and the time when one is given */
+export function pnrDate(s: unknown): { ymd: string; at?: number } | undefined {
+  const str = String(s ?? '').trim();
+  let y: number, mo: number, d: number;
+  const named = str.match(/^(\d{1,2})[\s-]+([A-Za-z]{3})[A-Za-z]*[\s-]+(\d{4})/), dmy = str.match(/^(\d{1,2})-(\d{1,2})-(\d{4})/), iso = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (named) { y = +named[3]; mo = MONTHS.indexOf(named[2].toLowerCase()); d = +named[1]; }
+  else if (dmy) { y = +dmy[3]; mo = +dmy[2] - 1; d = +dmy[1]; }
+  else if (iso) { y = +iso[1]; mo = +iso[2] - 1; d = +iso[3]; }
+  else return undefined;
+  if (mo < 0 || mo > 11) return undefined;
+  const ymd = `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const t = str.match(/[\sT,](\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?/i);
+  if (!t) return { ymd };
+  let h = Number(t[1]);
+  const ap = t[3]?.toLowerCase();
+  if (ap === 'pm' && h < 12) h += 12;
+  if (ap === 'am' && h === 12) h = 0;
+  return { ymd, at: Date.UTC(y, mo, d, h, Number(t[2])) - IST };
 }
 
-const num = (x: any) => (x === undefined || x === null || x === '' ? undefined : Number(x));
-const pick = (o: any, ...ks: string[]) => { for (const k of ks) if (o?.[k] !== undefined && o[k] !== null && o[k] !== '') return o[k]; return undefined; };
+/** Keep only what we use: no booking details, coach, berth or passenger names are ever stored. */
+const trimPnr = (d: any) => ({ train: d?.train, journey: d?.journey, chart: d?.chart, passengers: (Array.isArray(d?.passengers) ? d.passengers : []).map((p: any) => ({ current: { status: p?.current?.status } })) });
 
-export async function pnrStatus(pnr: string): Promise<PnrInfo | null> {
-  const d = await rapid('/api/v3/getPNRStatus', { pnrNumber: pnr });
-  if (!d) return null;
-  const trainNo = String(pick(d, 'TrainNo', 'trainNumber', 'train_number') ?? '');
-  if (!trainNo) return null;
-  const date = String(pick(d, 'Doj', 'dateOfJourney', 'doj') ?? '');
+export function parsePnr(pnr: string, d: any): PnrInfo | null {
+  const trainNo = String(d?.train?.number ?? '').trim();
+  const j = d?.journey ?? {};
+  const from = j.boardingPoint?.code ?? j.source?.code, to = j.destination?.code;
+  const dep = pnrDate(j.dateOfJourney);
+  if (!/^\d{4,5}$/.test(trainNo) || !from || !to || !dep) return null;
+  const chart = String(d?.chart?.status ?? '');
   return {
-    pnr, trainNo, trainName: pick(d, 'TrainName', 'trainName'), from: pick(d, 'BoardingPoint', 'boardingPoint', 'From', 'from'), to: pick(d, 'ReservationUpto', 'reservationUpto', 'To', 'to'),
-    date, cls: pick(d, 'Class', 'journeyClass'), chartPrepared: Boolean(pick(d, 'ChartPrepared', 'chartStatus')),
-    status: pick(d?.PassengerStatus?.[0] ?? d?.passengerList?.[0], 'CurrentStatus', 'currentStatusDetails'),
+    pnr, trainNo, trainName: d?.train?.name ?? undefined, from: String(from), to: String(to), date: dep.ymd, schedDep: dep.at, schedArr: pnrDate(j.arrivalDate)?.at,
+    cls: j.class ?? undefined, chartPrepared: /prepared/i.test(chart) && !/not/i.test(chart), status: d?.passengers?.[0]?.current?.status ?? undefined,
   };
 }
 
-/** Schedule with stop times for a given journey date. */
-export async function schedule(trainNo: string, date: string): Promise<Stop[] | null> {
-  const d = await rapid('/api/v1/getTrainSchedule', { trainNo });
-  const route: any[] = d?.route ?? d ?? [];
-  if (!Array.isArray(route) || !route.length) return null;
-  const startDay = istToEpoch(date, '00:00');
+export async function pnrStatus(pnr: string): Promise<PnrInfo | null> {
+  const r = await call('checkPNRStatus', [pnr], 600, { trim: trimPnr });
+  return r?.ok ? parsePnr(pnr, r.data) : null;
+}
+
+// ---------- Timetable ----------
+
+const trimTrainInfo = (d: any) => ({
+  trainInfo: d?.trainInfo,
+  route: (Array.isArray(d?.route) ? d.route : []).map((r: any) => ({ stnCode: r?.stnCode, stnName: r?.stnName, arrival: r?.arrival, departure: r?.departure, day: r?.day, distance: r?.distance, coordinates: r?.coordinates })),
+});
+
+/**
+ * Current timetable from getTrainInfo. `dateYmd` is the run's start date, or, when `at` is given, the date the train
+ * leaves that station (what a ticket shows). Times become IST epochs from each stop's day and HH:MM.
+ */
+export function parseSchedule(d: any, dateYmd: string, at?: string): Schedule | null {
+  const route: any[] = Array.isArray(d?.route) ? d.route : [];
+  // minutes from 00:00 on day 1 of the run; days only move forward
+  let last = -Infinity;
+  const rows = route.map((r) => {
+    const base = (Math.max(1, Number(r?.day) || 1) - 1) * 1440;
+    const fix = (m: number | undefined) => { if (m === undefined) return undefined; let x = base + m; while (x < last) x += 1440; last = x; return x; };
+    const arr = fix(hhmm(r?.arrival)), dep = fix(hhmm(r?.departure));
+    return { r, arr, dep };
+  });
+  const iAt = at ? rows.findIndex((x) => x.r?.stnCode === at) : -1;
+  const atMin = iAt >= 0 ? rows[iAt].dep ?? rows[iAt].arr ?? 0 : 0;
+  const start = istToEpoch(dateYmd, '00:00') - Math.floor(atMin / 1440) * DAY;
   const stops: Stop[] = [];
-  for (const r of route) {
-    const code = pick(r, 'station_code', 'stationCode'); const s = station(code);
-    if (!s) continue;
-    const day = Number(pick(r, 'day', 'dayCount') ?? 1) - 1;
-    const arr = pick(r, 'sta', 'arrivalTime'), dep = pick(r, 'std', 'departureTime');
-    const t = (hhmm?: string) => (hhmm && /\d\d:\d\d/.test(hhmm) ? startDay + day * 86_400_000 + (Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))) * 60_000 : undefined);
-    stops.push({ code, name: s.name, lat: s.lat, lon: s.lon, arr: t(arr), dep: t(dep) });
+  for (const { r, arr, dep } of rows) {
+    const code = String(r?.stnCode ?? '');
+    const s = station(code);
+    const lat = s?.lat ?? num(r?.coordinates?.latitude), lon = s?.lon ?? num(r?.coordinates?.longitude);
+    if (!code || lat === undefined || lon === undefined) continue;
+    stops.push({ code, name: s?.name ?? String(r?.stnName ?? code), lat, lon, arr: arr === undefined ? undefined : start + arr * M, dep: dep === undefined ? undefined : start + dep * M });
   }
-  return stops.length >= 2 ? stops : null;
+  return stops.length >= 2 ? { stops, source: 'railkit', runDate: istYmd(start) } : null;
 }
 
-export async function liveStatus(trainNo: string, startDay = 0): Promise<Observation | null> {
-  const d = await rapid('/api/v1/liveTrainStatus', { trainNo, startDay: String(startDay) });
-  if (!d) return null;
-  const delay = num(pick(d, 'delay', 'late_minutes', 'delayInMinutes'));
+export async function schedule(trainNo: string, dateYmd: string, at?: string): Promise<Schedule | null> {
+  const r = await call('getTrainInfo', [trainNo], 30 * 86400, { trim: trimTrainInfo });
+  return r?.ok ? parseSchedule(r.data, dateYmd, at) : null;
+}
+
+// ---------- Live status ----------
+
+/** "20:40 17-Dec" from a run that started on startYmd -> epoch ms (a late-December run can end in January). */
+function trackTime(s: unknown, startYmd: string): number | undefined {
+  const m = String(s ?? '').trim().match(/^(\d{1,2}):(\d{2})\s+(\d{1,2})-([A-Za-z]{3})/);
+  if (!m) return undefined;
+  const mo = MONTHS.indexOf(m[4].toLowerCase());
+  if (mo < 0) return undefined;
+  const y = Number(startYmd.slice(0, 4)), startMo = Number(startYmd.slice(5, 7)) - 1;
+  return Date.UTC(mo < startMo - 6 ? y + 1 : y, mo, Number(m[3]), Number(m[1]), Number(m[2])) - IST;
+}
+
+const trimTrack = (d: any) => ({
+  status: d?.status, statusText: d?.statusText, isLive: d?.isLive, delayMinutes: d?.delayMinutes, lastUpdatedAt: d?.lastUpdatedAt,
+  currentLocation: d?.currentLocation ? { stnCode: d.currentLocation.stnCode, status: d.currentLocation.status, delayMinutes: d.currentLocation.delayMinutes } : undefined,
+  // intermediate (non-halt) points carry scheduled times only, so they add nothing
+  route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false).map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure })),
+});
+
+/**
+ * Delay = latest actual vs scheduled time at the last passed / at-station stop, else the feed's own delay figure.
+ * Null while the run has not started or the data says nothing. `leg` adds the passenger's actual departure and arrival.
+ */
+export function parseTrack(trainNo: string, startYmd: string, d: any, at: number, leg?: { from: string; to: string }): Observation | null {
+  if (/cancel/i.test(`${d?.status ?? ''} ${d?.statusText ?? ''}`)) return { trainNo, at, delayMin: 0, source: 'feed', cancelled: true };
+  const route: any[] = Array.isArray(d?.route) ? d.route : [];
+  const reached = route.filter((s) => s?.status === 'passed' || s?.status === 'at-station');
+  if (!reached.length) return null;
+  let delay: number | undefined;
+  for (let i = reached.length - 1; i >= 0 && delay === undefined; i--) {
+    const s = reached[i];
+    for (const ev of s.status === 'passed' ? [s.departure, s.arrival] : [s.arrival, s.departure]) {
+      const a = trackTime(ev?.actual, startYmd), sc = trackTime(ev?.scheduled, startYmd);
+      if (a !== undefined && sc !== undefined) { delay = Math.round((a - sc) / M); break; }
+    }
+  }
+  delay ??= num(d?.currentLocation?.delayMinutes) ?? num(d?.delayMinutes);
   if (delay === undefined) return null;
-  return { trainNo, at: Date.now(), delayMin: delay, source: 'feed', cancelled: /cancel/i.test(String(pick(d, 'status', 'train_status_message') ?? '')) };
+  const o: Observation = { trainNo, at, delayMin: delay, source: 'feed' };
+  if (leg) {
+    const left = route.find((s) => s?.stnCode === leg.from && s.status === 'passed');
+    const dep = trackTime(left?.departure?.actual, startYmd);
+    if (dep !== undefined) o.departedAt = dep;
+    const there = route.find((s) => s?.stnCode === leg.to && (s.status === 'passed' || s.status === 'at-station'));
+    const arr = trackTime(there?.arrival?.actual, startYmd);
+    if (arr !== undefined) o.arrivedAt = arr;
+  }
+  return o;
 }
 
-export async function trainsBetween(from: string, to: string, date: string): Promise<TrainOption[]> {
-  const d = await rapid('/api/v3/trainBetweenStations', { fromStationCode: from, toStationCode: to, dateOfJourney: date.split('-').reverse().join('-') });
-  const list: any[] = Array.isArray(d) ? d : [];
-  return list.slice(0, 8).map((t) => ({
-    trainNo: String(pick(t, 'train_number', 'trainNumber')), trainName: String(pick(t, 'train_name', 'trainName') ?? ''),
-    from, to, dep: istToEpoch(date, String(pick(t, 'from_std', 'departureTime') ?? '00:00')),
-    arr: istToEpoch(date, String(pick(t, 'to_sta', 'arrivalTime') ?? '00:00')) + Number(pick(t, 'to_day', 'arrivalDay') ?? 0) * 86_400_000,
-    classes: (pick(t, 'class_type', 'classes') ?? []) as string[],
-  }));
+/** Live reading plus whether the source failed (as opposed to "run not started yet"). */
+export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: string; to: string }, now = Date.now()): Promise<{ obs: Observation | null; failed: boolean; reason?: RkFail | 'no-key' }> {
+  // RailKit tracks runs that started today or up to five days ago; other dates are not worth a call
+  if (startYmd > istYmd(now) || startYmd < istYmd(now - 5 * DAY)) return { obs: null, failed: false };
+  const r = await call('trackTrainV2', [trainNo, ymdToDmy(startYmd)], 300, { trim: trimTrack });
+  if (!r) return { obs: null, failed: true, reason: 'no-key' };
+  if (!r.ok) return { obs: null, failed: true, reason: r.reason };
+  return { obs: parseTrack(trainNo, startYmd, r.data, r.at, leg), failed: false };
 }
 
-export async function fare(trainNo: string, from: string, to: string): Promise<Record<string, number> | undefined> {
-  const d = await rapid('/api/v2/getFare', { trainNo, fromStationCode: from, toStationCode: to });
-  const rows: any[] = d?.general ?? d ?? [];
-  if (!Array.isArray(rows)) return undefined;
-  const out: Record<string, number> = {};
-  for (const r of rows) { const c = pick(r, 'classType', 'class'); const f = num(pick(r, 'fare', 'totalFare')); if (c && f) out[c] = f; }
-  return Object.keys(out).length ? out : undefined;
+export async function liveStatus(trainNo: string, startDateYmd: string, leg?: { from: string; to: string }): Promise<Observation | null> {
+  return (await liveFeed(trainNo, startDateYmd, leg)).obs;
 }
 
-export async function seats(trainNo: string, from: string, to: string, date: string, cls: string): Promise<string | undefined> {
-  const d = await rapid('/api/v1/checkSeatAvailability', { classType: cls, fromStationCode: from, toStationCode: to, quota: 'GN', trainNo, date: date.split('-').reverse().join('-') });
-  const first = Array.isArray(d) ? d[0] : d;
-  return pick(first, 'current_status', 'availablity_status', 'status');
+// ---------- Trains between stations, fares, seats ----------
+
+const NOT_BOOKABLE = new Set(['GEN', 'GN', 'UR', 'PWD', 'PC', 'SLR']);
+
+export function parseBetween(data: any, dateYmd: string): TrainOption[] {
+  const dow = (new Date(dateYmd + 'T00:00:00Z').getUTCDay() + 6) % 7; // running_days is Mon..Sun
+  const out: TrainOption[] = [];
+  for (const t of Array.isArray(data) ? data : []) {
+    const trainNo = String(t?.train_no ?? '').trim(), depMin = hhmm(t?.from_time);
+    const dm = String(t?.travel_time ?? '').match(/(\d+):(\d{2})/), dur = dm ? Number(dm[1]) * 60 + Number(dm[2]) : undefined;
+    if (!trainNo || depMin === undefined || dur === undefined || !t?.from_stn_code || !t?.to_stn_code) continue;
+    const from = String(t.from_stn_code), to = String(t.to_stn_code), days = String(t.running_days ?? '');
+    const dep = istToEpoch(dateYmd, '00:00') + depMin * M;
+    out.push({
+      trainNo, trainName: String(t.train_name ?? ''), from, to, fromName: station(from)?.name ?? t.from_stn_name, toName: station(to)?.name ?? t.to_stn_name,
+      dep, arr: dep + dur * M, durationMin: dur,
+      classes: String(t.classes_of_travel ?? '').split(',').map((c) => c.trim()).filter((c) => c && !NOT_BOOKABLE.has(c)),
+      runsOnDate: /^[01]{7}$/.test(days) ? days[dow] === '1' : true, // the search was for this date; trust it when the field is missing
+    });
+  }
+  return out.sort((a, b) => a.dep - b.dep);
 }
 
-export function legFromPnr(p: PnrInfo, id: string, stops?: Stop[] | null): Leg {
-  const iFrom = stops?.findIndex((s) => s.code === p.from) ?? -1, iTo = stops?.findIndex((s) => s.code === p.to) ?? -1;
-  const dep = iFrom >= 0 ? stops![iFrom].dep : p.schedDep, arr = iTo >= 0 ? stops![iTo].arr : p.schedArr;
-  return { id, pnr: p.pnr, trainNo: p.trainNo, trainName: p.trainName, from: p.from, to: p.to, schedDep: dep ?? 0, schedArr: arr ?? 0, stops: iFrom >= 0 && iTo > iFrom ? stops!.slice(iFrom, iTo + 1) : undefined };
+export async function trainsBetweenResult(from: string, to: string, dateYmd: string): Promise<{ list: TrainOption[]; ok: boolean; at?: number }> {
+  const r = await call('searchTrainBetweenStations', [from, to, ymdToDmy(dateYmd)], 900);
+  return r?.ok ? { list: parseBetween(r.data, dateYmd), ok: true, at: r.at } : { list: [], ok: false };
+}
+
+/** Direct trains leaving `from` on dateYmd (same-city stations included, e.g. GTNR for LKO); check runsOnDate. */
+export async function trainsBetween(from: string, to: string, dateYmd: string): Promise<TrainOption[]> {
+  return (await trainsBetweenResult(from, to, dateYmd)).list;
+}
+
+export const parseFare = (d: any): number | undefined => { const n = num(d?.totalFare); return n && n > 0 ? Math.round(n) : undefined; };
+
+/** Total fare per person (general quota). Call only for a date the train runs from `from`; many trains have no fare data. */
+export async function fare(trainNo: string, from: string, to: string, dateYmd: string, cls: string): Promise<number | undefined> {
+  const r = await call('fareLookup', [trainNo, from, to, ymdToDmy(dateYmd), cls, 'GN'], 900);
+  return r?.ok ? parseFare(r.data) : undefined;
+}
+
+export function parseAvailability(d: any): { seats?: string; fare?: number } {
+  const first = Array.isArray(d?.availability) ? d.availability[0] : undefined;
+  const text = first?.availabilityText ?? first?.status;
+  return { seats: text ? String(text) : undefined, fare: parseFare(d?.fare) };
+}
+
+/** Seat status and, when the answer carries it, the fare: one call instead of two. */
+export async function availability(trainNo: string, from: string, to: string, dateYmd: string, cls: string): Promise<{ seats?: string; fare?: number }> {
+  const r = await call('getAvailability', [trainNo, from, to, ymdToDmy(dateYmd), cls, 'GN'], 900);
+  return r?.ok ? parseAvailability(r.data) : {};
+}
+
+export async function seats(trainNo: string, from: string, to: string, dateYmd: string, cls: string): Promise<string | undefined> {
+  return (await availability(trainNo, from, to, dateYmd, cls)).seats;
+}
+
+// ---------- Legs ----------
+
+export function legFromPnr(p: PnrInfo, id: string, stops?: Stop[] | null, runDate?: string): TripLeg {
+  let route = stops ?? undefined;
+  // If the timetable's day count disagrees with the ticket by whole days, trust the ticket's date.
+  const iF = route?.findIndex((s) => s.code === p.from) ?? -1;
+  if (route && iF >= 0 && p.schedDep && route[iF].dep) {
+    const days = Math.round((p.schedDep - route[iF].dep!) / DAY);
+    if (days) { const sh = (t?: number) => (t === undefined ? t : t + days * DAY); route = route.map((s) => ({ ...s, arr: sh(s.arr), dep: sh(s.dep) })); runDate = runDate && istYmd(istToEpoch(runDate, '00:00') + days * DAY); }
+  }
+  const iFrom = route?.findIndex((s) => s.code === p.from) ?? -1, iTo = route?.findIndex((s) => s.code === p.to) ?? -1;
+  const dep = iFrom >= 0 ? route![iFrom].dep : p.schedDep, arr = iTo >= 0 ? route![iTo].arr : p.schedArr;
+  return {
+    id, pnr: p.pnr, trainNo: p.trainNo, trainName: p.trainName, from: p.from, to: p.to, schedDep: dep ?? 0, schedArr: arr ?? 0,
+    stops: iFrom >= 0 && iTo > iFrom ? route!.slice(iFrom, iTo + 1) : undefined,
+    cls: p.cls, runDate: runDate ?? p.date, scheduleSource: 'railkit',
+  };
 }

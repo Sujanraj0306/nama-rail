@@ -3,21 +3,25 @@ import { notify } from '../notify';
 import { evaluate, load, refreshFeed } from '../trips';
 import { fetchQueuedHotels, queueHotels } from '../recovery';
 
-/** Runs every minute. Demo trips are evaluated every run; real trips fetch the feed every 5 minutes. */
+// Live-status calls stop for this run after this long; the trips left get theirs next minute (Lambda timeout 55 s).
+const FEED_BUDGET_MS = 35_000;
+
+/**
+ * Runs every minute and evaluates every active trip. Real trips ask RailKit for live status at most every 5 minutes
+ * (refreshFeed decides); demo trips never call it.
+ */
 export async function handler() {
-  // The API function can't get APP_URL from the template (dependency cycle); it reads this row instead.
   const started = Date.now();
+  // The API function can't get APP_URL from the template (dependency cycle); it reads this row instead.
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
-  const realMinute = new Date().getUTCMinutes();
   const active = await query<{ sk: string; end: number }>(ACTIVE);
   let sent = 0;
   for (const a of active) {
     try {
       const t = await load(a.sk);
       if (!t) { await del(ACTIVE, a.sk); continue; }
-      if (!t.demo && realMinute % 5 !== 0) continue;
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
-      await refreshFeed(t);
+      if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
       const ev = await evaluate(t);
       t.state = ev.state;
       for (const c of ev.result.connections) if (c.level !== 'green') await queueHotels(c.at); // ready before the user opens recovery
