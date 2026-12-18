@@ -13,6 +13,8 @@ Parameters:
   WaNumber: { Type: String, Default: '+15556465795' }
   WaVerify: { Type: String, NoEcho: true, Default: 'nama-rail-verify' }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
+  # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
+  RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
   UseCdn: { Type: String, Default: 'true', AllowedValues: ['true', 'false'] }
 
@@ -38,6 +40,7 @@ Globals:
         WA_NUMBER: !Ref WaNumber
         WA_VERIFY: !Ref WaVerify
         LLM_PROVIDER: !Ref LlmProvider
+        RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
 
 Resources:
   Table:
@@ -78,6 +81,18 @@ Resources:
         - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
       Events:
         EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)' } }
+
+  # Hotels near change stations from OpenStreetMap: slow public servers, so its own function, never inside a request.
+  HotelsFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/dist/hotels
+      Handler: index.handler
+      Timeout: 120
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+      Events:
+        EveryTwoMinutes: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(2 minutes)' } }
 
   WebBucket:
     Condition: HasCdn

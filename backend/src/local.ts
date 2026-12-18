@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, extname } from 'node:path';
 const { handler } = await import('./handlers/api');
 const { handler: tick } = await import('./handlers/tick');
+const { handler: hotels } = await import('./handlers/hotels');
 const WEB = join(import.meta.dirname, '../../apps/web/dist');
 const TYPES: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.svg': 'image/svg+xml' };
 createServer(async (req, res) => {
@@ -18,3 +19,5 @@ createServer(async (req, res) => {
   res.writeHead(200, { 'content-type': TYPES[extname(f)] ?? 'application/octet-stream' }); res.end(readFileSync(f));
 }).listen(Number(process.env.PORT ?? 3001), () => console.log('local on', process.env.PORT ?? 3001));
 setInterval(() => tick().catch((e) => console.error(e)), 2000);
+let hotelsBusy = false; // OpenStreetMap hotels, one run at a time (the Lambda version runs every 2 minutes)
+setInterval(() => { if (hotelsBusy) return; hotelsBusy = true; hotels().catch((e) => console.error(e)).finally(() => { hotelsBusy = false; }); }, 15000);

@@ -16,6 +16,7 @@ if (process.env.CREATE_TABLE) {
 }
 const { handler } = await import('./handlers/api');
 const { handler: tick } = await import('./handlers/tick');
+const { handler: hotels } = await import('./handlers/hotels');
 const WEB = process.env.WEB_DIR ?? join(process.cwd(), 'apps/web/dist');
 createServer(async (req, res) => {
   try {
@@ -31,3 +32,5 @@ createServer(async (req, res) => {
 }).listen(Number(process.env.PORT ?? 3001), () => console.log('Nama Rail on', process.env.PORT ?? 3001));
 let running = false;
 setInterval(async () => { if (running) return; running = true; try { await tick(); } catch (e) { console.error('tick', e); } finally { running = false; } }, Number(process.env.TICK_MS ?? 60000));
+let hotelsBusy = false; // OpenStreetMap hotels every 2 minutes, like the HotelsFn Lambda
+setInterval(async () => { if (hotelsBusy) return; hotelsBusy = true; try { await hotels(); } catch (e) { console.error('hotels', e); } finally { hotelsBusy = false; } }, 120000);

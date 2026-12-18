@@ -1,0 +1,12 @@
+{
+ "_note": "SYNTHETIC, not a real response: written from the documented getAvailability shape in node_modules/railkit/README.md and docs/BUILD-CONTRACT.md.",
+ "success": true,
+ "data": {
+  "train": { "trainNo": "14650", "trainName": "SARYUYAMUNA EXP", "fromStationName": "LUCKNOW NR", "toStationName": "DARBHANGA JN" },
+  "fare": { "baseFare": 360, "reservationCharge": 20, "superfastCharge": 0, "totalFare": 380 },
+  "availability": [
+   { "date": "20-12-2026", "status": "AVAILABLE", "availabilityText": "AVAILABLE-0042", "canBook": true, "prediction": "Confirm" },
+   { "date": "21-12-2026", "status": "WAITLIST", "availabilityText": "GNWL12/WL8", "canBook": true, "prediction": "Likely" }
+  ]
+ }
+}

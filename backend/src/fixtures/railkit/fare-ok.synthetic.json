@@ -1,0 +1,21 @@
+{
+ "_note": "SYNTHETIC, not a real response: written from the documented fareLookup shape in node_modules/railkit/README.md.",
+ "success": true,
+ "data": {
+  "trainNo": "14650",
+  "trainName": "SARYUYAMUNA EXP",
+  "from": "LKO",
+  "to": "DBG",
+  "class": "SL",
+  "distance": 669,
+  "baseFare": 360,
+  "reservation": 20,
+  "superfast": 0,
+  "catering": 0,
+  "dynamicFare": 0,
+  "gst": 0,
+  "totalFare": 380,
+  "tatkalFare": 0,
+  "concession": 0
+ }
+}

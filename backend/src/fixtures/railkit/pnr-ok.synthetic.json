@@ -1,0 +1,28 @@
+{
+ "_note": "SYNTHETIC, not a real response: written from the documented checkPNRStatus shape in node_modules/railkit/README.md. The PNR is made up.",
+ "success": true,
+ "data": {
+  "pnr": "1111111111",
+  "train": { "number": "12554", "name": "VAISHALI EXP" },
+  "journey": {
+   "dateOfJourney": "19 Dec 2026, 08:40:00 pm",
+   "class": "SL",
+   "quota": "GN",
+   "source": { "code": "NDLS", "name": "NEW DELHI" },
+   "destination": { "code": "LKO", "name": "LUCKNOW NR" },
+   "boardingPoint": { "code": "NDLS", "name": "NEW DELHI" },
+   "distance": 512,
+   "arrivalDate": "20 Dec 2026, 05:00:00 am"
+  },
+  "chart": { "status": "Chart Not Prepared" },
+  "booking": { "fare": 445, "ticketFare": 445, "bookingDate": "10 Dec 2026, 09:14:32 am" },
+  "passengers": [
+   {
+    "serialNumber": "Passenger 1",
+    "coachPosition": 0,
+    "booking": { "status": "CNF", "coach": "S4", "berthNo": 22, "berthCode": "LB", "details": "CNF/S4/22/LB" },
+    "current": { "status": "CNF", "coach": "S4", "berthNo": 22, "berthCode": "LB", "details": "CNF , S4 - 22 [LB]" }
+   }
+  ]
+ }
+}

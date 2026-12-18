@@ -1,5 +1,5 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 
 const TABLE = process.env.TABLE ?? 'nama-rail';
 export const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
@@ -29,6 +29,34 @@ export async function query<T = Item>(pk: string, prefix?: string, opts: { limit
   else if (prefix) { names['#sk'] = 'sk'; vals[':p'] = prefix; cond += ' AND begins_with(#sk, :p)'; }
   const r = await ddb.send(new QueryCommand({ TableName: TABLE, KeyConditionExpression: cond, ExpressionAttributeNames: names, ExpressionAttributeValues: vals, Limit: opts.limit, ScanIndexForward: !opts.desc }));
   return (r.Items ?? []) as T[];
+}
+/**
+ * Atomic counter: adds `by` to attribute `n` of (pk, sk) and returns the new value. With `below`, the add happens only
+ * while the current value is under it (one conditional write, so parallel callers never overshoot); null means refused.
+ */
+export async function incr(pk: string, sk: string, opts: { by?: number; below?: number; ttl?: number } = {}): Promise<number | null> {
+  const by = opts.by ?? 1;
+  if (mem) {
+    const cur = mem.get(pk + '\u0000' + sk);
+    if (opts.below !== undefined && (cur?.n ?? 0) >= opts.below) return null;
+    const n = (cur?.n ?? 0) + by;
+    mem.set(pk + '\u0000' + sk, { ...cur, pk, sk, n, ...(opts.ttl ? { ttl: opts.ttl } : {}) });
+    return n;
+  }
+  try {
+    const r = await ddb.send(new UpdateCommand({
+      TableName: TABLE, Key: { pk, sk },
+      UpdateExpression: opts.ttl ? 'ADD #n :by SET #t = :t' : 'ADD #n :by',
+      ConditionExpression: opts.below !== undefined ? 'attribute_not_exists(#n) OR #n < :below' : undefined,
+      ExpressionAttributeNames: { '#n': 'n', ...(opts.ttl ? { '#t': 'ttl' } : {}) },
+      ExpressionAttributeValues: { ':by': by, ...(opts.ttl ? { ':t': opts.ttl } : {}), ...(opts.below !== undefined ? { ':below': opts.below } : {}) },
+      ReturnValues: 'UPDATED_NEW',
+    }));
+    return Number(r.Attributes?.n ?? 0);
+  } catch (e: any) {
+    if (e?.name === 'ConditionalCheckFailedException') return null;
+    throw e;
+  }
 }
 /** Active trips are listed under one partition so the tick can find them cheaply. */
 export const ACTIVE = 'ACTIVE';
