@@ -1,0 +1,28 @@
+{
+ "success": true,
+ "data": {
+  "query": "Bengaluru",
+  "count": 2,
+  "stations": [
+   {
+    "code": "SBC",
+    "name": "KRANTIVIRA SANGOLLI RAYANNA (BENGALURU)",
+    "lat": 12.977595,
+    "lon": 77.568083,
+    "railway": "SWR",
+    "railwayName": "South Western Railway",
+    "division": "SBC",
+    "divisionName": "Bangalore",
+    "state": "KARNATAKA",
+    "district": "BENGAL@RU URBAN",
+    "category": "A1"
+   },
+   {
+    "code": "SMVB",
+    "name": "SMVT BENGALURU",
+    "lat": 12.998794,
+    "lon": 77.64315
+   }
+  ]
+ }
+}
