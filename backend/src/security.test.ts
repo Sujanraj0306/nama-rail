@@ -178,4 +178,19 @@ describe('writers that overlap', () => {
     await notifyOnce(later, alert);
     expect([...store.keys()].filter((k) => k.startsWith(`SENT#${c.token}|`))).toHaveLength(2);
   });
+
+  it('demo trips: 20 per address an hour; the tick handles real trips before demo trips', async () => {
+    for (let i = 0; i < 20; i++) expect((await call('POST', '/trips', { demo: true })).status).toBe(201);
+    const r = await call('POST', '/trips', { demo: true });
+    expect(r.status).toBe(429);
+    expect(r.body.error).toMatch(/demo trips/);
+    const real = (await call('POST', '/trips', { trains: TWO })).body.token;
+    expect(store.get(`ACTIVE|${real}`).demo).toBeUndefined();
+    const demoRows = [...store.values()].filter((x) => x.pk === 'ACTIVE' && x.demo);
+    expect(demoRows).toHaveLength(20);
+    const { tickOrder } = await import('./handlers/tick');
+    const order = tickOrder([...store.values()].filter((x) => x.pk === 'ACTIVE'));
+    expect(order[0].sk).toBe(real);
+    expect(order.slice(1).every((x) => x.demo)).toBe(true);
+  });
 });

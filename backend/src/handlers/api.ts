@@ -22,6 +22,8 @@ const WEB = process.env.WEB_DIR ?? join(process.env.LAMBDA_TASK_ROOT ?? process.
 
 /** Per-address shares of what every user shares: RailKit calls by searches, live Google hotel lists. */
 const RK_HOUR = 150, RK_DAY = 300, PLACES_HOUR = 5, PLACES_DAY = 20;
+/** Demo trips per address an hour (judges need a few; each one is in the tick's list for about 40 minutes). */
+const DEMO_HOUR = 20;
 
 const json = (status: number, body: unknown): APIGatewayProxyResultV2 => ({ statusCode: status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify(body) });
 
@@ -129,7 +131,10 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     }
 
     if (seg[0] === 'trips' && seg.length === 1 && method === 'POST') {
-      if (!body?.demo && !(await allows(ip, 'TRIPS', 30, H))) throw new UserError('Too many new trips from this network. Try again in an hour.', 429);
+      // demo trips are free to make but each one is evaluated by the tick every minute: a share per address too
+      if (body?.demo ? !(await allows(ip, 'DEMO', DEMO_HOUR, H)) : !(await allows(ip, 'TRIPS', 30, H))) {
+        throw new UserError(body?.demo ? 'Too many demo trips from this network. Open one you already started, or try again in an hour.' : 'Too many new trips from this network. Try again in an hour.', 429);
+      }
       // only known fields from the body: the owner comes from a valid sign-in token, never from the client
       const user = await userFromRequest(e);
       const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone });

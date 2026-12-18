@@ -6,6 +6,12 @@ import { sendArrivals } from '../arrivals';
 
 // Live-status calls stop for this run after this long; the trips left get theirs next minute (Lambda timeout 55 s).
 const FEED_BUDGET_MS = 35_000;
+// The whole run stops here, well inside the 55 s timeout; the trips left are evaluated next minute.
+const RUN_BUDGET_MS = 45_000;
+
+/** Real trips first, then demo trips (rows written before the demo flag count as real): many demo trips can never
+ *  push a real trip's alert past the run's time. Otherwise the stored order is kept. */
+export const tickOrder = <T extends { demo?: boolean }>(rows: T[]): T[] => [...rows].sort((a, b) => Number(!!a.demo) - Number(!!b.demo));
 
 /**
  * Runs every minute and evaluates every active trip that is being tracked: the demo always, a real trip from its
@@ -17,9 +23,11 @@ export async function handler() {
   const started = Date.now();
   // The API function can't get APP_URL from the template (dependency cycle); it reads this row instead.
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
-  const active = await query<{ sk: string; end: number }>(ACTIVE);
-  let sent = 0;
+  const active = tickOrder(await query<{ sk: string; end: number; demo?: boolean }>(ACTIVE));
+  let sent = 0, done = 0;
   for (const a of active) {
+    if (Date.now() - started > RUN_BUDGET_MS) { console.log(`tick out of time: ${active.length - done} trips left for the next run`); break; }
+    done++;
     try {
       const t = await load(a.sk);
       if (!t) { await del(ACTIVE, a.sk); continue; }

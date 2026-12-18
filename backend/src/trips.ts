@@ -55,7 +55,8 @@ async function save(t: TripMeta, isNew = false): Promise<boolean> {
   // Privacy page: a trip is kept until 30 days after the journey, then DynamoDB's TTL deletes it (web-account unit).
   (t as TripMeta & { ttl?: number }).ttl = Math.floor(end / 1000) + TRIP_KEEP_DAYS * 86400;
   if (!(await writeTrip(t, isNew))) return false;
-  await put({ pk: ACTIVE, sk: t.token, end, ttl: Math.floor(end / 1000) + 86400 });
+  // demo: the tick handles real trips first (handlers/tick.ts)
+  await put({ pk: ACTIVE, sk: t.token, end, ttl: Math.floor(end / 1000) + 86400, ...(t.demo ? { demo: true } : {}) });
   if (t.family) await put({ pk: `FAMILY#${t.family}`, sk: 'META', token: t.token, ttl: (t as TripMeta & { ttl?: number }).ttl });
   for (const l of t.legs.slice(0, -1)) await queueHotels(l.to); // hotels near each change station, fetched by the hotels function
   return true;
