@@ -31,13 +31,17 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
   const ready = useRef(false);
 
   const coords = legs.flatMap((l) => l.stops?.map((s) => [s.lon, s.lat] as [number, number]) ?? []);
-  const fallback = !coords.length;
+  // a map of pins only (hotels near the station) has no route but still needs the map
+  const fallback = !coords.length && !pins?.length;
 
   useEffect(() => {
     if (fallback || !el.current || map.current) return;
-    const m = new maplibregl.Map({ container: el.current, style: 'https://tiles.openfreemap.org/styles/liberty', attributionControl: { compact: true }, interactive: true, center: coords[0], zoom: 5 });
+    const center = coords[0] ?? (pins?.length ? [pins[0].lon, pins[0].lat] as [number, number] : undefined);
+    const m = new maplibregl.Map({ container: el.current, style: 'https://tiles.openfreemap.org/styles/liberty', attributionControl: { compact: true }, interactive: true, center, zoom: 5 });
     map.current = m;
-    m.on('load', () => { ready.current = true; draw(); const a = el.current?.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open'); }); // credit stays, one tap away, without covering the route
+    // draw as soon as the style is ready ('load' also waits for every terrain tile: 6-15 s on a phone); the line and
+    // markers need no tiles
+    m.once('style.load', () => { ready.current = true; draw(); const a = el.current?.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open'); }); // credit stays, one tap away, without covering the route
     // No tiles (offline or blocked): switch to a plain background so the route and markers still draw.
     m.on('error', () => { if (!ready.current && !(m as any)._namaPlain) { (m as any)._namaPlain = true; m.setStyle({ version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#EAF2FD' } }] }); m.once('style.load', () => { ready.current = true; draw(); }); } });
     return () => { m.remove(); map.current = null; ready.current = false; };
