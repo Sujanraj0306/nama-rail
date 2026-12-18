@@ -308,7 +308,8 @@ export const tripNow = (t: TripMeta, real = Date.now()) => (t.demo ? demoNow(t.d
 export async function observations(t: TripMeta, now: number): Promise<Observation[]> {
   if (t.demo) return demoObservations({ id: t.token, legs: t.legs }, t.demo.t0, now);
   const rows = await query<{ obs: Observation }>(`TRIP#${t.token}`, 'OBS#', { since: `OBS#${new Date(now - 12 * 3_600_000).toISOString()}` });
-  return rows.map((r) => r.obs);
+  // "sk >= OBS#<time>" also returns the trip's PUSH# and WA# rows (they sort after OBS#): keep observations only
+  return rows.map((r) => r.obs).filter((o): o is Observation => !!o);
 }
 
 export const DATA_NOTE = 'Live data unavailable, showing timetable';

@@ -65,6 +65,16 @@ describe('real trips on RailKit data', () => {
     expect(sdkCalls()).toBe(0);
   });
 
+  it('a trip with push and WhatsApp followers still evaluates (their rows sort after OBS# in the same partition)', async () => {
+    const token = await realTrip();
+    store.set(`TRIP#${token}|OBS#${new Date().toISOString()}#L1`, { pk: `TRIP#${token}`, sk: `OBS#${new Date().toISOString()}#L1`, obs: { trainNo: '12554', at: Date.now(), delayMin: 30, source: 'feed' } });
+    store.set(`TRIP#${token}|PUSH#abc`, { pk: `TRIP#${token}`, sk: 'PUSH#abc', sub: { endpoint: 'https://push.test/x' } });
+    store.set(`TRIP#${token}|WA#919876543210`, { pk: `TRIP#${token}`, sk: 'WA#919876543210', phone: '919876543210' });
+    const v = await api('GET', `/trips/${token}`);
+    expect(v.status).toBe(200);
+    expect(v.body.legs[0].delayMin).toBe(30);
+  });
+
   it('live status: only while tracking, at most every 5 minutes; dataNote on failure, cleared when it works', async () => {
     const token = await realTrip();
     let v = (await api('GET', `/trips/${token}`)).body;
