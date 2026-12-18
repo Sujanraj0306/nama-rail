@@ -7,7 +7,7 @@ vi.mock('./railkit', () => ({ call: async (fn: string, args: string[]) => { call
 import { store } from './testing/memdb';
 import { BIG_JUNCTIONS, defaultTransfer } from '@nama/engine';
 import { station, stationAsync } from './rail';
-import { searchStationsAll } from './search';
+import { searchStations, searchStationsAll } from './search';
 
 describe('stations across India', () => {
   beforeEach(() => { store.clear(); calls.length = 0; answer = () => null; });
@@ -68,5 +68,45 @@ describe('stations across India', () => {
     const few = await searchStationsAll('zzq new');
     expect(few.map((s) => s.code)).toContain('ZZQH');
     expect(station('ZZQH')?.name).toBe('ZZQ NEW HALT');
+  });
+});
+
+describe('station picker: every spelling finds the place', () => {
+  const codes = (q: string) => searchStations(q).map((s) => s.code);
+  it.each([
+    ['bangalore', 'SBC'], ['bengaluru', 'SBC'], ['madras', 'MAS'], ['chennai', 'MAS'], ['bombay', 'CSMT'], ['mumbai', 'CSMT'],
+    ['trivandrum', 'TVC'], ['thiruvananthapuram', 'TVC'], ['calcutta', 'HWH'], ['kolkata', 'HWH'], ['allahabad', 'PRYJ'], ['prayagraj', 'PRYJ'],
+    ['cochin', 'ERS'], ['kochi', 'ERS'], ['ernakulam', 'ERS'], ['mysore', 'MYS'], ['mysuru', 'MYS'], ['poona', 'PUNE'], ['pune', 'PUNE'],
+    ['baroda', 'BRC'], ['vadodara', 'BRC'], ['benares', 'BSB'], ['banaras', 'BSB'], ['varanasi', 'BSB'], ['gurgaon', 'GGN'], ['gurugram', 'GGN'],
+    ['mangalore', 'MAJN'], ['mangaluru', 'MAJN'], ['hubli', 'UBL'], ['hubballi', 'UBL'], ['belgaum', 'BGM'], ['belagavi', 'BGM'],
+    ['vizag', 'VSKP'], ['visakhapatnam', 'VSKP'], ['pondicherry', 'PDY'], ['puducherry', 'PDY'], ['gauhati', 'GHY'], ['guwahati', 'GHY'],
+    ['trichy', 'TPJ'], ['tiruchirappalli', 'TPJ'], ['madurai', 'MDU'], ['goa', 'MAO'], ['madgaon', 'MAO'], ['margao', 'MAO'],
+  ])('%s finds %s first', (q, code) => expect(codes(q)[0]).toBe(code));
+
+  it('Goa lists its stations, not Gohad Road (code GOA) first', () => {
+    expect(codes('goa').slice(0, 4).sort()).toEqual(['KRMI', 'MAO', 'THVM', 'VSG']);
+    expect(codes('vasco')[0]).toBe('VSG');
+    expect(codes('thivim')[0]).toBe('THVM');
+  });
+  it('a city name lists all its stations with current names, main station first', () => {
+    const r = searchStations('chennai');
+    expect(r.slice(0, 6).map((s) => s.code).sort()).toEqual(['MAS', 'MBM', 'MS', 'MSB', 'PER', 'TBM']);
+    expect(r[0]).toEqual({ code: 'MAS', name: 'MGR Chennai Central (Chennai Central)', city: 'Chennai' });
+    expect(codes('bangalore')).toEqual(expect.arrayContaining(['SBC', 'YPR', 'SMVB', 'BNC']));
+    expect(searchStations('bangalore').every((s) => s.city === 'Bengaluru')).toBe(true);
+    expect(codes('hyderabad').slice(0, 4)).toEqual(expect.arrayContaining(['SC', 'HYB', 'KCG']));
+    expect(codes('mumbai')).toEqual(expect.arrayContaining(['CSMT', 'LTT', 'MMCT', 'DR', 'BDTS']));
+    expect(codes('kolkata').slice(0, 5).sort()).toEqual(['HWH', 'KOAA', 'SDAH', 'SHM', 'SRC']);
+    expect(codes('delhi').slice(0, 7).sort()).toEqual(['ANVT', 'DEC', 'DEE', 'DLI', 'DSA', 'NDLS', 'NZM']);
+  });
+  it('old codes and old names find the current station; a code is never listed twice', () => {
+    expect(searchStations('cstm')[0]).toMatchObject({ code: 'CSMT', city: 'Mumbai' });
+    expect(codes('ald')[0]).toBe('PRYJ');
+    expect(codes('habibganj')[0]).toBe('RKMP');
+    expect(codes('mughal')).toContain('DDU');
+    expect(codes('kochuveli')[0]).toBe('TVCN');
+    expect(codes('bombay central')[0]).toBe('MMCT');
+    expect(codes('mumbai')).not.toContain('CSTM');
+    for (const q of ['a', 'mumbai', 'chennai', 'ald']) expect(new Set(codes(q)).size).toBe(codes(q).length);
   });
 });

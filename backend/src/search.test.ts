@@ -155,7 +155,7 @@ describe('stations', () => {
   afterEach(() => useTimetable(undefined));
   it('exact code first, busy stations before quiet ones, at most 8', () => {
     useTimetable(undefined); // real timetable for train counts
-    expect(searchStations('luck')[0]).toEqual({ code: 'LKO', name: 'LUCKNOW' });
+    expect(searchStations('luck')[0]).toEqual({ code: 'LKO', name: 'LUCKNOW', city: 'Lucknow' });
     expect(searchStations('dbg')[0].code).toBe('DBG');
     expect(searchStations('delhi').map((s) => s.code)).toContain('NDLS');
     expect(searchStations('a').length).toBe(8);

@@ -4,7 +4,8 @@
  * honest note. The change level is the engine's arithmetic (defaultTransfer + levelForMargin), never a model.
  */
 import stations from '../../packages/engine/data/stations.json';
-import { currentCode, defaultTransfer, Level, levelForMargin, rank, sameCity } from '@nama/engine';
+import overrides from '../../packages/engine/data/station-overrides.json';
+import { BIG_JUNCTIONS, CITIES, cityOf, currentCode, defaultTransfer, Level, levelForMargin, rank, REGIONS, sameCity } from '@nama/engine';
 import { UserError } from './errors';
 import { availability, fare, station, stationAsync, stationsByNameLive, TrainOption, trainsBetween, within } from './rail';
 import { changeCandidates, oldTrainsBetween, trainsAt } from './timetable';
@@ -159,27 +160,93 @@ export async function search(raw: Record<string, string | undefined>, now = Date
   return { checkedAt: Date.now(), source, ...(note ? { note } : {}), direct: directOpts, oneChange };
 }
 
-const ALL = Object.entries(stations as unknown as Record<string, [number, number, string]>).map(([code, [, , name]]) => ({ code, name, low: name.toLowerCase() }));
+const LOCAL = stations as unknown as Record<string, [number, number, string]>;
+type Entry = { code: string; name: string; words: string[]; names: string[] };
+let INDEX: Entry[] | undefined;
 
-/** Station picker: exact code first, then name words or codes starting with the text, then anywhere; busy stations first. */
-export function searchStations(q: string, max = 8): { code: string; name: string }[] {
-  const s = String(q ?? '').trim().toLowerCase().slice(0, 40);
-  if (!s) return [];
-  const S = s.toUpperCase();
-  const hits: { code: string; name: string; score: number; trains: number }[] = [];
-  for (const st of ALL) {
-    const score = st.code === S ? 0 : st.code.startsWith(S) || st.low.startsWith(s) || st.low.split(/[\s\-.()/]+/).some((w) => w.startsWith(s)) ? 1 : st.low.includes(s) ? 2 : -1;
-    if (score >= 0) hits.push({ code: st.code, name: st.name, score, trains: trainsAt(st.code).length });
-  }
-  hits.sort((a, b) => a.score - b.score || b.trains - a.trains || a.name.length - b.name.length);
-  return hits.slice(0, Math.max(1, Math.min(max, 8))).map(({ code, name }) => ({ code, name }));
+/**
+ * One entry per current station: the bundled list plus new and renamed stations (station-overrides.json), with the
+ * current name and every older name (CSMT is also "Mumbai CST", PRYJ also "Allahabad Jn").
+ */
+function index(): Entry[] {
+  if (INDEX) return INDEX;
+  const names = new Map<string, Set<string>>();
+  const add = (code: string, name: string) => (names.get(code) ?? names.set(code, new Set()).get(code)!).add(name.toLowerCase());
+  for (const [code, [, , name]] of Object.entries(LOCAL)) add(currentCode(code), name);
+  for (const code of Object.keys(overrides.stations)) add(code, station(code)?.name ?? code);
+  INDEX = [...names].flatMap(([code, set]) => {
+    const s = station(code);
+    if (!s) return [];
+    const all = [s.name.toLowerCase(), ...set];
+    return [{ code, name: s.name, names: all, words: all.flatMap((n) => n.split(/[\s\-.()/,]+/).filter(Boolean)) }];
+  });
+  return INDEX;
 }
 
+/** Old and local spellings: each city's own words (cities.ts), plus a few station names. */
+const SYNONYMS: string[][] = [...CITIES.map((c) => c.names), ['madgaon', 'margao'], ['mughalsarai', 'deen dayal'], ['jhansi', 'virangana']];
+
+/** The text as typed plus the same text in the other spellings: "bombay central" -> "mumbai central", "bangal" -> "bengaluru". */
+export function spellings(q: string): string[] {
+  const out = new Set([q]);
+  if (q.length >= 3) for (const g of SYNONYMS) for (const w of g) {
+    if (w.startsWith(q)) g.forEach((v) => out.add(v));
+    else if (q.startsWith(w + ' ')) g.forEach((v) => out.add(v + q.slice(w.length)));
+  }
+  return [...out];
+}
+
+/** Cities (and Goa) whose name starts with the text, best match first. */
+function citiesFor(q: string) {
+  if (q.length < 3) return [];
+  const all = [...CITIES, ...REGIONS];
+  const hit = (c: (typeof all)[number]) => [c.name.toLowerCase(), ...c.names].some((n) => n === q) ? 0 : [c.name.toLowerCase(), ...c.names].some((n) => n.startsWith(q)) ? 1 : -1;
+  return all.map((c) => ({ c, h: hit(c) })).filter((x) => x.h >= 0).sort((a, b) => a.h - b.h).map((x) => x.c);
+}
+
+/**
+ * How busy a station is: big junctions first (the engine's list, which has new terminals such as SMVB that the 2016
+ * data lacks), then the express trains (numbers starting 1 or 2) stopping there in the 2016 timetable.
+ */
+const busy = (code: string) => (BIG_JUNCTIONS.has(code) ? 10_000 : 0) + trainsAt(code).filter(([no]) => /^[12]/.test(no)).length;
+
+export interface StationHit { code: string; name: string; city?: string }
+
+/**
+ * Station picker: exact code (old codes too) first; then, when the text is a city (Chennai, Madras, Bombay, Goa...),
+ * all its stations, main station first, then the busiest; then names or codes starting with the text in any spelling,
+ * then names containing it. Busy stations first within each group. Each hit has its current name and its city.
+ */
+export function searchStations(q: string, max = 8): StationHit[] {
+  const s = String(q ?? '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
+  if (!s) return [];
+  const S = s.toUpperCase(), exact = currentCode(S);
+  const vs = spellings(s);
+  const score = new Map<string, number>();
+  const better = (code: string, n: number) => { if (!(score.get(code)! <= n)) score.set(code, n); };
+  // a city typed in full ("goa", "pune") comes before a station code that happens to match it (GOA is Gohad Road)
+  citiesFor(s).forEach((c, ci) => {
+    const [main, ...rest] = c.codes.filter((code) => station(code));
+    const base = [c.name.toLowerCase(), ...c.names].includes(s) ? -1 : 1;
+    [main, ...rest.sort((a, b) => busy(b) - busy(a))].forEach((code, i) => better(code, base + ci * 0.01 + i * 0.0001));
+  });
+  for (const st of index()) {
+    if (st.code === exact) better(st.code, 0);
+    else if (st.code.startsWith(S) || vs.some((v) => st.words.some((w) => w.startsWith(v)) || st.names.some((n) => n.startsWith(v)))) better(st.code, 2);
+    else if (vs.some((v) => st.names.some((n) => n.includes(v)))) better(st.code, 3);
+  }
+  const hits = [...score].map(([code, sc]) => ({ code, sc, n: sc >= 2 ? busy(code) : 0, name: station(code)!.name }));
+  hits.sort((a, b) => a.sc - b.sc || b.n - a.n || a.name.length - b.name.length);
+  return hits.slice(0, Math.max(1, Math.min(max, 8))).map(({ code, name }) => hit(code, name));
+}
+
+const hit = (code: string, name: string): StationHit => { const city = cityOf(code)?.name; return city ? { code, name, city } : { code, name }; };
+
 /** Picker across all of India: the bundled list first; when it has few matches, RailKit's station search (new stations). */
-export async function searchStationsAll(q: string, max = 8): Promise<{ code: string; name: string }[]> {
+export async function searchStationsAll(q: string, max = 8): Promise<StationHit[]> {
   const local = searchStations(q, max);
   if (local.length >= 3) return local;
   const live = await stationsByNameLive(String(q ?? '').slice(0, 40)).catch(() => []);
   const seen = new Set(local.map((s) => s.code));
-  return [...local, ...live.filter((s) => !seen.has(s.code) && seen.add(s.code))].slice(0, max);
+  return [...local, ...live.filter((s) => !seen.has(s.code) && seen.add(s.code)).map((s) => hit(s.code, s.name))].slice(0, max);
 }

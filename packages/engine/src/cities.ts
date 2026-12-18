@@ -62,12 +62,12 @@ export const CITIES: City[] = [
   { id: 'ahmedabad', name: 'Ahmedabad', codes: ['ADI', 'SBIB', 'SBI', 'MAN', 'ASV', 'GG'], names: ['ahmedabad', 'amdavad'] },
   { id: 'kochi', name: 'Kochi', codes: ['ERS', 'ERN'], names: ['kochi', 'cochin', 'ernakulam'] },
   { id: 'thiruvananthapuram', name: 'Thiruvananthapuram', codes: ['TVC', 'TVCN'], names: ['thiruvananthapuram', 'trivandrum'] },
-  { id: 'varanasi', name: 'Varanasi', codes: ['BSB', 'BSBS', 'BCY'], names: ['varanasi', 'banaras', 'benares', 'kashi'] },
+  { id: 'varanasi', name: 'Varanasi', codes: ['BSB', 'BSBS', 'BCY'], names: ['varanasi', 'banaras', 'benares'] },
   { id: 'prayagraj', name: 'Prayagraj', codes: ['PRYJ', 'PRRB', 'NYN', 'SFG'], names: ['prayagraj', 'allahabad'] },
   { id: 'kanpur', name: 'Kanpur', codes: ['CNB', 'CPA', 'GOY'], names: ['kanpur', 'cawnpore'] },
   { id: 'nagpur', name: 'Nagpur', codes: ['NGP', 'AJNI', 'ITR'], names: ['nagpur'] },
   { id: 'jaipur', name: 'Jaipur', codes: ['JP', 'GADJ', 'DPA'], names: ['jaipur'] },
-  { id: 'bhopal', name: 'Bhopal', codes: ['BPL', 'RKMP'], names: ['bhopal', 'habibganj'] },
+  { id: 'bhopal', name: 'Bhopal', codes: ['BPL', 'RKMP'], names: ['bhopal'] },
   { id: 'indore', name: 'Indore', codes: ['INDB', 'LMNR'], names: ['indore'] },
   { id: 'visakhapatnam', name: 'Visakhapatnam', codes: ['VSKP', 'DVD'], names: ['visakhapatnam', 'vishakhapatnam', 'vishakapatnam', 'vizag', 'waltair'] },
   { id: 'guwahati', name: 'Guwahati', codes: ['GHY', 'KYQ'], names: ['guwahati', 'gauhati'] },
@@ -96,7 +96,7 @@ export const CITIES: City[] = [
 
 /** Places the station picker knows by name that are not one city for changing trains (Goa's stations are 20-40 km apart). */
 export const REGIONS: Omit<City, 'crossTownMin'>[] = [
-  { id: 'goa', name: 'Goa', codes: ['MAO', 'VSG', 'THVM', 'KRMI'], names: ['goa', 'madgaon', 'margao', 'vasco', 'thivim', 'karmali'] },
+  { id: 'goa', name: 'Goa', codes: ['MAO', 'VSG', 'THVM', 'KRMI'], names: ['goa'] },
 ];
 
 const BY_CODE = new Map<string, City>();
