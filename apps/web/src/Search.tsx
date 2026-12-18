@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, Option, Route, SearchResult, Station, tripsAdded } from './api';
-import { addDays, checkedText, dayDiff, dur, istYmd, pretty, rupees, trainsFor } from './flow';
+import { addDays, checkedText, dayDiff, dur, impossibleChange, istYmd, offerChanges, pretty, rupees, trainsFor } from './flow';
 import { Dict, errText, Lang, LEVEL_UI, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
@@ -8,6 +8,8 @@ import { StationInput } from './StationInput';
 
 const CLASSES = ['SL', '3A', '2A'] as const;
 interface Query { from: Station | null; to: Station | null; date: string; pax: number; cls: string }
+/** a result with the query that made it (the 'one change' button asks again for the same trip) */
+type Res = SearchResult & { pax: number; cls: string; date: string; from?: string; to?: string; changesAsked?: boolean };
 const SAVED = 'nama:search';
 
 /** Search trains: From / To / Date / Passengers / Class, then direct trains and routes with one change. */
@@ -15,7 +17,7 @@ export function Search({ t, lang }: { t: Dict; lang: Lang }) {
   const today = istYmd(Date.now());
   const saved = (() => { try { const s = JSON.parse(sessionStorage.getItem(SAVED) ?? 'null'); return s && s.q.date >= today ? s : null; } catch { return null; } })();
   const [q, setQ] = useState<Query>(saved?.q ?? { from: null, to: null, date: today, pax: 1, cls: 'SL' });
-  const [res, setRes] = useState<(SearchResult & { pax: number; cls: string; date: string }) | null>(saved?.res ?? null);
+  const [res, setRes] = useState<Res | null>(saved?.res ?? null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const set = (p: Partial<Query>) => setQ((x) => ({ ...x, ...p }));
@@ -25,11 +27,20 @@ export function Search({ t, lang }: { t: Dict; lang: Lang }) {
     setBusy(true); setErr('');
     try {
       const r = await api.search({ from: q.from.code, to: q.to.code, date: q.date, pax: q.pax, cls: q.cls });
-      const full = { ...r, pax: q.pax, cls: q.cls, date: q.date };
+      const full: Res = { ...r, pax: q.pax, cls: q.cls, date: q.date, from: q.from.code, to: q.to.code };
       setRes(full);
       sessionStorage.setItem(SAVED, JSON.stringify({ q, res: full }));
       setTimeout(() => document.getElementById('results')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
     } catch (e: any) { setErr(errText(e, lang)); setRes(null); } finally { setBusy(false); }
+  }
+  /** the same search again, now with routes that change trains once (the server skips them when 3+ direct trains run) */
+  async function withChanges(prev: Res) {
+    if (!prev.from || !prev.to) return;
+    const r = await api.search({ from: prev.from, to: prev.to, date: prev.date, pax: prev.pax, cls: prev.cls, changes: true });
+    const full: Res = { ...r, pax: prev.pax, cls: prev.cls, date: prev.date, from: prev.from, to: prev.to, changesAsked: true };
+    setRes(full);
+    sessionStorage.setItem(SAVED, JSON.stringify({ q, res: full }));
+    setTimeout(() => document.getElementById('one-change')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   }
 
   return (
@@ -58,14 +69,15 @@ export function Search({ t, lang }: { t: Dict; lang: Lang }) {
         <button className="primary wide" disabled={busy} onClick={go}>{busy ? t.searching : t.searchBtn}{!busy && <Icon name="arrow" size={17} />}</button>
         {err && <p className="error" role="alert">{err}</p>}
       </section>
-      {res && <Results r={res} t={t} lang={lang} />}
+      {res && <Results r={res} t={t} lang={lang} onChanges={() => withChanges(res)} />}
     </>
   );
 }
 
-function Results({ r, t, lang }: { r: SearchResult & { pax: number; cls: string; date: string }; t: Dict; lang: Lang }) {
+function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onChanges: () => Promise<void> }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState('');
+  const [more, setMore] = useState(false);
   const [err, setErr] = useState('');
   const [, tick] = useState(0);
   useEffect(() => { const i = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(i); }, []);
@@ -87,6 +99,15 @@ function Results({ r, t, lang }: { r: SearchResult & { pax: number; cls: string;
     </div>
   );
 
+  async function askChanges() {
+    setMore(true); setErr('');
+    try { await onChanges(); } catch (e: any) { setErr(errText(e, lang)); } finally { setMore(false); }
+  }
+  // change places by name where a route shows it, else the station code
+  const placeName = (code: string) => { const rt = r.oneChange.find((x) => x.changeAt === code); return rt ? pretty(rt.legs[0].toName, code) : code; };
+  const places = r.meta?.changesSearched && r.meta.changePlaces?.length ? r.meta.changePlaces.map(placeName).join(', ') : '';
+  const skipped = r.meta?.changesSearched === false && !r.oneChange.length;
+
   return (
     <section className="results" id="results" aria-live="polite">
       <div className="res-head">
@@ -107,25 +128,42 @@ function Results({ r, t, lang }: { r: SearchResult & { pax: number; cls: string;
       )) : <p className="muted small empty">{t.noDirect}</p>}
       {r.direct.length > 5 && !all && <button className="link" onClick={() => setAll(true)}>{t.showAll(r.direct.length)}<Icon name="down" size={16} /></button>}
 
-      <h3 className="over">{t.oneChange} · {r.oneChange.length}</h3>
+      <h3 className="over" id="one-change">{t.oneChange} · {r.oneChange.length}</h3>
       {r.oneChange.length ? r.oneChange.map((rt) => <RouteCard key={`${rt.legs[0].trainNo}-${rt.legs[1].trainNo}-${rt.legs[1].dep}`} rt={rt} r={r} t={t} lang={lang} actions={actions} />)
-        : <p className="muted small empty">{t.noChange}</p>}
+        : <p className="muted small empty">{skipped ? t.changesSkipped : t.noChange}</p>}
+      {places && <p className="small muted meta-line">{t.changesVia(places)}</p>}
+      {offerChanges(r, !!r.changesAsked) && (
+        <button className="secondary more-routes" disabled={more} onClick={askChanges}>
+          {more ? <><span className="spin" aria-hidden="true" />{t.findingChanges}</> : <><Icon name="split" size={17} />{t.showChanges}</>}
+        </button>
+      )}
     </section>
   );
 }
 
 function RouteCard({ rt, r, t, lang, actions }: { rt: Route; r: SearchResult & { pax: number; cls: string }; t: Dict; lang: Lang; actions: (k: string, o: Option[], url: string) => JSX.Element }) {
   const ui = LEVEL_UI[rt.level];
+  const [a, b] = rt.legs;
+  // two cities (train 1 ends in one, train 2 starts in another): red, with the reason, never a level colour
+  const chip = impossibleChange(rt) ? (
+    <div className="change-chip impossible" role="note">
+      <Icon name="warn" size={16} />
+      <b>{t.diffCities}</b>
+      <span className="why">{rt.reason || t.diffCitiesWhy(pretty(a.toName, a.to), pretty(b.fromName, b.from))}</span>
+    </div>
+  ) : (
+    <div className="change-chip" style={{ color: ui.ink, background: ui.tint }}>
+      <span className="dot" style={{ background: ui.color }} />
+      <span><b>{lang === 'hi' ? `${pretty(rt.changeName, rt.changeAt)} पर बदलें` : `Change at ${pretty(rt.changeName, rt.changeAt)}`}</b> · {dur(rt.changeMin, lang)} {t.changeTime} · {ui[lang]}</span>
+    </div>
+  );
   return (
     <article className="card slim opt route">
       <TrainRow o={rt.legs[0]} t={t} lang={lang} cls={r.cls} n={1} />
-      <div className="change-chip" style={{ color: ui.ink, background: ui.tint }}>
-        <span className="dot" style={{ background: ui.color }} />
-        <span><b>{lang === 'hi' ? `${pretty(rt.changeName, rt.changeAt)} पर बदलें` : `Change at ${pretty(rt.changeName, rt.changeAt)}`}</b> · {dur(rt.changeMin, lang)} {t.changeTime} · {ui[lang]}</span>
-      </div>
+      {chip}
       <TrainRow o={rt.legs[1]} t={t} lang={lang} cls={r.cls} n={2} />
       <Price fare={rt.totalFare && rt.perPerson ? { total: rt.totalFare, per: rt.perPerson } : undefined} pax={r.pax} known={r.source === 'live'} t={t} />
-      {actions(`r${rt.legs[0].trainNo}${rt.legs[1].trainNo}${rt.legs[1].dep}`, rt.legs, rt.legs[0].bookUrl)}
+      {!impossibleChange(rt) && actions(`r${rt.legs[0].trainNo}${rt.legs[1].trainNo}${rt.legs[1].dep}`, rt.legs, rt.legs[0].bookUrl)}
     </article>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, Station } from './api';
 import { pretty } from './flow';
+import { pickerLabel } from './stay';
 
 export const stationLabel = (s: Station) => `${pretty(s.name, s.code)} · ${s.code}`;
 
@@ -59,7 +60,8 @@ export function StationInput({ label, value, onChange, placeholder, empty, name 
         <ul className="suggest" role="listbox" id={id + 'l'}>
           {list.length ? list.map((s, i) => (
             <li key={s.code} role="option" aria-selected={i === hi} className={i === hi ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); pick(s); }}>
-              <span>{pretty(s.name, s.code)}</span><b>{s.code}</b>
+              {/* the city under the name when the name does not say it (Yesvantpur · Bengaluru): typing 'Bangalore' shows them all */}
+              <span className="st"><span>{pickerLabel(s).name}</span>{pickerLabel(s).city && <small>{pickerLabel(s).city}</small>}</span><b>{s.code}</b>
             </li>
           )) : <li className="none">{empty}</li>}
         </ul>

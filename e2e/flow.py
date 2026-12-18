@@ -31,6 +31,32 @@ with sync_playwright() as pw:
     step('alerts history listed', lambda: p.wait_for_function("() => /Alerts \\(\\d+\\)/.test(document.body.innerText)", timeout=60000))
     step('recovery: trains with fares', lambda: (p.get_by_role('button', name=re.compile('See my options')).click(), p.locator('.fare').first.wait_for(), p.get_by_text('sample', exact=True).first.wait_for(), shot('04-recovery-trains')))
     step('recovery: stay tab', lambda: (p.get_by_role('button', name=re.compile('Stay the night')).click(), p.get_by_text('Station retiring room').wait_for(), shot('05-recovery-stay')))
+    SEEN = {}
+    def stay_sections():
+        # station buttons that always work (no key), each opening a new tab
+        SEEN['recovery'] = p.url
+        for name, host in [('Hotels on Google Maps', 'https://www.google.com/maps/search/'), ('Booking.com', 'https://www.booking.com/'), ('MakeMyTrip', 'https://www.makemytrip.com/')]:
+            a = p.locator('.stay-links a', has_text=name).first
+            a.wait_for()
+            href, rel, target = a.get_attribute('href') or '', a.get_attribute('rel') or '', a.get_attribute('target')
+            if not href.startswith(host): raise Exception(f'{name} links to {href[:60]}')
+            if 'noopener' not in rel or target != '_blank': raise Exception(f'{name} does not open safely in a new tab')
+        if 'hotels+near' not in (p.locator('.stay-links a', has_text='Hotels on Google Maps').get_attribute('href') or ''): raise Exception('Google Maps button does not search hotels near the station')
+        if p.locator('.stay-links').bounding_box()['y'] < p.locator('.btn-card', has_text='Station retiring room').bounding_box()['y']: raise Exception('retiring room is not first')
+        p.get_by_role('heading', name='Hotels near the station').wait_for()
+        # honest states: hotel cards with their source named, or a plain "looking" / "none found" line
+        if p.locator('.hotel').count():
+            p.get_by_text(re.compile('Hotel data from (Google Maps|OpenStreetMap)')).wait_for()
+            if p.locator('.hotel .btn', has_text='Book').count() != p.locator('.hotel').count(): raise Exception('a hotel card has no Book link')
+        else:
+            p.get_by_text(re.compile('Looking for hotels|No hotels found|taking longer')).first.wait_for()
+        # rooms online (newer servers): no keys in local mode, so no result cards, only an honest line
+        if p.locator('.rooms').count():
+            if 'localhost' in BASE and p.locator('.webr').count(): raise Exception('web room results with no search key')
+            if not p.locator('.webr').count(): p.locator('.rooms').get_by_text(re.compile('Finding rooms online|not available right now|No room listings')).first.wait_for()
+        else: print('  (this server sends no rooms-online part: section hidden)')
+        no_sideways('stay tab'); shot('05b-stay-sections')
+    step('stay tab: station buttons, rooms online and hotels in honest states', stay_sections)
     step('recovery: refund countdown', lambda: (p.get_by_role('button', name=re.compile('money back')).click(), p.locator('.countdown').wait_for(), shot('06-recovery-refund')))
     step('Hindi switch', lambda: (p.get_by_role('button', name='हिंदी').click(), p.get_by_text('पैसे वापस पाएँ').first.wait_for(), p.get_by_role('button', name='English').click()))
     def offline():
@@ -121,6 +147,18 @@ with sync_playwright() as pw:
         p.get_by_role('button', name='Split here').last.click()
         p.wait_for_function(f"() => document.querySelectorAll('.trip').length === {n}", timeout=20000)
     step('join two trips, then split them again', fix_grouping)
+    def picker_aliases():
+        # all-India picker: an old spelling finds the city's stations (Bengaluru from "Bangalore")
+        p.goto(BASE); p.get_by_role('heading', name='Search trains').wait_for()
+        p.fill('input[name=from]', 'Bangalore')
+        opt = p.get_by_role('option', name=re.compile(r'Bengaluru|Bangalore|\b(SBC|YPR|SMVB|BNC)\b', re.I)).first
+        opt.wait_for(timeout=10000)
+        shot('09b-picker-bangalore')
+        p.fill('input[name=from]', 'Bengaluru')
+        try: p.get_by_role('option', name=re.compile(r'\b(SBC|YPR|SMVB|BNC|BNCE)\b')).first.wait_for(timeout=5000)
+        except Exception: print('  (note: this server does not know the new spelling "Bengaluru" yet; the all-India station list is not merged)')
+        p.fill('input[name=from]', '')
+    step('station picker: "Bangalore" lists Bengaluru stations', picker_aliases)
 
     # ---- account (web-account unit): privacy, station banner, sign-in
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -145,6 +183,9 @@ with sync_playwright() as pw:
         q.wait_for_timeout(1500); q.screenshot(path=f'{OUT}/22-laptop-trip.png')
         q.get_by_role('link', name='My trips').click(); q.locator('.trip').first.wait_for(); q.wait_for_timeout(800)
         q.screenshot(path=f'{OUT}/23-laptop-mytrips.png', full_page=True)
+        if SEEN.get('recovery'):  # the demo trip's options: stay tab in two columns
+            q.goto(SEEN['recovery']); q.get_by_role('button', name=re.compile('Stay the night')).click()
+            q.locator('.stay-links').wait_for(); q.wait_for_timeout(1500); q.screenshot(path=f'{OUT}/24-laptop-stay.png', full_page=True)
         w = q.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]')
         if w[0] > w[1] + 1: raise Exception(f'laptop page is {w[0]} px wide')
     step('laptop layout: search, trip, my trips', laptop)

@@ -23,9 +23,46 @@ export interface Option {
   trainNo: string; trainName: string; from: string; to: string; fromName: string; toName: string; dep: number; arr: number; durationMin: number;
   classes: string[]; runsOnDate: boolean; runningDaysUnknown?: boolean; fare?: { cls: string; perPerson: number; total: number }; seats?: string; bookUrl: string;
 }
-export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin?: number; level: Level; totalFare?: number; perPerson?: number }
-export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: string; direct: Option[]; oneChange: Route[] }
-export interface Station { code: string; name: string }
+/** transferMin null or impossible: the two trains are in different cities (red, never green), with the reason */
+export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin?: number | null; level: Level; totalFare?: number; perPerson?: number; impossible?: boolean; reason?: string }
+/** what a search looked up (all optional: older servers send none) */
+export interface SearchMeta {
+  /** RailKit SDK calls this search made (cache hits not counted) */
+  railkitCalls?: number;
+  /** one-change routes were looked for (fewer than 3 direct trains that day, or changes=1) */
+  changesSearched?: boolean;
+  /** the change places asked about (station codes), best first */
+  changePlaces?: string[];
+  /** fares and seats were looked up (not with fares=0, never on the old timetable) */
+  faresSearched?: boolean;
+}
+export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: string; direct: Option[]; oneChange: Route[]; meta?: SearchMeta }
+/** A station from GET /stations; city: the city it belongs to (Bengaluru for SBC), when known */
+export interface Station { code: string; name: string; city?: string }
+
+/** Stay the night (recovery `stay` and GET /hotels/:code). Most fields are optional: older servers send less. */
+export type HotelSource = 'google' | 'osm';
+export interface Hotel {
+  name: string; source?: HotelSource;
+  rating?: number; ratingCount?: number; priceLevel?: number; openNow?: boolean; phone?: string;
+  distM?: number; walkMin?: number;
+  /** OpenStreetMap items only: Google items are never drawn on our map (their terms) */
+  lat?: number; lon?: number; kind?: string;
+  mapsUrl?: string; directionsUrl?: string; bookingUrl?: string; mmtUrl?: string;
+  /** hotel partners later; bookUrl is the affiliate link when there is one */
+  partnerId?: string | null; commissionPct?: number | null; bookUrl?: string | null;
+}
+/** A room listing from a web search (Tavily or Serper): price only in rupees, as the site's result shows it */
+export interface WebResult { title: string; url: string; domain: string; iconUrl?: string; snippet: string; price?: { amount: number; text: string } }
+export interface WebRooms { results: WebResult[]; pending: boolean; source: 'tavily' | 'serper' | 'none'; checkedAt?: number }
+export interface Stay {
+  retiringRoomUrl?: string; hotels?: Hotel[]; hotelsPending?: boolean; night?: number; note?: string;
+  attribution?: HotelSource; googleMapsUrl?: string; bookingUrl?: string; mmtUrl?: string;
+  web?: WebRooms;
+}
+export interface HotelsResponse {
+  hotels?: Hotel[]; pending?: boolean; attribution?: HotelSource; googleMapsUrl?: string; bookingUrl?: string; mmtUrl?: string; web?: WebRooms;
+}
 export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string }
 export interface Created { token: string; code: string; warnings: string[]; trips?: { token: string; code: string }[] }
 
@@ -66,10 +103,14 @@ export const api = {
   track: (token: string) => req<{ tracking: { from: number; started: boolean } }>('POST', `/trips/${token}/track`, {}),
   split: (token: string, legId: string) => req<{ token: string; code: string }>('POST', `/trips/${token}/split`, { legId }),
   merge: (a: string, b: string) => req<{ token: string; code: string; warnings: string[] }>('POST', '/trips/merge', { tokens: [a, b] }),
-  search: (q: { from: string; to: string; date: string; pax: number; cls: string }) => req<SearchResult>('GET', `/search?${new URLSearchParams({ ...q, pax: String(q.pax) })}`),
+  /** changes: ask for one-change routes even when 3 or more direct trains run (the server skips them then, to save lookups) */
+  search: (q: { from: string; to: string; date: string; pax: number; cls: string; changes?: boolean }) => {
+    const { changes, ...rest } = q;
+    return req<SearchResult>('GET', `/search?${new URLSearchParams({ ...rest, pax: String(q.pax), ...(changes ? { changes: '1' } : {}) })}`);
+  },
   stations: (q: string) => req<{ stations: Station[] }>('GET', `/stations?q=${encodeURIComponent(q)}`),
   recovery: (token: string, i?: number) => req<any>('GET', `/trips/${token}/recovery${i !== undefined ? `?i=${i}` : ''}`),
-  hotels: (code: string, night: number) => req<{ hotels: any[]; pending: boolean }>('GET', `/hotels/${code}?night=${night}`),
+  hotels: (code: string, night: number) => req<HotelsResponse>('GET', `/hotels/${encodeURIComponent(code)}?night=${night}`),
   record: (trainNo: string) => req<any>('GET', `/trains/${trainNo}/record`),
   push: (token: string, subscription: PushSubscriptionJSON) => req('POST', `/trips/${token}/push`, { subscription }),
   position: (token: string, b: { legId: string; lat: number; lon: number; device: string }) => req('POST', `/trips/${token}/position`, b),

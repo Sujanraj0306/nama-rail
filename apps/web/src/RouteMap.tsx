@@ -41,7 +41,16 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     map.current = m;
     // draw as soon as the style is ready ('load' also waits for every terrain tile: 6-15 s on a phone); the line and
     // markers need no tiles
-    m.once('style.load', () => { ready.current = true; draw(); const a = el.current?.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open'); }); // credit stays, one tap away, without covering the route
+    // credit stays, one tap away, without covering the route (or the hotel pins): MapLibre opens it when the credits
+    // arrive with the tile source, after the style has loaded, so close it then, once
+    const collapse = () => {
+      const a = el.current?.querySelector('.maplibregl-ctrl-attrib');
+      if (!a || a.classList.contains('maplibregl-attrib-empty')) return;
+      if (a.classList.contains('maplibregl-compact')) { a.classList.remove('maplibregl-compact-show'); a.removeAttribute('open'); }
+      m.off('sourcedata', collapse); // a wide map shows the credit line in full
+    };
+    m.on('sourcedata', collapse);
+    m.once('style.load', () => { ready.current = true; draw(); collapse(); });
     // No tiles (offline or blocked): switch to a plain background so the route and markers still draw.
     m.on('error', () => { if (!ready.current && !(m as any)._namaPlain) { (m as any)._namaPlain = true; m.setStyle({ version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#EAF2FD' } }] }); m.once('style.load', () => { ready.current = true; draw(); }); } });
     return () => { m.remove(); map.current = null; ready.current = false; };

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ArrivalState, type ConnectionResult, type Level, type MonitorState } from '@nama/engine';
 import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
-import { checkedText, countdown, istYmd, pretty, riskLine } from './flow';
+import { checkedText, countdown, impossibleChange, istYmd, pretty, riskLine } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
 import { localArrivals, localEvaluate } from './offline';
 import { RouteMap, StopList } from './RouteMap';
@@ -173,7 +173,9 @@ function RiskLines({ conns, legs, token, t, lang, family }: { conns: ConnectionR
     <>
       {conns.map((c, i) => {
         const name = pretty(legs[c.index]?.toName, c.at);
-        const line = riskLine(c, name, LEVEL_UI[c.level][lang], (x) => time(x, lang), lang);
+        // train 1 ends in one city and train 2 starts in another: 'Not possible' with the engine's reason, never a margin
+        const line = impossibleChange(c) ? { head: (lang === 'hi' ? `${name} पर ट्रेन बदलें` : `Change at ${name}`), level: t.notPossible, detail: t.diffCities, text: `${name}: ${t.diffCities}` }
+          : riskLine(c, name, LEVEL_UI[c.level][lang], (x) => time(x, lang), lang);
         const isOpen = open === i;
         return (
           <section key={i} className={`level risk ${c.dependsOnPlanB ? 'planb-dep' : ''}`} style={lv(c.level)} aria-label={line.text}>
@@ -259,7 +261,7 @@ function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: Connection
             {c && (
               <div className="chip" style={{ color: LEVEL_UI[c.level].ink, background: LEVEL_UI[c.level].tint }}>
                 <span className="dot" style={{ background: LEVEL_UI[c.level].color }} />
-                {pretty(l.toName, c.at)} · {c.marginMin >= 0 ? mins(c.marginMin, lang) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin, lang)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
+                {pretty(l.toName, c.at)} · {impossibleChange(c) ? t.diffCities : c.marginMin >= 0 ? mins(c.marginMin, lang) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin, lang)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
               </div>
             )}
           </div>
