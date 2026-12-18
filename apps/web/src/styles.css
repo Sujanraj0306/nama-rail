@@ -132,6 +132,10 @@ ol.card{padding-left:36px;gap:8px}
 .nav{display:flex;align-items:center;gap:8px}
 .navlink{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:999px;color:var(--ink2);font-weight:600;font-size:14px;text-decoration:none}
 .navlink:hover{background:var(--blue-50)}.navlink.on{background:var(--blue-50);color:var(--blue-d)}
+/* header on phones: logo, My trips, language and the account menu on one line, never wrapped */
+.logo,.navlink,.lang{white-space:nowrap;flex-shrink:0}
+@media (max-width:440px){.nav{gap:6px}.navlink{padding:6px 8px}.lang{padding:6px 10px}}
+@media (max-width:389px){.navlink{min-width:36px;justify-content:center;padding:6px;border:1px solid var(--line);background:var(--surface)}.navlink span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
 
 /* Forms (search, tickets) */
 .home-main,.home-side{display:flex;flex-direction:column;gap:14px;min-width:0}
