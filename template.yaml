@@ -12,13 +12,16 @@ Parameters:
   WaPhoneId: { Type: String, Default: '1590480854138212' }
   WaNumber: { Type: String, Default: '+15556465795' }
   WaVerify: { Type: String, NoEcho: true, Default: 'nama-rail-verify' }
-  # Meta app secret: signs every webhook call (X-Hub-Signature-256). Without it, WhatsApp sign-in stays off.
+  # Meta app secret: signs every webhook call (X-Hub-Signature-256). Without it the WhatsApp webhook stays shut (503):
+  # unsigned calls could follow trips, stop alerts or spend RailKit calls in anyone's name.
   WaAppSecret: { Type: String, NoEcho: true, Default: '' }
   # Optional approved WhatsApp authentication template that sends the sign-in code to the phone.
   WaOtpTemplate: { Type: String, Default: '' }
   # Optional approved WhatsApp template for alerts sent outside the 24-hour reply window (notify.ts). Empty: push only.
   WaTemplate: { Type: String, Default: '' }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
+  # Bedrock model or inference profile for LlmProvider=bedrock. 'us.' profiles only work from US regions: in Asia use 'apac.'.
+  BedrockModel: { Type: String, Default: apac.anthropic.claude-haiku-4-5-20251001-v1:0 }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
   RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
@@ -76,9 +79,19 @@ Resources:
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           WA_APP_SECRET: !Ref WaAppSecret
           WA_OTP_TEMPLATE: !Ref WaOtpTemplate
+          BEDROCK_MODEL: !Ref BedrockModel
+          # behind CloudFront the caller's address comes from CloudFront-Viewer-Address (per-address limits, limits.ts)
+          BEHIND_CDN: !If [HasCdn, '1', '']
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
-        - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
+        # Claude Haiku 4.5 only (llm.ts), through a cross-region inference profile or directly
+        - Statement:
+            - Effect: Allow
+              Action: ['bedrock:InvokeModel']
+              Resource:
+                - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5*'
+                - !Sub 'arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*anthropic.claude-haiku-4-5*'
+        # InitiateAuth (refresh) and RevokeToken are public Cognito calls: they need no IAM permission
         - Statement:
             - Effect: Allow
               Action:
@@ -89,8 +102,6 @@ Resources:
                 - cognito-idp:AdminRespondToAuthChallenge
                 - cognito-idp:AdminUserGlobalSignOut
                 - cognito-idp:AdminDeleteUser
-                - cognito-idp:InitiateAuth
-                - cognito-idp:RevokeToken
               Resource: !GetAtt UserPool.Arn
       Events:
         Any: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: '/api/{proxy+}', Method: ANY } }
@@ -106,15 +117,15 @@ Resources:
       Environment:
         Variables:
           APP_URL: !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com']
-          ANTHROPIC_API_KEY: !Ref AnthropicKey
+          # no ANTHROPIC_API_KEY and no Bedrock: the tick never calls the model (it only reads tickets and writes plan B)
           RAPIDAPI_KEY: !Ref RapidApiKey
           VAPID_PRIVATE: !Ref VapidPrivate
           WA_TOKEN: !Ref WaToken
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
-        - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
       Events:
-        EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)' } }
+        # named per stack: schedule names are unique per region, so a second stack would clash with a fixed name
+        EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)', Name: !Sub '${AWS::StackName}-tick' } }
 
   # Hotels near change stations from OpenStreetMap: slow public servers, so its own function, never inside a request.
   HotelsFn:
@@ -123,10 +134,17 @@ Resources:
       CodeUri: backend/dist/hotels
       Handler: index.handler
       Timeout: 120
+      # only its own rows: the hotel queue and lists, station lookups (RailKit cache and budget). Not users, codes or keys.
       Policies:
-        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:UpdateItem]
+              Resource: !GetAtt Table.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['HOTELQ', 'HOTELS#*', 'STATION#*', 'RKCACHE#*', 'RAILKIT']
       Events:
-        EveryTwoMinutes: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(2 minutes)' } }
+        EveryTwoMinutes: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(2 minutes)', Name: !Sub '${AWS::StackName}-hotels' } }
 
   # Phone sign-in. Username = phone number in E.164. Users are created only by the API (after WhatsApp proves the phone),
   # so Cognito never sends its own SMS or email. Tokens come from custom auth: AuthTriggerFn checks a one-time nonce.
@@ -158,7 +176,8 @@ Resources:
       EnableTokenRevocation: true
       PreventUserExistenceErrors: ENABLED
 
-  # Must not reference UserPool (the pool references this function). It only needs the table, for the nonce.
+  # Must not reference UserPool (the pool references this function). It only reads-and-deletes one-time nonces
+  # (AUTHNONCE#…): no access to the server secret, users or sessions in the same table.
   AuthTriggerFn:
     Type: AWS::Serverless::Function
     Properties:
@@ -167,7 +186,13 @@ Resources:
       MemorySize: 256
       Timeout: 5
       Policies:
-        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:DeleteItem]
+              Resource: !GetAtt Table.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['AUTHNONCE#*']
 
   AuthTriggerPermission:
     Type: AWS::Lambda::Permission
