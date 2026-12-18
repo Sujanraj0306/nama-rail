@@ -40,4 +40,9 @@ describe('groupLegs', () => {
     expect(groupLegs([leg('a', 'NDLS', 'LKO', 0, 7.5), leg('b', 'LKO', 'DBG', 31.5, 40)], coords)).toHaveLength(1);
     expect(groupLegs([leg('a', 'NDLS', 'LKO', 0, 7.5), leg('b', 'LKO', 'DBG', 31.6, 40)], coords)).toHaveLength(2);
   });
+  it('unknown times (no schedule found): the stations decide', () => {
+    const a = { ...leg('a', 'NDLS', 'LKO', 0, 0), schedDep: 0, schedArr: 0 };
+    expect(groupLegs([a, leg('b', 'LKO', 'DBG', 10, 17)], coords)).toHaveLength(1);
+    expect(groupLegs([a, leg('b', 'BSB', 'DBG', 10, 17)], coords)).toHaveLength(2);
+  });
 });
