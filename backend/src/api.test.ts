@@ -17,6 +17,7 @@ globalThis.fetch = (async () => { throw new Error('offline in tests'); }) as any
 
 const { handler } = await import('./handlers/api');
 const { handler: tick } = await import('./handlers/tick');
+const { handler: hotelsFn } = await import('./handlers/hotels');
 const call = async (method: string, path: string, body?: any) => {
   const r: any = await handler({ requestContext: { http: { method } }, rawPath: '/api' + path, body: body ? JSON.stringify(body) : undefined, queryStringParameters: {} } as any);
   return { status: r.statusCode, body: r.body?.startsWith('{') ? JSON.parse(r.body) : r.body };
@@ -73,7 +74,7 @@ describe('api', () => {
     expect(r.body.tags).toContain('Clean');
     void c;
   });
-  it('hotels: recovery never waits for OpenStreetMap; the tick fetches and the app polls', async () => {
+  it('hotels: recovery never waits for OpenStreetMap; the hotels function fetches and the app polls', async () => {
     const c = await call('POST', '/trips', { demo: true });
     expect(store.has('HOTELQ|LKO')).toBe(true); // queued at trip creation
     const r1 = await call('GET', `/trips/${c.body.token}/recovery`);
@@ -81,8 +82,8 @@ describe('api', () => {
     expect((await call('GET', '/hotels/LKO')).body.pending).toBe(true);
     const calls: string[] = [];
     const old = globalThis.fetch;
-    globalThis.fetch = (async (url: string) => { calls.push(url); if (calls.length === 1) throw new Error('mirror 1 down'); return { ok: true, json: async () => ({ elements: [{ lat: 26.833, lon: 80.924, tags: { name: 'Hotel Test', tourism: 'hotel' } }, { lat: 26.83, lon: 80.92, tags: { tourism: 'hotel' } }] }) }; }) as any;
-    try { await tick(); } finally { globalThis.fetch = old; }
+    globalThis.fetch = (async (url: string) => { calls.push(url); if (calls.length === 1) throw new Error('mirror 1 down'); return { ok: true, status: 200, text: async () => JSON.stringify({ elements: [{ lat: 26.833, lon: 80.924, tags: { name: 'Hotel Test', tourism: 'hotel' } }, { lat: 26.83, lon: 80.92, tags: { tourism: 'hotel' } }] }) }; }) as any;
+    try { await tick(); expect(calls.length).toBe(0); await hotelsFn(); } finally { globalThis.fetch = old; }
     expect(calls.length).toBe(2); // second mirror used after the first failed
     expect(store.has('HOTELQ|LKO')).toBe(false);
     const h = (await call('GET', '/hotels/LKO')).body;

@@ -1,14 +1,14 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notify } from '../notify';
 import { evaluate, load, refreshFeed } from '../trips';
-import { fetchQueuedHotels, queueHotels } from '../recovery';
+import { queueHotels } from '../recovery';
 
 // Live-status calls stop for this run after this long; the trips left get theirs next minute (Lambda timeout 55 s).
 const FEED_BUDGET_MS = 35_000;
 
 /**
  * Runs every minute and evaluates every active trip. Real trips ask RailKit for live status at most every 5 minutes
- * (refreshFeed decides); demo trips never call it.
+ * (refreshFeed decides); demo trips never call it. Hotels are fetched by their own function (handlers/hotels.ts).
  */
 export async function handler() {
   const started = Date.now();
@@ -31,7 +31,6 @@ export async function handler() {
       await put(t as any);
     } catch (e) { console.error('tick', a.sk, e); }
   }
-  await fetchQueuedHotels(started + 20_000).catch((e) => console.error('hotels', e));
   return { trips: active.length, sent };
 }
 

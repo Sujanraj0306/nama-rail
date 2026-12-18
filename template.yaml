@@ -82,6 +82,18 @@ Resources:
       Events:
         EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)' } }
 
+  # Hotels near change stations from OpenStreetMap: slow public servers, so its own function, never inside a request.
+  HotelsFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/dist/hotels
+      Handler: index.handler
+      Timeout: 120
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+      Events:
+        EveryTwoMinutes: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(2 minutes)' } }
+
   WebBucket:
     Condition: HasCdn
     Type: AWS::S3::Bucket

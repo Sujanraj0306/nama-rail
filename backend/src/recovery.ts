@@ -1,7 +1,7 @@
 import { ConnectionResult, defaultTransfer, Trip } from '@nama/engine';
 import { availability, fare, istYmd, station, TrainOption, trainsBetweenResult, TripLeg, within } from './rail';
 import { summarise } from './llm';
-import { del, get, put, query } from './db';
+import { get, put } from './db';
 
 const M = 60_000, DAY = 86_400_000;
 export interface Hotel { name: string; lat: number; lon: number; distM: number; walkMin: number; kind: string; bookingUrl: string; mmtUrl: string }
@@ -23,11 +23,10 @@ export function distM(a: { lat: number; lon: number }, b: { lat: number; lon: nu
 }
 
 export type RawHotel = { name: string; lat: number; lon: number; kind: string; distM: number; walkMin: number };
-const MIRRORS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 
 /**
  * Hotels within 1.2 km of a station from OpenStreetMap. The lookup can take 30 s, longer than an API request may run,
- * so requests only read the cache and queue the station; the every-minute tick does the fetching.
+ * so requests only read the cache and queue the station; the hotels function (handlers/hotels.ts) does the fetching.
  */
 export async function hotelsCached(code: string, night: number): Promise<Hotel[] | undefined> {
   const ck = await get<{ hotels: RawHotel[] }>(`HOTELS#${code}`, 'LIST');
@@ -40,36 +39,10 @@ export async function hotelsCached(code: string, night: number): Promise<Hotel[]
   });
 }
 
-/** Ask the tick to look up hotels for this station, unless we already have them. */
+/** Ask the hotels function to look up hotels for this station, unless we already have them. */
 export async function queueHotels(code: string) {
   if (!station(code) || (await get(`HOTELS#${code}`, 'LIST'))) return;
   await put({ pk: 'HOTELQ', sk: code, ttl: Math.floor(Date.now() / 1000) + 86400 });
-}
-
-/** Called from the tick: look up queued stations, trying each Overpass mirror, until the time budget is used. */
-export async function fetchQueuedHotels(deadline: number) {
-  for (const row of await query<{ sk: string }>('HOTELQ')) {
-    if (Date.now() > deadline) return;
-    const s = station(row.sk);
-    let list: RawHotel[] | undefined;
-    if (s) for (const url of MIRRORS) {
-      const q = `[out:json][timeout:10];(node(around:1200,${s.lat},${s.lon})[tourism~"hotel|guest_house|hostel"];way(around:1200,${s.lat},${s.lon})[tourism~"hotel|guest_house|hostel"];);out center 25;`;
-      try {
-        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'NamaRail/0.1 (hackathon)' }, signal: AbortSignal.timeout(14000) });
-        if (!r.ok) continue;
-        const j: any = await r.json();
-        list = (j.elements ?? [])
-          .map((e: any) => ({ name: e.tags?.name, lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, kind: e.tags?.tourism }))
-          .filter((h: any) => h.name && h.lat)
-          .map((h: any) => { const d = Math.round(distM(s, h)); return { ...h, distM: d, walkMin: Math.max(2, Math.round(d / 75)) }; })
-          .sort((a: RawHotel, b: RawHotel) => a.distM - b.distM)
-          .slice(0, 6);
-        break;
-      } catch { /* try the next mirror */ }
-    }
-    // An empty answer is cached for a day (so the app stops waiting); a failed lookup stays queued for the next tick.
-    if (list || !s) { await put({ pk: `HOTELS#${row.sk}`, sk: 'LIST', hotels: list ?? [], ttl: Math.floor(Date.now() / 1000) + (list?.length ? 7 : 1) * 86400 }); await del('HOTELQ', row.sk); }
-  }
 }
 
 /** Demo only, labelled: the demo trains do not exist, so neither do their onward trains. */
