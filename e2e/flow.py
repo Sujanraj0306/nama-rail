@@ -32,6 +32,7 @@ with sync_playwright() as pw:
         if p.get_by_role('button', name=re.compile('See my options')).count(): raise Exception('actions shown')
         shot('08-family')
     step('family view is read-only', family)
+    import account_steps; account_steps.run(p, ctx, BASE, step, shot)  # web-account unit: privacy, station banner, sign-in
     b.close()
 real = [e for e in errs if not re.search(r'maplibre|tiles|Failed to fetch|NetworkError|AJAXError|openfreemap', e, re.I)]
 print(f'\n{len(real)} failure(s): {real}' if real else '\nE2E passed'); sys.exit(1 if real else 0)
