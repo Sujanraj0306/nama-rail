@@ -1,4 +1,4 @@
-import { get as idbGet, set as idbSet } from 'idb-keyval';
+import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
 import type { ArrivalView, ConnectionResult, Level } from '@nama/engine';
 import { authHeader, refreshSession } from './session';
 
@@ -76,8 +76,11 @@ export const api = {
   review: (token: string, b: { legId: string; stars: number; tags: string[] }) => req('POST', `/trips/${token}/review`, b),
 };
 
-/** Trips saved on this phone (newest first). firstDep/lastArr are filled in when the trip is opened, for ordering. */
-export interface MyTrip { token: string; title: string; added: number; firstDep?: number; lastArr?: number; demo?: boolean }
+/**
+ * Trips saved on this phone (newest first). firstDep/lastArr are filled in when the trip is opened, for ordering.
+ * fromAccount: copied in from the account at sign-in; they leave the phone again when the session ends.
+ */
+export interface MyTrip { token: string; title: string; added: number; firstDep?: number; lastArr?: number; demo?: boolean; fromAccount?: boolean }
 const MY = 'nama:trips';
 export const myTrips = (): MyTrip[] => { try { return JSON.parse(localStorage.getItem(MY) ?? '[]'); } catch { return []; } };
 export const rememberTrip = (token: string, title: string, extra: Partial<Omit<MyTrip, 'token' | 'title' | 'added'>> = {}) => {
@@ -85,6 +88,13 @@ export const rememberTrip = (token: string, title: string, extra: Partial<Omit<M
   localStorage.setItem(MY, JSON.stringify([{ ...old, ...extra, token, title, added: old?.added ?? Date.now() }, ...myTrips().filter((t) => t.token !== token)].slice(0, 30)));
 };
 export const forgetTrip = (token: string) => localStorage.setItem(MY, JSON.stringify(myTrips().filter((t) => t.token !== token)));
+/** Signed out or account deleted: the account's trips (and their saved views) leave this phone; its own trips stay. */
+export async function forgetAccountTrips() {
+  const gone = myTrips().filter((t) => t.fromAccount);
+  if (!gone.length) return;
+  localStorage.setItem(MY, JSON.stringify(myTrips().filter((t) => !t.fromAccount)));
+  await Promise.all(gone.map((t) => idbDel(`trip:${t.token}`).catch(() => {})));
+}
 
 /** Title and times of a trip view, as saved in My trips. */
 export function tripSummary(v: TripView, pretty: (n: string | undefined, code: string) => string) {

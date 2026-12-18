@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { myTrips, rememberTrip } from './api';
+import { forgetAccountTrips, myTrips, rememberTrip } from './api';
 import { navigate } from './nav';
 import { acct, type AccountDict } from './i18n-account';
 import type { Lang } from './i18n';
@@ -18,8 +18,19 @@ export async function afterSignIn() {
   const known = new Set(local.map((x) => x.token));
   const theirs = await session.accountTrips().catch(() => []);
   // the list shows the last added first: add the latest journey first so the soonest one ends on top
-  for (const x of [...theirs].sort((a, b) => b.firstDep - a.firstDep)) if (!known.has(x.token)) rememberTrip(x.token, x.title, { firstDep: x.firstDep, lastArr: x.lastArr });
+  for (const x of [...theirs].sort((a, b) => b.firstDep - a.firstDep)) if (!known.has(x.token)) rememberTrip(x.token, x.title, { firstDep: x.firstDep, lastArr: x.lastArr, fromAccount: true });
   return session.me().catch(() => null);
+}
+
+/**
+ * When the session ends (sign out, account deleted, or it expired), the trips copied in from the account leave this
+ * phone, so the next person to use it does not see them or hold their links. Call once at start.
+ */
+export function watchSignOut() {
+  void session.ready.then(() => {
+    let was = session.isSignedIn();
+    session.subscribe(() => { const now = session.isSignedIn(); if (was && !now) void forgetAccountTrips(); was = now; });
+  });
 }
 
 /** The login being waited for survives a reload or a trip to WhatsApp and back (it expires on the server after 5 minutes). */

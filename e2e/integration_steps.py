@@ -84,6 +84,23 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         p.get_by_role('button', name=re.compile('Sign in with WhatsApp')).wait_for(); p.keyboard.press('Escape')
         p.wait_for_function(f"() => !document.querySelector('.trip a[href=\"/t/{s['token']}\"]')", timeout=15000)
     step('signed out, the account trips leave My trips', signed_out_list)
+
+    def signout_clears_phone():
+        # signing in copies the account's trips onto this phone; signing out takes them off again (shared phones)
+        has = "tok => JSON.parse(localStorage.getItem('nama:trips') ?? '[]').some(t => t.token === tok)"
+        if p.evaluate(has, s['token']): raise Exception('account trip already on the phone before signing in')
+        p.goto(f'{BASE}/login')
+        p.get_by_label('Mobile number').fill(num)
+        with p.expect_response(lambda r: '/api/auth/start' in r.url) as ri:
+            p.get_by_role('button', name='Continue with WhatsApp').click()
+        msg = {'object': 'whatsapp_business_account', 'entry': [{'changes': [{'value': {'messages': [{'from': '91' + num, 'type': 'text', 'text': {'body': ri.value.json()['waText']}}]}}]}]}
+        if not p.request.post(f'{BASE}/api/whatsapp', data=json.dumps(msg), headers={'content-type': 'application/json'}).ok: raise Exception('webhook')
+        p.locator('.menu-btn.in').wait_for(timeout=15000)
+        p.wait_for_function(has, arg=s['token'], timeout=15000)
+        if dialog().count(): dialog().get_by_role('button', name='Skip').click(); dialog().wait_for(state='detached')
+        p.get_by_role('button', name=re.compile('Menu')).click(); p.get_by_role('button', name='Sign out').click()
+        p.wait_for_function(f"() => !({has})('{s['token']}')", timeout=15000)
+    step('signing out takes the account trips off this phone', signout_clears_phone)
     ctx.close()
 
     # a small Android phone: logo, My trips, language and menu stay on one line in both languages
