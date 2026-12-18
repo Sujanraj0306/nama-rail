@@ -6,6 +6,12 @@ import { buildRecovery } from '../recovery';
 import { addLegs, createTrip, evaluate, load, removeLeg, TripMeta, UserError, view } from '../trips';
 import { parseIncoming, sendText } from '../whatsapp';
 import { DEMO_SPEED } from '../demo';
+import { webFile } from '../web';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Without CloudFront the web app ships inside this function and API Gateway sends every non-/api path here.
+const WEB = process.env.WEB_DIR ?? join(process.env.LAMBDA_TASK_ROOT ?? process.cwd(), 'web');
 
 const json = (status: number, body: unknown): APIGatewayProxyResultV2 => ({ statusCode: status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify(body) });
 
@@ -54,6 +60,11 @@ async function whatsapp(body: any) {
 
 export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
   const method = e.requestContext.http.method;
+  if (!e.rawPath.startsWith('/api/')) {
+    if (!existsSync(WEB)) return json(404, { error: 'Not found' });
+    const w = webFile(WEB, e.rawPath);
+    return { statusCode: 200, headers: w.headers, body: w.body.toString('base64'), isBase64Encoded: true };
+  }
   const path = e.rawPath.replace(/^\/api/, '');
   const body = e.body ? JSON.parse(e.isBase64Encoded ? Buffer.from(e.body, 'base64').toString() : e.body) : {};
   const seg = path.split('/').filter(Boolean);

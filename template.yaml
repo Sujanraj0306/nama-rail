@@ -13,6 +13,11 @@ Parameters:
   WaNumber: { Type: String, Default: '+15556465795' }
   WaVerify: { Type: String, NoEcho: true, Default: 'nama-rail-verify' }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
+  # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
+  UseCdn: { Type: String, Default: 'true', AllowedValues: ['true', 'false'] }
+
+Conditions:
+  HasCdn: !Equals [!Ref UseCdn, 'true']
 
 Globals:
   Function:
@@ -58,6 +63,7 @@ Resources:
         - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
       Events:
         Any: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: '/api/{proxy+}', Method: ANY } }
+        Web: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: $default, Method: ANY } }
 
   TickFn:
     Type: AWS::Serverless::Function
@@ -66,7 +72,7 @@ Resources:
       Handler: index.handler
       Timeout: 55
       # APP_URL only here: on ApiFn it would make a cycle (Api -> ApiFn -> Cdn -> Api). Tick stores it for the API.
-      Environment: { Variables: { APP_URL: !Sub 'https://${Cdn.DomainName}' } }
+      Environment: { Variables: { APP_URL: !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'] } }
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
@@ -74,16 +80,19 @@ Resources:
         EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)' } }
 
   WebBucket:
+    Condition: HasCdn
     Type: AWS::S3::Bucket
     Properties:
       PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
 
   Oac:
+    Condition: HasCdn
     Type: AWS::CloudFront::OriginAccessControl
     Properties:
       OriginAccessControlConfig: { Name: !Sub '${AWS::StackName}-oac', OriginAccessControlOriginType: s3, SigningBehavior: always, SigningProtocol: sigv4 }
 
   WebBucketPolicy:
+    Condition: HasCdn
     Type: AWS::S3::BucketPolicy
     Properties:
       Bucket: !Ref WebBucket
@@ -96,6 +105,7 @@ Resources:
             Condition: { StringEquals: { 'AWS:SourceArn': !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Cdn}' } }
 
   Cdn:
+    Condition: HasCdn
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
@@ -124,6 +134,7 @@ Resources:
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
 
   SpaRewrite:
+    Condition: HasCdn
     Type: AWS::CloudFront::Function
     Properties:
       Name: !Sub '${AWS::StackName}-spa'
@@ -137,7 +148,7 @@ Resources:
         }
 
 Outputs:
-  AppUrl: { Value: !Sub 'https://${Cdn.DomainName}' }
+  AppUrl: { Value: !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'] }
   ApiUrl: { Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com' }
-  WebBucketName: { Value: !Ref WebBucket }
-  DistributionId: { Value: !Ref Cdn }
+  WebBucketName: { Condition: HasCdn, Value: !Ref WebBucket }
+  DistributionId: { Condition: HasCdn, Value: !Ref Cdn }
