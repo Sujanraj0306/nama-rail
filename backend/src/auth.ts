@@ -133,7 +133,8 @@ export async function startLogin(input: { phone?: unknown }) {
   const tpl = process.env.WA_OTP_TEMPLATE;
   if (tpl && process.env.WA_TOKEN) {
     const otp = sixDigits();
-    codeSent = await sendTemplate(phone.slice(1), tpl, [otp]).catch(() => false);
+    // authentication templates carry the code twice: in the body and in the copy-code button (whatsapp unit)
+    codeSent = await sendTemplate(phone.slice(1), tpl, [otp], { lang: process.env.WA_OTP_LANG ?? 'en_US', copyCode: otp }).catch(() => false);
     if (codeSent) otpHash = await mac('otp', phone, otp);
   }
   const row: LoginRow = { pk: `AUTH#${phone}`, sk: `LOGIN#${key}`, key, phone, waHash: await mac('wa', phone, code), otpHash, exp, verified: false, ttl: sec(exp) + 60 };

@@ -14,11 +14,11 @@ vi.mock('./db', () => ({
   query: async (pk: string, prefix?: string) => [...store.values()].filter((i) => i.pk === pk && (!prefix || i.sk.startsWith(prefix))).sort((a, b) => (a.sk < b.sk ? -1 : 1)).map((i) => structuredClone(i)),
 }));
 const sent: { to: string; text: string }[] = [];
-const templates: { to: string; name: string; params: string[] }[] = [];
+const templates: { to: string; name: string; params: string[]; opts?: { lang?: string; copyCode?: string } }[] = [];
 vi.mock('./whatsapp', async (orig) => ({
   ...(await orig<any>()),
   sendText: async (to: string, text: string) => { sent.push({ to, text }); return true; },
-  sendTemplate: async (to: string, name: string, params: string[]) => { templates.push({ to, name, params }); return true; },
+  sendTemplate: async (to: string, name: string, params: string[], opts?: { lang?: string; copyCode?: string }) => { templates.push({ to, name, params, opts }); return true; },
 }));
 process.env.LLM_PROVIDER = 'off';
 globalThis.fetch = (async () => { throw new Error('offline in tests'); }) as any;
@@ -107,6 +107,7 @@ describe('auth (local mode)', () => {
     expect(templates).toHaveLength(1);
     expect(templates[0]).toMatchObject({ to: '919876543210', name: 'nama_login' });
     const otp = templates[0].params[0];
+    expect(templates[0].opts).toEqual({ lang: 'en_US', copyCode: otp }); // authentication template: copy-code button
     expect(otp).toMatch(/^\d{6}$/);
     expect(s.body.waText).not.toContain(otp); // the typed code never goes back to the client
     const wrong = otp === '000000' ? '111111' : '000000';
