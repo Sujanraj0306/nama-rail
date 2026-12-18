@@ -4,7 +4,8 @@
  * Dates are IST journey dates 'YYYY-MM-DD'; RailKit wants 'DD-MM-YYYY'. Shapes: backend/src/fixtures/railkit/.
  */
 import stations from '../../packages/engine/data/stations.json';
-import { Leg, Observation, Stop } from '@nama/engine';
+import overrides from '../../packages/engine/data/station-overrides.json';
+import { currentCode, Leg, Observation, Stop } from '@nama/engine';
 import { call, RkFail } from './railkit';
 import { get, put } from './db';
 
@@ -12,21 +13,24 @@ const IST = 5.5 * 3_600_000, DAY = 86_400_000, M = 60_000;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 export type StationInfo = { code: string; lat: number; lon: number; name: string };
-/** Stations renamed since the 2016 station list: current code -> [old code (same place), current name]. */
-const RENAMED: Record<string, [string, string]> = {
-  PRYJ: ['ALD', 'PRAYAGRAJ JN'], PRRB: ['ALD', 'PRAYAGRAJ RAMBAGH'], DDU: ['MGS', 'PT DEEN DAYAL UPADHYAYA JN'], CSMT: ['CSTM', 'MUMBAI CSMT'],
-  MMCT: ['BCT', 'MUMBAI CENTRAL'], RKMP: ['HBJ', 'RANI KAMLAPATI'], VGLB: ['JHS', 'VIRANGANA LAKSHMIBAI JHANSI'], AYC: ['FD', 'AYODHYA CANTT'],
-};
 /** Stations learned at run time (RailKit timetables and station lookups), so new stations anywhere in India work too. */
 const learned = new Map<string, StationInfo>();
 const LOCAL = stations as unknown as Record<string, [number, number, string]>;
+/**
+ * Current names, renamed and new stations (packages/engine/data/station-overrides.json): coordinates from the old code
+ * of the same place, or from a real RailKit answer.
+ */
+type Override = { name: string; coordsOf?: string; lat?: number; lon?: number };
+const OVERRIDES = overrides.stations as Record<string, Override>;
 
+/** Any station by code, old codes included: CSTM gives CSMT with its current name. */
 export function station(code: string): StationInfo | undefined {
-  const s = LOCAL[code];
-  if (s) return { code, lat: s[0], lon: s[1], name: s[2] };
-  const r = RENAMED[code], old = r && LOCAL[r[0]];
-  if (old) return { code, lat: old[0], lon: old[1], name: r[1] };
-  return learned.get(code);
+  const c = currentCode(code);
+  const o = OVERRIDES[c];
+  if (o?.lat !== undefined && o.lon !== undefined) return { code: c, lat: o.lat, lon: o.lon, name: o.name };
+  const s = LOCAL[c] ?? (o?.coordsOf ? LOCAL[o.coordsOf] : undefined);
+  if (s) return { code: c, lat: s[0], lon: s[1], name: o?.name ?? s[2] };
+  return learned.get(c);
 }
 
 /** Remember a station seen in RailKit data (in memory now, in DynamoDB for the other functions). Never throws. */
@@ -44,7 +48,7 @@ const toInfo = (x: any): StationInfo | undefined => {
 
 /** Any station code in India: the bundled list, renamed codes, stations learned before, then one RailKit lookup (90 days). */
 export async function stationAsync(code: string): Promise<StationInfo | undefined> {
-  code = String(code ?? '').trim().toUpperCase();
+  code = currentCode(String(code ?? ''));
   if (!/^[A-Z0-9]{1,8}$/.test(code)) return undefined;
   const known = station(code);
   if (known) return known;
@@ -130,7 +134,7 @@ export function parsePnr(pnr: string, d: any): PnrInfo | null {
   if (!/^\d{4,5}$/.test(trainNo) || !from || !to || !dep) return null;
   const chart = String(d?.chart?.status ?? '');
   return {
-    pnr, trainNo, trainName: d?.train?.name ?? undefined, from: String(from), to: String(to), date: dep.ymd, schedDep: dep.at, schedArr: pnrDate(j.arrivalDate)?.at,
+    pnr, trainNo, trainName: d?.train?.name ?? undefined, from: currentCode(String(from)), to: currentCode(String(to)), date: dep.ymd, schedDep: dep.at, schedArr: pnrDate(j.arrivalDate)?.at,
     cls: j.class ?? undefined, chartPrepared: /prepared/i.test(chart) && !/not/i.test(chart), status: d?.passengers?.[0]?.current?.status ?? undefined,
   };
 }

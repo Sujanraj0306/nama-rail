@@ -19,10 +19,29 @@ describe('stations across India', () => {
     expect(defaultTransfer('SBC', 'SBC')).toBe(30);
   });
 
-  it('renamed stations keep their place and show the current name', () => {
-    expect(station('PRYJ')?.name).toBe('PRAYAGRAJ JN');
-    expect(station('RKMP')?.name).toBe('RANI KAMLAPATI');
-    expect(station('PRYJ')?.lat).toBeCloseTo(station('ALD')!.lat, 3);
+  it('renamed stations keep their place and show the current name; old codes give the current station', () => {
+    expect(station('PRYJ')?.name).toBe('Prayagraj Jn (Allahabad)');
+    expect(station('RKMP')?.name).toBe('Rani Kamlapati (Bhopal)');
+    expect(station('ALD')).toEqual(station('PRYJ'));
+    expect(station('ALD')?.code).toBe('PRYJ');
+    expect(station('CSTM')).toMatchObject({ code: 'CSMT', name: 'Mumbai CSMT (Chhatrapati Shivaji Maharaj Terminus)' });
+    for (const [old, cur] of [['MGS', 'DDU'], ['HBJ', 'RKMP'], ['JHS', 'VGLB'], ['FD', 'AYC'], ['BCT', 'MMCT'], ['KCVL', 'TVCN'], ['MUV', 'BSBS']])
+      expect(station(old)?.code, old).toBe(cur);
+  });
+
+  it('current names and new stations, coordinates never made up', () => {
+    expect(station('MAS')?.name).toBe('MGR Chennai Central (Chennai Central)');
+    expect(station('SBC')?.name).toBe('KSR Bengaluru (Bangalore City)');
+    expect(station('SMVB')).toEqual({ code: 'SMVB', name: 'SMVT Bengaluru', lat: 12.998794, lon: 77.64315 }); // fixtures/railkit/india/stationbycode-smvb.json
+    expect(station('ANVT')?.name).toBe('Anand Vihar Terminal (Delhi)');
+    expect(station('SBIB')?.lat).toBe(station('SBI')!.lat); // Sabarmati BG sits at Sabarmati
+    // the demo route keeps its names
+    expect(['NDLS', 'GZB', 'ALJN', 'TDL', 'ETW', 'CNB', 'LKO', 'DBG'].map((c) => station(c)?.name)).toEqual(['NEW DELHI', 'GHAZIABAD', 'ALIGARH JN', 'TUNDLA JN', 'ETAWAH', 'KANPUR CENTRAL', 'LUCKNOW', 'DARBHANGA JN']);
+  });
+
+  it('an old code is looked up as the current code, with no RailKit call', async () => {
+    expect((await stationAsync('cstm'))?.code).toBe('CSMT');
+    expect(calls.length).toBe(0);
   });
 
   it('a station missing from the bundled list is looked up once in RailKit, then remembered', async () => {

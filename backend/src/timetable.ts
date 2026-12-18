@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BIG_JUNCTIONS, distKm, Stop } from '@nama/engine';
+import { BIG_JUNCTIONS, currentCode, distKm, Stop } from '@nama/engine';
 import { istToEpoch, station } from './rail';
 
 const M = 60_000;
@@ -32,10 +32,11 @@ export function timetable(): Timetable | null {
   return tt;
 }
 
+/** Index trains by station. Old codes become current codes first (ALD -> PRYJ), the codes PNRs and RailKit use. */
 function index() {
   at = new Map();
   for (const [no, [, , stops]] of Object.entries(tt?.trains ?? {}))
-    stops.forEach(([code], i) => { const l = at.get(code); if (l) l.push([no, i]); else at.set(code, [[no, i]]); });
+    stops.forEach((s, i) => { const code = (s[0] = currentCode(s[0])); const l = at.get(code); if (l) l.push([no, i]); else at.set(code, [[no, i]]); });
 }
 
 /** For tests: use the given timetable instead of the file (undefined = load the file again). */
@@ -44,7 +45,7 @@ export function useTimetable(t: Timetable | null | undefined) { tt = t; if (t !=
 /** Trains that stop at a station, with the index of that stop in the train's list. */
 export function trainsAt(code: string): [trainNo: string, idx: number][] {
   timetable();
-  return at.get(code) ?? [];
+  return at.get(currentCode(code)) ?? [];
 }
 
 export const oldTrainName = (trainNo: string): string | undefined => timetable()?.trains[trainNo]?.[0];

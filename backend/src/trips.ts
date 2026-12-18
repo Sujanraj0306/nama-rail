@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, ArrivalState, cityOf, cityRelation, defaultTransfer, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
+import { Alert, aggregate, ArrivalState, cityOf, cityRelation, currentCode, defaultTransfer, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
 import { ACTIVE, del, get, put, query, ttl } from './db';
 import { DEMO_SPEED, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
@@ -130,7 +130,7 @@ async function legsFromTrains(trains: unknown): Promise<TripLeg[]> {
   const today = istDate(Date.now());
   const inputs = (trains as Partial<TrainInput>[]).map((x) => {
     const trainNo = String(x?.trainNo ?? '').trim(), date = String(x?.date ?? '').trim();
-    const from = String(x?.from ?? '').trim().toUpperCase(), to = String(x?.to ?? '').trim().toUpperCase();
+    const from = currentCode(String(x?.from ?? '')), to = currentCode(String(x?.to ?? '')); // old codes (CSTM) work too
     if (!/^\d{4,5}$/.test(trainNo)) throw new UserError('Train number must be 5 digits, like 12554.');
     if (!validYmd(date)) throw new UserError('Date must look like 2026-12-24.');
     if (date < addDays(today, -2) || date > addDays(today, 120)) throw new UserError('Pick a date from 2 days ago up to 120 days ahead.');

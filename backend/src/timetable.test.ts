@@ -29,6 +29,13 @@ describe('old timetable (real 2016 file)', () => {
     expect(c).not.toContain('LJN');
     expect(c).not.toContain('DBG');
   });
+  it('uses current station codes: Allahabad (ALD) trains are Prayagraj Jn (PRYJ) trains, Mumbai CST is CSMT', () => {
+    expect(trainsAt('PRYJ').length).toBeGreaterThan(50);
+    expect(trainsAt('ALD')).toEqual(trainsAt('PRYJ'));
+    expect(oldTrainsBetween('CSMT', 'PUNE', '2026-12-24').length).toBeGreaterThan(3);
+    const s = oldSchedule('12302', '2026-12-24')!; // Howrah Rajdhani: NDLS CNB ALD MGS GAYA ... HWH in 2016
+    expect(s.map((x) => x.code)).toEqual(['NDLS', 'CNB', 'PRYJ', 'DDU', 'GAYA', 'PNME', 'DHN', 'HWH']);
+  });
   it('unknown train: null', () => {
     expect(oldSchedule('99999', '2026-12-24')).toBeNull();
   });

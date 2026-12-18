@@ -4,7 +4,7 @@
  * honest note. The change level is the engine's arithmetic (defaultTransfer + levelForMargin), never a model.
  */
 import stations from '../../packages/engine/data/stations.json';
-import { defaultTransfer, Level, levelForMargin, rank, sameCity } from '@nama/engine';
+import { currentCode, defaultTransfer, Level, levelForMargin, rank, sameCity } from '@nama/engine';
 import { UserError } from './errors';
 import { availability, fare, station, stationAsync, stationsByNameLive, TrainOption, trainsBetween, within } from './rail';
 import { changeCandidates, oldTrainsBetween, trainsAt } from './timetable';
@@ -39,7 +39,7 @@ export function validYmd(s: string): boolean {
 
 export function parseSearch(q: Record<string, string | undefined>, now = Date.now()): SearchQuery {
   const code = (x?: string) => String(x ?? '').trim().toUpperCase();
-  const from = code(q.from), to = code(q.to);
+  const from = currentCode(code(q.from)), to = currentCode(code(q.to)); // old codes (CSTM, ALD) mean today's station
   if (!from || !to) throw new UserError('Choose where you start and where you are going.');
   for (const c of [from, to]) if (!station(c)) throw new UserError(/^[A-Z0-9]{1,8}$/.test(c) ? `Unknown station code ${c}. Pick a station from the list.` : 'Unknown station. Pick a station from the list.');
   if (from === to) throw new UserError('Start and destination are the same station.');
