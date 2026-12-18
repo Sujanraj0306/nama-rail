@@ -1,8 +1,8 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { AdminCreateUserCommand, AdminGetUserCommand, AdminInitiateAuthCommand, AdminRespondToAuthChallengeCommand, AdminSetUserPasswordCommand, InitiateAuthCommand, RevokeTokenCommand } from '@aws-sdk/client-cognito-identity-provider';
-import { GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
-import { ddb, del, get, put, query } from './db';
+import { ddb, del, get, incr, put, query } from './db';
 import { cognito, deleteUser, getUser, linkTrips, myTrips, poolId, setPrefs, upsertUser } from './accounts';
 import { nonceKey } from './handlers/authTriggers';
 import { maskPhone, normalisePhone } from './privacy';
@@ -17,17 +17,25 @@ import { sendTemplate, sendText } from './whatsapp';
  *  2. The WhatsApp webhook (signed by Meta, see verifyWebhookSignature) calls handleLoginMessage, which marks the login done.
  *  3. POST /auth/verify { loginId, code? } -> tokens. Cognito issues them in production (custom auth with a one-time nonce
  *     that handlers/authTriggers.ts checks); with no COGNITO_POOL_ID the backend signs its own HMAC tokens of the same shape.
- * Codes are stored only as HMACs and live 5 minutes. Rows:
+ * Codes are stored only as HMACs and live 5 minutes. Limits are kept so that a stranger cannot keep a number from
+ * signing in: wrong codes count per login (4 end that login, the number is never locked), a WhatsApp LOGIN message
+ * always completes its own login, and only codes sent BY template (they cost money and can be guessed) are limited per
+ * number. Rows:
  *   AUTH#<phone> / LOGIN#<key>   pending login { waHash, otpHash?, exp, verified, waAt? }   (key = sha256(loginId))
  *   LOGIN#<key> / META           { phone, exp } so verify can find the login from loginId alone
- *   AUTH#<phone> / START#<ms>…   one per start, for the 3-per-10-minutes limit
- *   AUTH#<phone> / FAILS, LOCK   code attempts in a 15-minute window, and the lock
+ *   AUTH#<phone> / OTP#<10 min>  template codes sent to the number in that 10-minute window (3 at most)
+ *   AUTH#<phone> / FAILS#<key>   wrong codes for that login (atomic counter, 4 at most)
+ *   AUTHOTP / D#<day>            template codes sent to all numbers that day (WA_OTP_DAILY_CAP)
+ *   AUTHIP#<hash> / S#…, V#…     starts and typed codes per client address
  *   AUTHRT#<hash> / META         local-mode refresh token { phone, exp }, indexed under USER#<phone> / RT#<hash>
  *   AUTHREVOKED#<origin_jti>     signed-out sessions; their id tokens stop working at once
  */
 
 const MIN = 60_000;
 const CODE_TTL = 5 * MIN, START_WINDOW = 10 * MIN, MAX_STARTS = 3, MAX_FAILS = 4, LOCK_MS = 15 * MIN;
+/** Per client address: sign-in starts per 10 minutes and typed codes per 15 minutes. */
+const IP_STARTS = 10, IP_CODES = 20;
+const otpDailyCap = () => Number(process.env.WA_OTP_DAILY_CAP) || 300;
 const ID_TTL_S = 3600, REFRESH_TTL = 30 * 24 * 60 * MIN, NONCE_TTL = MIN;
 const LOCAL_ISS = 'nama-rail-local', LOCAL_AUD = 'nama-rail';
 const TABLE = process.env.TABLE ?? 'nama-rail';
@@ -68,70 +76,44 @@ async function loadSecret(): Promise<Buffer> {
 }
 const mac = async (label: string, ...parts: string[]) => createHmac('sha256', await serverSecret()).update([label, ...parts].join('|')).digest('base64url');
 
-// ---- limits ----
-async function assertNotLocked(phone: string) {
-  const l = await get<{ until: number }>(`AUTH#${phone}`, 'LOCK');
-  const left = (l?.until ?? 0) - Date.now();
-  if (left > 0) throw new UserError(`Too many wrong codes. Try again in ${Math.ceil(left / MIN)} minutes.`, 429);
+// ---- limits (each one atomic: incr is a single conditional write, so parallel requests never get past it) ----
+/** The caller's address: behind CloudFront (BEHIND_CDN) the viewer's, else API Gateway's source IP. Hashed in keys. */
+export function clientIp(e: { headers?: Record<string, string | undefined> | null; requestContext?: { http?: { sourceIp?: string } } }): string | undefined {
+  const viewer = process.env.BEHIND_CDN ? Object.entries(e?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cloudfront-viewer-address')?.[1] : undefined;
+  return viewer?.replace(/:\d+$/, '') || e?.requestContext?.http?.sourceIp || undefined;
 }
-const clearFails = (phone: string) => del(`AUTH#${phone}`, 'FAILS');
-let localQueue: Promise<unknown> = Promise.resolve();
-/**
- * Count a code attempt BEFORE comparing, atomically, so parallel guesses cannot all be checked before the lock lands.
- * The count runs in a 15-minute window from the first attempt; it is not cleared by the lock (in-flight guesses keep
- * counting up) and the window is over by the time the lock ends. A right code clears it.
- */
-async function countAttempt(phone: string): Promise<number> {
-  const Key = { pk: `AUTH#${phone}`, sk: 'FAILS' }, now = Date.now(), cut = now - LOCK_MS, ttl = sec(now + 2 * LOCK_MS);
-  if (local()) { // one process: queue the read-then-write steps
-    const step = localQueue.then(async () => {
-      const r = await get<{ n: number; since: number }>(Key.pk, Key.sk);
-      const fresh = !r || r.since <= cut;
-      const row = { ...Key, n: fresh ? 1 : r!.n + 1, since: fresh ? now : r!.since, ttl };
-      await put(row);
-      return row.n;
-    });
-    localQueue = step.catch(() => {});
-    return step;
-  }
-  const names = { '#n': 'n', '#s': 'since', '#t': 'ttl' };
-  for (let i = 0; i < 3; i++) {
-    try {
-      const r = await ddb.send(new UpdateCommand({ TableName: TABLE, Key, UpdateExpression: 'ADD #n :one SET #t = :t', ConditionExpression: '#s > :cut', ExpressionAttributeNames: names, ExpressionAttributeValues: { ':one': 1, ':t': ttl, ':cut': cut }, ReturnValues: 'UPDATED_NEW' }));
-      return Number(r.Attributes?.n);
-    } catch (e: any) { if (e?.name !== 'ConditionalCheckFailedException') throw e; }
-    try { // no window yet, or it ended: start a new one
-      await ddb.send(new UpdateCommand({ TableName: TABLE, Key, UpdateExpression: 'SET #n = :one, #s = :now, #t = :t', ConditionExpression: 'attribute_not_exists(#s) OR #s <= :cut', ExpressionAttributeNames: names, ExpressionAttributeValues: { ':one': 1, ':now': now, ':t': ttl, ':cut': cut } }));
-      return 1;
-    } catch (e: any) { if (e?.name !== 'ConditionalCheckFailedException') throw e; }
-  }
-  throw new Error('auth: attempt counter busy');
-}
-async function lockOut(phone: string): Promise<never> {
+/** One more request of `kind` from this address in the current window; false once over `max`. No address: no limit. */
+async function ipAllows(ip: string | undefined, kind: 'S' | 'V', max: number, windowMs: number): Promise<boolean> {
+  if (!ip) return true;
   const now = Date.now();
-  await put({ pk: `AUTH#${phone}`, sk: 'LOCK', until: now + LOCK_MS, ttl: sec(now + LOCK_MS) + 60 });
-  console.log('auth locked', maskPhone(phone));
-  throw new UserError('Too many wrong codes. Try again in 15 minutes.', 429);
+  return (await incr(`AUTHIP#${sha(ip).slice(0, 24)}`, `${kind}#${Math.floor(now / windowMs)}`, { below: max, ttl: sec(now + 2 * windowMs) })) !== null;
+}
+/** A login that had too many wrong codes is gone: the user starts again. The number itself is never locked. */
+async function dropLogin(phone: string, key: string) {
+  await del(`LOGIN#${key}`, 'META');
+  await del(`AUTH#${phone}`, `LOGIN#${key}`);
+  console.log('auth login dropped after wrong codes', maskPhone(phone));
 }
 
 // ---- login ----
 interface LoginRow { pk: string; sk: string; key: string; phone: string; waHash: string; otpHash?: string; exp: number; verified: boolean; waAt?: number; ttl: number }
 
-export async function startLogin(input: { phone?: unknown }) {
+export async function startLogin(input: { phone?: unknown }, ip?: string) {
   const phone = normalisePhone(input?.phone);
   if (!phone) throw new UserError('Enter your mobile number, like 98765 43210 or +91 98765 43210.');
-  await assertNotLocked(phone);
+  if (!(await ipAllows(ip, 'S', IP_STARTS, START_WINDOW))) throw new UserError('Too many sign-in attempts from this network. Try again in 10 minutes.', 429);
   const now = Date.now();
-  const recent = (await query<{ at: number }>(`AUTH#${phone}`, 'START#')).filter((r) => r.at > now - START_WINDOW);
-  if (recent.length >= MAX_STARTS) throw new UserError('Too many sign-in attempts for this number. Try again in 10 minutes.', 429);
-  await put({ pk: `AUTH#${phone}`, sk: `START#${String(now).padStart(15, '0')}#${randomBytes(3).toString('hex')}`, at: now, ttl: sec(now + START_WINDOW) + 60 });
 
   const loginId = randomBytes(18).toString('base64url'), key = sha(loginId), code = sixDigits(), exp = now + CODE_TTL;
   // The code in waText goes back to this client, so it only proves anything when it arrives FROM the phone on WhatsApp.
   // A code the user may type in the app must reach the phone without passing through here: a separate one, by template.
   let otpHash: string | undefined, codeSent = false;
   const tpl = process.env.WA_OTP_TEMPLATE;
-  if (tpl && process.env.WA_TOKEN) {
+  // A code sent to the phone costs money and can be guessed: 3 per number per 10 minutes and a daily cap for all
+  // numbers. Past those the sign-in still works through the WhatsApp LOGIN message (codeSent: false).
+  const mayText = async () => (await incr(`AUTH#${phone}`, `OTP#${Math.floor(now / START_WINDOW)}`, { below: MAX_STARTS, ttl: sec(now + 2 * START_WINDOW) })) !== null
+    && (await incr('AUTHOTP', `D#${new Date(now + 5.5 * 3_600_000).toISOString().slice(0, 10)}`, { below: otpDailyCap(), ttl: sec(now) + 3 * 86400 })) !== null;
+  if (tpl && process.env.WA_TOKEN && (await mayText())) {
     const otp = sixDigits();
     // authentication templates carry the code twice: in the body and in the copy-code button (whatsapp unit)
     codeSent = await sendTemplate(phone.slice(1), tpl, [otp], { lang: process.env.WA_OTP_LANG ?? 'en_US', copyCode: otp }).catch(() => false);
@@ -148,7 +130,7 @@ export async function startLogin(input: { phone?: unknown }) {
 const expired = () => new UserError('This sign-in has expired. Start again.', 410);
 
 /** 200 with tokens, 202 while waiting for the WhatsApp message, 4xx otherwise. */
-export async function verifyLogin(input: { loginId?: unknown; code?: unknown }): Promise<{ status: 200 | 202; body: unknown }> {
+export async function verifyLogin(input: { loginId?: unknown; code?: unknown }, ip?: string): Promise<{ status: 200 | 202; body: unknown }> {
   if (typeof input?.loginId !== 'string' || !input.loginId) throw new UserError('Missing loginId');
   const key = sha(input.loginId), now = Date.now();
   const ptr = await get<{ phone: string; exp: number }>(`LOGIN#${key}`, 'META');
@@ -156,22 +138,24 @@ export async function verifyLogin(input: { loginId?: unknown; code?: unknown }):
   const phone = ptr.phone;
   const l = await get<LoginRow>(`AUTH#${phone}`, `LOGIN#${key}`);
   if (!l || l.exp <= now) throw expired();
-  await assertNotLocked(phone);
-  if (!l.verified) {
+  if (!l.verified) { // a login already confirmed by the WhatsApp message needs no code and is never refused here
     const code = input.code == null ? '' : String(input.code).replace(/\s/g, '');
     if (!code) return { status: 202, body: { pending: true } };
     if (!l.otpHash) throw new UserError('Send the LOGIN message on WhatsApp to finish signing in.');
-    const tries = await countAttempt(phone);
-    if (tries > MAX_FAILS) await lockOut(phone);
+    if (!(await ipAllows(ip, 'V', IP_CODES, LOCK_MS))) throw new UserError('Too many codes from this network. Try again in 15 minutes.', 429);
+    // counted BEFORE comparing, atomically: parallel guesses never get more than 4 checks per login
+    const tries = await incr(`AUTH#${phone}`, `FAILS#${key}`, { below: MAX_FAILS, ttl: sec(l.exp) + 60 });
+    const tooMany = async () => { await dropLogin(phone, key); return new UserError('Too many wrong codes. Start again.', 429); };
+    if (tries === null) throw await tooMany();
     if (!/^\d{6}$/.test(code) || !safeEqual(l.otpHash, await mac('otp', phone, code))) {
-      if (tries >= MAX_FAILS) await lockOut(phone); // the 4th wrong code
+      if (tries >= MAX_FAILS) throw await tooMany(); // the 4th wrong code
       const left = MAX_FAILS - tries;
       throw new UserError(`Wrong code. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 400);
     }
   }
   await del(`LOGIN#${key}`, 'META');
   await del(`AUTH#${phone}`, `LOGIN#${key}`);
-  await clearFails(phone);
+  await del(`AUTH#${phone}`, `FAILS#${key}`);
   await upsertUser(phone, l.waAt ? { waLastInbound: l.waAt } : {});
   const tokens = poolId() ? await cognitoTokens(phone) : await localTokens(phone);
   console.log('auth signed in', maskPhone(phone));
@@ -346,11 +330,11 @@ async function dropLogins(phone: string) {
 // ---- routes (/api/auth/*, /api/me*) ----
 type Res = { status: number; body: unknown } | null;
 
-export async function authRoutes(method: string, seg: string[], body: any, e: Ev): Promise<Res> {
+export async function authRoutes(method: string, seg: string[], body: any, e: Ev & { requestContext?: { http?: { sourceIp?: string } } }): Promise<Res> {
   if (method !== 'POST') return null;
   switch (seg[1]) {
-    case 'start': return { status: 200, body: await startLogin(body) };
-    case 'verify': return verifyLogin(body);
+    case 'start': return { status: 200, body: await startLogin(body, clientIp(e)) };
+    case 'verify': return verifyLogin(body, clientIp(e));
     case 'refresh': return { status: 200, body: await refreshSession(body) };
     case 'signout': return { status: 200, body: await signOut(body, e) };
   }

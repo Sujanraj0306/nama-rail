@@ -92,7 +92,7 @@ describe('auth (local mode)', () => {
     expect(r.body.error).toMatch(/mobile number/);
   });
 
-  it('typed code (sent by template): 4 wrong codes lock the number for 15 minutes', async () => {
+  it('typed code (sent by template): 4 wrong codes end that sign-in; the number is not locked', async () => {
     process.env.WA_OTP_TEMPLATE = 'nama_login'; process.env.WA_TOKEN = 'test';
     const t0 = Date.now();
     vi.useFakeTimers({ now: t0, toFake: ['Date'] });
@@ -112,11 +112,11 @@ describe('auth (local mode)', () => {
     }
     const fourth = await call('POST', '/auth/verify', { loginId: s.body.loginId, code: wrong });
     expect(fourth.status).toBe(429);
-    expect((await call('POST', '/auth/verify', { loginId: s.body.loginId, code: otp })).status).toBe(429); // even the right code
-    expect((await call('POST', '/auth/start', { phone: A })).status).toBe(429);
-    vi.setSystemTime(t0 + 15 * 60_000 + 1000);
-    const s2 = await call('POST', '/auth/start', { phone: A });
+    expect(fourth.body.error).toMatch(/Start again/);
+    expect((await call('POST', '/auth/verify', { loginId: s.body.loginId, code: otp })).status).toBe(410); // that sign-in is gone, even for the right code
+    const s2 = await call('POST', '/auth/start', { phone: A }); // the number can start again at once
     expect(s2.status).toBe(200);
+    expect(s2.body.codeSent).toBe(true);
     const ok = await call('POST', '/auth/verify', { loginId: s2.body.loginId, code: templates.at(-1)!.params[0] });
     expect(ok.status).toBe(200);
     expect(ok.body.idToken).toBeTruthy();
@@ -147,16 +147,39 @@ describe('auth (local mode)', () => {
     expect(r.body.error).toContain('3 tries left');
   });
 
-  it('a 4th start within 10 minutes is refused', async () => {
-    const t0 = Date.now();
+  it('template codes: 3 per number per 10 minutes, even when started in parallel; after that the WhatsApp LOGIN path still works', async () => {
+    process.env.WA_OTP_TEMPLATE = 'nama_login'; process.env.WA_TOKEN = 'test';
+    const t0 = Math.floor(Date.now() / 600_000) * 600_000 + 1000; // start of a 10-minute window
     vi.useFakeTimers({ now: t0, toFake: ['Date'] });
-    for (let i = 0; i < 3; i++) expect((await call('POST', '/auth/start', { phone: A })).status).toBe(200);
-    const r = await call('POST', '/auth/start', { phone: '+91 98765 43210' }); // same number, other spelling
-    expect(r.status).toBe(429);
-    expect(r.body.error).toMatch(/10 minutes/);
-    expect((await call('POST', '/auth/start', { phone: B })).status).toBe(200); // other numbers unaffected
-    vi.setSystemTime(t0 + 10 * 60_000 + 1);
-    expect((await call('POST', '/auth/start', { phone: A })).status).toBe(200);
+    const r = await Promise.all(Array.from({ length: 6 }, (_, i) => call('POST', '/auth/start', { phone: i % 2 ? A : '+91 98765 43210' })));
+    expect(r.every((x) => x.status === 200)).toBe(true); // nobody can keep the number from signing in
+    expect(r.filter((x) => x.body.codeSent)).toHaveLength(3);
+    expect(templates).toHaveLength(3);
+    const last = r.find((x) => !x.body.codeSent)!;
+    await call('POST', '/whatsapp', waMsg('91' + A, last.body.waText));
+    expect((await call('POST', '/auth/verify', { loginId: last.body.loginId })).status).toBe(200);
+    expect((await call('POST', '/auth/start', { phone: B })).body.codeSent).toBe(true); // other numbers unaffected
+    vi.setSystemTime(t0 + 10 * 60_000);
+    expect((await call('POST', '/auth/start', { phone: A })).body.codeSent).toBe(true);
+  });
+
+  it("a stranger's wrong codes and starts do not stop the owner signing in through WhatsApp", async () => {
+    process.env.WA_OTP_TEMPLATE = 'nama_login'; process.env.WA_TOKEN = 'test';
+    const mine = (await call('POST', '/auth/start', { phone: A })).body;
+    const theirs = (await call('POST', '/auth/start', { phone: A })).body;
+    for (let i = 0; i < 6; i++) await call('POST', '/auth/verify', { loginId: theirs.loginId, code: String(100000 + i) });
+    for (let i = 0; i < 4; i++) expect((await call('POST', '/auth/start', { phone: A })).status).toBe(200);
+    await call('POST', '/whatsapp', waMsg('91' + A, mine.waText));
+    expect((await call('POST', '/auth/verify', { loginId: mine.loginId })).status).toBe(200);
+  });
+
+  it('per address: 10 starts per 10 minutes', async () => {
+    const t0 = Math.floor(Date.now() / 600_000) * 600_000 + 1000;
+    vi.useFakeTimers({ now: t0, toFake: ['Date'] });
+    const from = (ip: string, phone: string) => handler({ requestContext: { http: { method: 'POST', sourceIp: ip } }, headers: {}, rawPath: '/api/auth/start', body: JSON.stringify({ phone }), queryStringParameters: {} } as any) as Promise<any>;
+    for (let i = 0; i < 10; i++) expect((await from('198.51.100.7', `98765000${String(i).padStart(2, '0')}`)).statusCode).toBe(200);
+    expect((await from('198.51.100.7', '9876500099')).statusCode).toBe(429);
+    expect((await from('198.51.100.8', '9876500099')).statusCode).toBe(200); // another address
   });
 
   it('codes are never stored in plain text', async () => {
