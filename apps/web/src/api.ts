@@ -33,6 +33,8 @@ export interface SearchMeta {
   changesSearched?: boolean;
   /** the change places asked about (station codes), best first */
   changePlaces?: string[];
+  /** the current name of each change place, same order */
+  changePlaceNames?: string[];
   /** fares and seats were looked up (not with fares=0, never on the old timetable) */
   faresSearched?: boolean;
 }

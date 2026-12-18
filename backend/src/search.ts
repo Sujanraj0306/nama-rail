@@ -42,6 +42,8 @@ export interface SearchMeta {
   changesSearched: boolean;
   /** the change places asked about (main station code of each city), best first */
   changePlaces: string[];
+  /** the current name of each change place, same order (so the app can name places no route passes through) */
+  changePlaceNames: string[];
   /** fares and seats were looked up (not with fares=0, never on the old timetable) */
   faresSearched: boolean;
 }
@@ -238,7 +240,7 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   const noteCode = note === TIMETABLE_NOTE ? 'timetable2016' as const : note === NOTHING_NOTE ? 'nothing' as const : note === PARTLY_NOTE ? 'partly' as const : undefined;
   return {
     checkedAt, source, ...(note ? { note, noteCode } : {}), direct: directOpts, oneChange,
-    meta: { railkitCalls: 0, changesSearched, changePlaces: places, faresSearched },
+    meta: { railkitCalls: 0, changesSearched, changePlaces: places, changePlaceNames: places.map((c) => station(c)?.name ?? c), faresSearched },
   };
 }
 

@@ -93,7 +93,7 @@ describe('search through RailKit (SDK mocked with real answers)', () => {
     expect(r.source).toBe('live');
     expect(r.direct.length).toBeGreaterThan(0);
     for (const o of r.direct) { expect(o.fromName).not.toBe(''); expect(o.toName).not.toBe(''); }
-    expect(r.meta).toEqual({ railkitCalls: 1, changesSearched: false, changePlaces: [], faresSearched: false });
+    expect(r.meta).toEqual({ railkitCalls: 1, changesSearched: false, changePlaces: [], changePlaceNames: [], faresSearched: false });
     expect(sdk.getAvailability).not.toHaveBeenCalled();
   });
 
@@ -101,6 +101,9 @@ describe('search through RailKit (SDK mocked with real answers)', () => {
     const r = await search({ from: 'MDU', to: 'SBC', date: DATE, fares: '0', changes: '1' }, NOW);
     expect(r.direct.filter((o) => o.runsOnDate).map((o) => o.to).sort()).toEqual(['BNC', 'SBC', 'SMVB', 'SMVB']);
     expect(r.meta.changePlaces).toEqual(expect.arrayContaining(['MAS', 'ED', 'SA']));
+    // each place also by its current name, same order (the app names places no route passes through)
+    expect(r.meta.changePlaceNames[r.meta.changePlaces.indexOf('MAS')]).toBe('MGR Chennai Central (Chennai Central)');
+    expect(r.meta.changePlaceNames).toHaveLength(r.meta.changePlaces.length);
     expect(r.oneChange.length).toBeGreaterThan(0);
     for (const x of r.oneChange) {
       expect(cityOf(x.legs[0].to)?.id).toBe('chennai');

@@ -72,8 +72,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
     trains to MS and TBM; each Option keeps its real `from`/`to` code and current name); the 2016 fallback asks each pair.
   - `changes`: omitted = look for one-change routes only when fewer than 3 direct trains run that day; `1` = always (the UI's
     "Show routes with one change"); `0` = never. `fares=0` skips fare and seat lookups (default 1). Anything else → 400.
-  - `meta = { railkitCalls, changesSearched, changePlaces, faresSearched }`: `railkitCalls` = RailKit SDK calls this search
-    made (cache hits not counted); `changePlaces` = main station of each change city asked about (best first, up to 4).
+  - `meta = { railkitCalls, changesSearched, changePlaces, changePlaceNames, faresSearched }`: `railkitCalls` = RailKit SDK
+    calls this search made (cache hits not counted); `changePlaces` = main station of each change city asked about (best
+    first, up to 4); `changePlaceNames` = their current names, same order.
   - One-change places come from the whole network by city (`rankCandidates` in timetable.ts). A change may arrive at one
     station of a city and leave from another: `transferMin` is then the cross-town time and `changeName` reads
     `Chennai Egmore → MGR Chennai Central (Chennai Central)`; `changeAt` stays the arrival station.
