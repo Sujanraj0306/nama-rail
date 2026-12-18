@@ -11,7 +11,7 @@
  * Every call is counted per IST day in DynamoDB (atomic, conditional): at the cap (200) we stop and use OpenStreetMap.
  * The key goes only in the X-Goog-Api-Key header; it is never logged or returned.
  */
-import { distKm } from '@nama/engine';
+import { cityOf, currentCode, distKm, REGIONS } from '@nama/engine';
 import { get, incr, put } from './db';
 
 export const NEARBY_URL = 'https://places.googleapis.com/v1/places:searchNearby';
@@ -47,9 +47,24 @@ export async function takePlacesCall(now = Date.now()): Promise<boolean> {
 
 type Station = { code: string; name: string; lat: number; lon: number };
 const center = (s: Station) => ({ latitude: s.lat, longitude: s.lon });
-/** 'MADURAI JN' -> 'MADURAI Junction': search engines read it better. */
-export const stationLabel = (name: string) => name.replace(/\bJN\b\.?/gi, 'Junction').trim();
-export const stationQuery = (name: string) => `${stationLabel(name)} railway station`;
+/**
+ * The station's name as search engines and booking sites read it best: 'MADURAI JN' -> 'MADURAI Junction', and the
+ * bracketed old or local name dropped ('KSR Bengaluru (Bangalore City)' -> 'KSR Bengaluru').
+ */
+export const stationLabel = (name: string) =>
+  (name.replace(/\s*\([^)]*\)/g, ' ').replace(/\bJN\b\.?/gi, 'Junction').replace(/\s+/g, ' ').trim() || name.trim());
+/** The city or region of a station from the engine's city groups (old codes work too), e.g. NZM -> Delhi, MAO -> Goa. */
+const cityGroup = (code: string) => cityOf(code) ?? REGIONS.find((r) => r.codes.includes(currentCode(code)));
+export const stationCity = (code: string): string | undefined => cityGroup(code)?.name;
+/**
+ * '<station> railway station', plus the city when the name does not already say it in any spelling:
+ * NZM 'Hazrat Nizamuddin railway station, Delhi', MAS 'MGR Chennai Central railway station'.
+ */
+export function stationQuery(s: { code: string; name: string }) {
+  const label = stationLabel(s.name), city = cityGroup(s.code), low = label.toLowerCase();
+  const named = !city || [city.name.toLowerCase(), ...city.names].some((n) => low.includes(n));
+  return `${label} railway station${named ? '' : `, ${city!.name}`}`;
+}
 
 /** One Places request. 'cap' = today's cap reached, 'fail' = HTTP error, bad JSON, timeout or network. One log line. */
 async function post(via: Via, s: Station, fields: string, deadline: number): Promise<any[] | 'cap' | 'fail'> {
@@ -60,7 +75,7 @@ async function post(via: Via, s: Station, fields: string, deadline: number): Pro
   const left = Math.max(100, deadline - Date.now());
   const body = via === 'nearby'
     ? { includedTypes: ['hotel', 'lodging'], maxResultCount: 10, rankPreference: 'DISTANCE', locationRestriction: { circle: { center: center(s), radius: RADIUS_M } } }
-    : { textQuery: `hotels and lodges near ${stationQuery(s.name)}`, pageSize: 10, locationBias: { circle: { center: center(s), radius: RADIUS_M } } };
+    : { textQuery: `hotels and lodges near ${stationQuery(s)}`, pageSize: 10, locationBias: { circle: { center: center(s), radius: RADIUS_M } } };
   const t0 = Date.now();
   try {
     const r = await fetch(via === 'nearby' ? NEARBY_URL : TEXT_URL, {

@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./db', () => import('./testing/memdb'));
 import { store } from './testing/memdb';
-import { LIVE_BUDGET_MS, LIVE_FIELDS, NEARBY_URL, placesNow, prefetchPlaceIds, TEXT_URL, toHits } from './places';
+import { LIVE_BUDGET_MS, LIVE_FIELDS, NEARBY_URL, placesNow, prefetchPlaceIds, stationCity, stationLabel, stationQuery, TEXT_URL, toHits } from './places';
+import { station } from './rail';
 
 // Made-up places in the documented Places API (New) response shape (no key in CI, so no recorded responses).
 const KEY = 'fake-places-key-never-logged-1';
-const MAS = { code: 'MAS', name: 'CHENNAI CENTRAL', lat: 13.0848, lon: 80.2749 };
+const MAS = { code: 'MAS', name: 'MGR Chennai Central (Chennai Central)', lat: 13.0848, lon: 80.2749 };
 const place = (id: string, name: string, lat: number, lon: number, extra: Record<string, unknown> = {}) =>
   ({ id, displayName: { text: name, languageCode: 'en' }, location: { latitude: lat, longitude: lon }, ...extra });
 const NEARBY = [
@@ -66,7 +67,7 @@ describe('Google Places hotels', () => {
     mockFetch((url) => (url === NEARBY_URL ? answer([]) : answer([place('t1', 'Test Text Hotel', 13.095, 80.28), place('far', 'Test Far Hotel', 13.2, 80.3)])));
     const hits = (await placesNow(MAS))!;
     expect(calls.map((c) => c.url)).toEqual([NEARBY_URL, TEXT_URL]);
-    expect(calls[1].body).toEqual({ textQuery: 'hotels and lodges near CHENNAI CENTRAL railway station', pageSize: 10, locationBias: { circle: { center: { latitude: 13.0848, longitude: 80.2749 }, radius: 1500 } } });
+    expect(calls[1].body).toEqual({ textQuery: 'hotels and lodges near MGR Chennai Central railway station', pageSize: 10, locationBias: { circle: { center: { latitude: 13.0848, longitude: 80.2749 }, radius: 1500 } } });
     expect(hits.map((h) => h.name)).toEqual(['Test Text Hotel']);
     calls = [];
     await placesNow(MAS);
@@ -126,6 +127,26 @@ describe('Google Places hotels', () => {
     calls = [];
     expect(await placesNow(MAS)).toBeUndefined();
     expect(calls).toHaveLength(0);
+  });
+
+  it('search text: current station names without the bracketed old name, plus the city when the name does not say it', () => {
+    const q = (code: string) => stationQuery(station(code)!);
+    expect(q('MAS')).toBe('MGR Chennai Central railway station');
+    expect(q('SBC')).toBe('KSR Bengaluru railway station');
+    expect(q('MDU')).toBe('MADURAI Junction railway station');
+    expect(q('NZM')).toBe('Hazrat Nizamuddin railway station, Delhi');
+    expect(q('YPR')).toBe('Yesvantpur Junction railway station, Bengaluru');
+    expect(q('KYQ')).toBe('KAMAKHYA railway station, Guwahati');
+    expect(q('RKMP')).toBe('Rani Kamlapati railway station, Bhopal');
+    expect(q('HBJ')).toBe('Rani Kamlapati railway station, Bhopal'); // old code
+    expect(q('CSTM')).toBe('Mumbai CSMT railway station');
+    expect(q('MAO')).toBe('Madgaon Junction railway station, Goa'); // Goa: a region, not one city for changes
+    expect(q('ERS')).toBe('Ernakulam Junction railway station'); // 'ernakulam' is one of Kochi's names
+    expect(q('DBG')).toBe('DARBHANGA Junction railway station'); // not in a city group
+    expect(stationQuery({ code: 'ZZLRN', name: 'LEARNED HALT' })).toBe('LEARNED HALT railway station');
+    expect(stationCity('ANVT')).toBe('Delhi');
+    expect(stationCity('DBG')).toBeUndefined();
+    expect(stationLabel('(odd)')).toBe('(odd)'); // never empty
   });
 
   it('toHits drops places without a name or a location', () => {

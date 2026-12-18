@@ -7,9 +7,10 @@
  *   (handlers/hotels.ts) and cached, so a request never waits for the slow public servers.
  * Partner slots (partnerId, commissionPct, bookUrl) are for hotel partners later; empty now. No payments here.
  */
+import { currentCode } from '@nama/engine';
 import { get, put } from './db';
 import { istYmd, StationInfo, stationAsync } from './rail';
-import { PlaceHit, placeIdsKnown, placesNow, placesOn, stationLabel, stationQuery } from './places';
+import { PlaceHit, placeIdsKnown, placesNow, placesOn, stationCity, stationLabel, stationQuery } from './places';
 
 const DAY = 86_400_000;
 export type HotelSource = 'google' | 'osm';
@@ -57,19 +58,24 @@ export function bookingLinks(text: string, night: number) {
     mmtUrl: `https://www.makemytrip.com/hotels/hotel-listing/?${q({ checkin: mmt(ci), checkout: mmt(co), searchText: text })}`,
   };
 }
-/** Links that work for any station with no key: Google Maps hotels near the station, Booking.com and MakeMyTrip for tonight. */
-export function stayLinks(stationName: string, night: number) {
-  const place = stationQuery(stationName);
+/**
+ * Links that work for any station with no key: Google Maps hotels near the station, Booking.com and MakeMyTrip for
+ * tonight. The station's current name, plus its city when the name does not say it ('Hazrat Nizamuddin ..., Delhi').
+ */
+export function stayLinks(s: { code: string; name: string }, night: number) {
+  const place = stationQuery(s);
   return { googleMapsUrl: mapsSearchUrl(`hotels near ${place}`), ...bookingLinks(place, night) };
 }
+/** A hotel is searched on booking sites by its name and the city ('Hotel X, Bengaluru'), else the station's name. */
+const hotelSearch = (hotel: string, s: StationInfo) => `${hotel}, ${stationCity(s.code) ?? stationLabel(s.name)}`;
 
 const PARTNER = { partnerId: null, commissionPct: null, bookUrl: null };
 
 export function osmHotel(h: RawHotel, s: StationInfo, night: number): Hotel {
   return {
     name: h.name, source: 'osm', distM: h.distM, walkMin: h.walkMin, lat: h.lat, lon: h.lon, kind: h.kind,
-    mapsUrl: mapsSearchUrl(`${h.name} near ${stationQuery(s.name)}`), directionsUrl: directionsUrl(s, h),
-    ...bookingLinks(`${h.name}, ${stationLabel(s.name)}`, night), ...PARTNER,
+    mapsUrl: mapsSearchUrl(`${h.name} near ${stationQuery(s)}`), directionsUrl: directionsUrl(s, h),
+    ...bookingLinks(hotelSearch(h.name, s), night), ...PARTNER,
   };
 }
 
@@ -78,16 +84,20 @@ export function googleHotel(p: PlaceHit, s: StationInfo, night: number): Hotel {
     name: p.name, source: 'google', rating: p.rating, ratingCount: p.ratingCount, priceLevel: p.priceLevel, openNow: p.openNow, phone: p.phone,
     distM: p.distM, walkMin: walkMin(p.distM),
     mapsUrl: p.mapsUri ?? mapsSearchUrl(p.name, p.placeId), directionsUrl: directionsUrl(s, { name: p.name, placeId: p.placeId }),
-    ...bookingLinks(`${p.name}, ${stationLabel(s.name)}`, night), ...PARTNER,
+    ...bookingLinks(hotelSearch(p.name, s), night), ...PARTNER,
   };
 }
 
-/** OpenStreetMap hotels from the cache (the hotels function fills it). undefined = not looked up yet. */
+/**
+ * OpenStreetMap hotels from the cache (the hotels function fills it). undefined = not looked up yet.
+ * Any station in India (rail.ts stationAsync: bundled, renamed, learned or looked up in RailKit); rows are kept under the
+ * current code, so CSTM and CSMT share one list.
+ */
 export async function hotelsCached(code: string, night: number): Promise<Hotel[] | undefined> {
-  const ck = await get<{ hotels: RawHotel[] }>(`HOTELS#${code}`, 'LIST');
   const s = await stationAsync(code);
-  if (!ck || !s) return s ? undefined : [];
-  return ck.hotels.map((h) => osmHotel(h, s, night));
+  if (!s) return [];
+  const ck = await get<{ hotels: RawHotel[] }>(`HOTELS#${s.code}`, 'LIST');
+  return ck ? ck.hotels.map((h) => osmHotel(h, s, night)) : undefined;
 }
 
 /**
@@ -95,19 +105,20 @@ export async function hotelsCached(code: string, night: number): Promise<Hotel[]
  * connection is no longer green) the Google place IDs too, when Google hotels are on and the IDs are not known yet.
  */
 export async function queueHotels(code: string, opts: { google?: boolean } = {}) {
-  if (!(await stationAsync(code))) return;
-  const osm = !(await get(`HOTELS#${code}`, 'LIST'));
-  const google = !!opts.google && placesOn() && !(await placeIdsKnown(code));
+  const s = await stationAsync(code);
+  if (!s) return;
+  const osm = !(await get(`HOTELS#${s.code}`, 'LIST'));
+  const google = !!opts.google && placesOn() && !(await placeIdsKnown(s.code));
   if (!osm && !google) return;
-  await put({ pk: 'HOTELQ', sk: code, ...(google ? { google: true } : {}), ttl: Math.floor(Date.now() / 1000) + 86400 });
+  await put({ pk: 'HOTELQ', sk: s.code, ...(google ? { google: true } : {}), ttl: Math.floor(Date.now() / 1000) + 86400 });
 }
 
 /** Hotels for the stay screen: Google when it answers within its budget, else OpenStreetMap; links always. */
 export async function stayFor(code: string, night: number, opts: { budgetMs?: number } = {}): Promise<StayHotels> {
   const s = await stationAsync(code);
-  const links = stayLinks(s?.name ?? code, night);
+  const links = stayLinks(s ?? { code: currentCode(code), name: currentCode(code) }, night);
   const hits = s ? await placesNow(s, opts.budgetMs) : undefined;
-  if (hits?.length) { await queueHotels(code); return { hotels: hits.map((h) => googleHotel(h, s!, night)), pending: false, attribution: 'google', ...links }; }
+  if (hits?.length) { await queueHotels(s!.code); return { hotels: hits.map((h) => googleHotel(h, s!, night)), pending: false, attribution: 'google', ...links }; }
   const osm = await hotelsCached(code, night);
   if (!osm) await queueHotels(code);
   return { hotels: osm ?? [], pending: !osm, attribution: 'osm', ...links };

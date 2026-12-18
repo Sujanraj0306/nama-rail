@@ -60,6 +60,18 @@ describe('hotels function (Photon first, then OpenStreetMap Overpass)', () => {
     expect(store.has('HOTELQ|DBG')).toBe(false);
   });
 
+  it('a station queued under its old code (CSTM): looked up at its current position, list kept under the current code (CSMT)', async () => {
+    store.set('HOTELQ|CSTM', { pk: 'HOTELQ', sk: 'CSTM' });
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => { urls.push(url); return ok({ features: [feature('Test CSMT Hotel', 18.941, 72.836)] }); }) as any;
+    await handler();
+    expect(urls[0]).toContain('lat=18.94');
+    expect(log.mock.calls.map((c) => c[0])).toEqual(['hotels CSMT photon 200 1']);
+    expect(store.get('HOTELS#CSMT|LIST').hotels.map((h: any) => h.name)).toEqual(['Test CSMT Hotel']);
+    expect(store.has('HOTELS#CSTM|LIST')).toBe(false);
+    expect(store.has('HOTELQ|CSTM')).toBe(false);
+  });
+
   it('a connection turned amber, with a Google key: place IDs prefetched (IDs only), then OpenStreetMap; a cached list is not fetched again', async () => {
     process.env.GOOGLE_MAPS_KEY = 'test-key-hotelsfn';
     await queueHotels('MAS', { google: true });

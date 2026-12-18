@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./db', () => import('./testing/memdb'));
-// RailKit answers only the station lookup, with the recorded response for SMVB (a station newer than the bundled list).
+// RailKit answers only the station lookup. SMVB (newer than the 2016 list) is now bundled with the coordinates of its
+// recorded answer; ZZRK is a made-up code in the same answer shape, for a station known only through RailKit.
 vi.mock('./railkit', async () => {
   const smvb = (await import('./fixtures/railkit/india/stationbycode-smvb.json')).default;
-  return { call: async (fn: string, args: string[]) => (fn === 'stationByCode' && args[0] === 'SMVB' ? { ok: true, at: 1, cached: false, data: smvb.data } : null) };
+  const answers: Record<string, unknown> = { SMVB: smvb.data, ZZRK: { code: 'ZZRK', name: 'TEST RAILKIT HALT', lat: 11.25, lon: 77.5 } };
+  return { call: async (fn: string, args: string[]) => (fn === 'stationByCode' && answers[args[0]] ? { ok: true, at: 1, cached: false, data: answers[args[0]] } : null) };
 });
 import { store } from './testing/memdb';
 import { queueHotels, stayFor } from './stay';
@@ -43,13 +45,13 @@ describe('stay the night: any station in India', () => {
     const mas = await stayFor('MAS', NIGHT);
     expect(mas).toEqual({
       hotels: [], pending: true, attribution: 'osm',
-      googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=hotels+near+CHENNAI+CENTRAL+railway+station',
-      bookingUrl: 'https://www.booking.com/searchresults.html?ss=CHENNAI+CENTRAL+railway+station&checkin=2026-12-18&checkout=2026-12-19&group_adults=1',
-      mmtUrl: 'https://www.makemytrip.com/hotels/hotel-listing/?checkin=12182026&checkout=12192026&searchText=CHENNAI+CENTRAL+railway+station',
+      googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=hotels+near+MGR+Chennai+Central+railway+station',
+      bookingUrl: 'https://www.booking.com/searchresults.html?ss=MGR+Chennai+Central+railway+station&checkin=2026-12-18&checkout=2026-12-19&group_adults=1',
+      mmtUrl: 'https://www.makemytrip.com/hotels/hotel-listing/?checkin=12182026&checkout=12192026&searchText=MGR+Chennai+Central+railway+station',
     });
     expect(store.has('HOTELQ|MAS')).toBe(true);
     expect((await stayFor('MDU', NIGHT)).googleMapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=hotels+near+MADURAI+Junction+railway+station');
-    expect((await stayFor('SBC', NIGHT)).googleMapsUrl).toContain('query=hotels+near+BANGALORE+CITY+Junction+railway+station');
+    expect((await stayFor('SBC', NIGHT)).googleMapsUrl).toContain('query=hotels+near+KSR+Bengaluru+railway+station');
     expect(urls).toEqual([]); // no Google call without a key, and OpenStreetMap only in the background
   });
 
@@ -60,10 +62,10 @@ describe('stay the night: any station in India', () => {
     expect(r.attribution).toBe('osm');
     const h = r.hotels[0];
     expect(h).toMatchObject({ name: 'Test OSM Hotel', source: 'osm', distM: 230, walkMin: 3, lat: 12.979, lon: 77.57 });
-    expect(h.mapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=Test+OSM+Hotel+near+BANGALORE+CITY+Junction+railway+station');
+    expect(h.mapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=Test+OSM+Hotel+near+KSR+Bengaluru+railway+station');
     expect(h.directionsUrl).toBe('https://www.google.com/maps/dir/?api=1&origin=12.9776%2C77.5681&destination=12.979%2C77.57&travelmode=walking');
-    expect(h.bookingUrl).toBe('https://www.booking.com/searchresults.html?ss=Test+OSM+Hotel%2C+BANGALORE+CITY+Junction&checkin=2026-12-18&checkout=2026-12-19&group_adults=1');
-    expect(h.mmtUrl).toContain('checkin=12182026&checkout=12192026&searchText=Test+OSM+Hotel%2C+BANGALORE+CITY+Junction');
+    expect(h.bookingUrl).toBe('https://www.booking.com/searchresults.html?ss=Test+OSM+Hotel%2C+Bengaluru&checkin=2026-12-18&checkout=2026-12-19&group_adults=1');
+    expect(h.mmtUrl).toContain('checkin=12182026&checkout=12192026&searchText=Test+OSM+Hotel%2C+Bengaluru');
     expect(h).toHaveProperty('partnerId', null);
     expect(h).toHaveProperty('commissionPct', null);
     expect(h).toHaveProperty('bookUrl', null);
@@ -76,7 +78,7 @@ describe('stay the night: any station in India', () => {
     expect(urls).toEqual([NEARBY_URL]);
     expect(r.attribution).toBe('google');
     expect(r.pending).toBe(false);
-    expect(r.googleMapsUrl).toContain('hotels+near+BANGALORE+CITY');
+    expect(r.googleMapsUrl).toContain('hotels+near+KSR+Bengaluru');
     expect(r.hotels.map((h) => h.name)).toEqual(['Test Residency', 'Test Lodge Majestic']);
     const [a, b] = r.hotels;
     expect(a).toMatchObject({ source: 'google', rating: 3.6, ratingCount: 912, priceLevel: 1, phone: '080 2222 0000', mapsUrl: 'https://maps.google.com/?cid=42', partnerId: null, commissionPct: null, bookUrl: null });
@@ -84,7 +86,7 @@ describe('stay the night: any station in India', () => {
     expect(a).not.toHaveProperty('lat');
     expect(a).not.toHaveProperty('lon');
     expect(a.directionsUrl).toBe('https://www.google.com/maps/dir/?api=1&origin=12.9776%2C77.5681&destination=Test+Residency&destination_place_id=g-res&travelmode=walking');
-    expect(a.bookingUrl).toContain('ss=Test+Residency%2C+BANGALORE+CITY+Junction&checkin=2026-12-18');
+    expect(a.bookingUrl).toContain('ss=Test+Residency%2C+Bengaluru&checkin=2026-12-18');
     expect(b).toMatchObject({ openNow: true, rating: 4 });
     expect(b.mapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=Test+Lodge+Majestic&query_place_id=g-lodge');
     expect(JSON.stringify(r)).not.toContain(KEY);
@@ -120,10 +122,15 @@ describe('stay the night: any station in India', () => {
     expect(r.googleMapsUrl).toContain('MADURAI+Junction'); // the links still work
   });
 
-  it('a station only known through RailKit (SMVB) or learned before (DynamoDB row): links and Google list both work', async () => {
-    expect(station('SMVB')).toBeUndefined();
+  it('a station only known through RailKit, a new one bundled from RailKit (SMVB) or learned before (DynamoDB row): links and Google list both work', async () => {
+    expect(station('ZZRK')).toBeUndefined();
+    const rk = await stayFor('ZZRK', NIGHT);
+    expect(rk.googleMapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=hotels+near+TEST+RAILKIT+HALT+railway+station');
+    expect(store.has('HOTELQ|ZZRK')).toBe(true);
+
+    expect(station('SMVB')).toMatchObject({ lat: 12.998794, lon: 77.64315 }); // RailKit's coordinates, bundled
     const noKey = await stayFor('SMVB', NIGHT);
-    expect(noKey.googleMapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=hotels+near+SMVT+BENGALURU+railway+station');
+    expect(noKey.googleMapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=hotels+near+SMVT+Bengaluru+railway+station');
     expect(store.has('HOTELQ|SMVB')).toBe(true);
 
     process.env.GOOGLE_MAPS_KEY = KEY;
@@ -140,6 +147,20 @@ describe('stay the night: any station in India', () => {
     const l = await stayFor('ZZLRN', NIGHT);
     expect(l.hotels[0].directionsUrl).toContain('origin=10.5%2C76.2');
     expect(l.googleMapsUrl).toContain('LEARNED+HALT+railway+station');
+  });
+
+  it('old codes and city names: CSTM is Mumbai CSMT (one cached list, one queue row); a station whose name lacks its city gets it', async () => {
+    const old = await stayFor('CSTM', NIGHT);
+    expect(old.googleMapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=hotels+near+Mumbai+CSMT+railway+station');
+    expect(store.has('HOTELQ|CSMT')).toBe(true);
+    expect(store.has('HOTELQ|CSTM')).toBe(false);
+    osmRow('CSMT', [{ name: 'Test CSMT Hotel', lat: 18.941, lon: 72.836, kind: 'hotel', distM: 150, walkMin: 2 }]);
+    const r = await stayFor('CSTM', NIGHT);
+    expect(r).toMatchObject({ pending: false, hotels: [{ name: 'Test CSMT Hotel', source: 'osm' }] });
+    expect(r.hotels[0].bookingUrl).toContain('ss=Test+CSMT+Hotel%2C+Mumbai&');
+    expect((await stayFor('NZM', NIGHT)).googleMapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=hotels+near+Hazrat+Nizamuddin+railway+station%2C+Delhi');
+    expect((await stayFor('HBJ', NIGHT)).bookingUrl).toContain('ss=Rani+Kamlapati+railway+station%2C+Bhopal&');
+    expect(store.has('HOTELQ|RKMP')).toBe(true);
   });
 
   it('unknown station code: links only, nothing queued, no crash', async () => {
