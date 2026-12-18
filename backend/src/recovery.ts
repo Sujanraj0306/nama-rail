@@ -1,48 +1,22 @@
 import { ConnectionResult, defaultTransfer, Trip } from '@nama/engine';
 import { availability, fare, istYmd, station, stationAsync, TrainOption, trainsBetweenResult, TripLeg, within } from './rail';
 import { summarise } from './llm';
-import { get, put } from './db';
+import { Hotel, HotelSource, stayFor } from './stay';
+// Hotels moved to stay.ts; re-exported for the modules that import them from here.
+export { distM, hotelsCached, queueHotels } from './stay';
+export type { Hotel, RawHotel } from './stay';
 
 const M = 60_000, DAY = 86_400_000;
-export interface Hotel { name: string; lat: number; lon: number; distM: number; walkMin: number; kind: string; bookingUrl: string; mmtUrl: string }
 export interface Recovery {
   at: string; atName: string; sample: boolean;
   onward: TrainOption[]; back: TrainOption[];
   /** when the train list was fetched; note says when nothing is available or the source is down */
   checkedAt: number; note?: string;
   todayRule: string; tatkal: string;
-  stay: { retiringRoomUrl: string; hotels: Hotel[]; hotelsPending: boolean; night: number; note: string };
+  /** retiring room first; hotels from Google Maps or OpenStreetMap (attribution); station-level map and booking links always */
+  stay: { retiringRoomUrl: string; hotels: Hotel[]; hotelsPending: boolean; night: number; note: string; attribution: HotelSource; googleMapsUrl: string; bookingUrl: string; mmtUrl: string };
   refund: { deadline?: number; linkedNeeded: boolean; steps: string[]; url: string };
   summary?: string;
-}
-
-export function distM(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
-  const R = 6371000, r = Math.PI / 180;
-  const s = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(s));
-}
-
-export type RawHotel = { name: string; lat: number; lon: number; kind: string; distM: number; walkMin: number };
-
-/**
- * Hotels within 1.2 km of a station from OpenStreetMap. The lookup can take 30 s, longer than an API request may run,
- * so requests only read the cache and queue the station; the hotels function (handlers/hotels.ts) does the fetching.
- */
-export async function hotelsCached(code: string, night: number): Promise<Hotel[] | undefined> {
-  const ck = await get<{ hotels: RawHotel[] }>(`HOTELS#${code}`, 'LIST');
-  const s = await stationAsync(code);
-  if (!ck || !s) return s ? undefined : [];
-  const ci = istYmd(night), co = istYmd(night + DAY);
-  return ck.hotels.map((h) => {
-    const qn = encodeURIComponent(`${h.name}, ${s.name}`);
-    return { ...h, bookingUrl: `https://www.booking.com/searchresults.html?ss=${qn}&checkin=${ci}&checkout=${co}&group_adults=1`, mmtUrl: `https://www.makemytrip.com/hotels/hotel-listing/?checkin=${ci.replace(/-/g, '').slice(4)}${ci.slice(0, 4)}&checkout=${co.replace(/-/g, '').slice(4)}${co.slice(0, 4)}&searchText=${qn}` };
-  });
-}
-
-/** Ask the hotels function to look up hotels for this station, unless we already have them. */
-export async function queueHotels(code: string) {
-  if (!(await stationAsync(code)) || (await get(`HOTELS#${code}`, 'LIST'))) return;
-  await put({ pk: 'HOTELQ', sk: code, ttl: Math.floor(Date.now() / 1000) + 86400 });
 }
 
 /** Demo only, labelled: the demo trains do not exist, so neither do their onward trains. */
@@ -99,17 +73,17 @@ export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boo
   const legs = trip.legs as TripLeg[];
   const st = await stationAsync(c.at);
   const day = c.expectedArr;
-  const live = sample
+  // Hotels (Google answers within 4 s, else the cached OpenStreetMap list) are looked up while the trains are searched.
+  const [live, hotels] = await Promise.all([sample
     ? { onward: sampleTrains(c.at, legs[legs.length - 1].to, c.expectedArr), back: sampleTrains(c.at, legs[0].from, c.expectedArr + 2 * 60 * M).slice(0, 2), note: undefined, checkedAt: Date.now() }
-    : await realOptions(c, legs);
-  const hotels = await hotelsCached(c.at, day);
-  if (!hotels) await queueHotels(c.at);
+    : realOptions(c, legs), stayFor(c.at, day)]);
+  const { hotels: list, pending, attribution, ...links } = hotels;
   const rec: Recovery = {
     at: c.at, atName: st?.name ?? c.at, sample,
     ...live,
     todayRule: 'Same-day seats are sold as Current Booking after the chart is prepared, until about 30 minutes before departure.',
     tatkal: 'Tatkal opens one day before the journey date (AC 10:00 AM, non-AC 11:00 AM). Set a reminder for tomorrow’s trains.',
-    stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: hotels ?? [], hotelsPending: !hotels, night: day, note: 'Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel list from OpenStreetMap; prices on the booking site.' },
+    stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: list, hotelsPending: pending, night: day, attribution, ...links, note: `Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel data from ${attribution === 'google' ? 'Google Maps' : 'OpenStreetMap'}; prices on the booking site.` },
     refund: { deadline: c.expectedArr + 3 * 60 * M, linkedNeeded: true, url: 'https://www.irctc.co.in/nget/txn/tdr', steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${legs[c.index + 1].trainNo}`, 'Reason: “Missing the connecting train due to late running of first train”'] },
   };
   rec.summary = await summarise(c, rec);

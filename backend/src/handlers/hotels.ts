@@ -1,11 +1,14 @@
 /**
  * Hotels near change stations from OpenStreetMap: Photon search first (fast, reliable), then Overpass mirrors. A lookup can take 30 s or more and the
  * public servers are often busy, so this runs as its own function (every 2 minutes, 120 s timeout). Requests and the
- * tick only read the cache and queue stations (recovery.ts: hotelsCached, queueHotels).
+ * tick only read the cache and queue stations (stay.ts: hotelsCached, queueHotels).
+ * Stations queued with `google` (a connection is no longer green) also get their Google place IDs prefetched (places.ts;
+ * IDs only, as Google's terms allow), when GOOGLE_MAPS_KEY is set.
  */
-import { del, put, query } from '../db';
+import { del, get, put, query } from '../db';
 import { stationAsync } from '../rail';
-import { distM, RawHotel } from '../recovery';
+import { distM, RawHotel } from '../stay';
+import { prefetchPlaceIds } from '../places';
 
 export const MIRRORS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 export const PHOTON = 'https://photon.komoot.io/api/';
@@ -40,9 +43,11 @@ const RUN_MS = 100_000; // under the 120 s timeout, and short enough that runs 2
 
 /** Look up queued stations, trying each mirror in order, until the deadline. One log line per attempt. */
 export async function fetchQueuedHotels(deadline: number) {
-  for (const row of await query<{ sk: string }>('HOTELQ')) {
+  for (const row of await query<{ sk: string; google?: boolean }>('HOTELQ')) {
     if (Date.now() > deadline) return;
     const s = await stationAsync(row.sk);
+    if (s && row.google) await prefetchPlaceIds(s, deadline);
+    if (s && (await get(`HOTELS#${row.sk}`, 'LIST'))) { await del('HOTELQ', row.sk); continue; } // OpenStreetMap list already cached
     let list: RawHotel[] | undefined;
     // Photon first; when it finds nothing nearby (or fails), ask Overpass, which has the complete map.
     const fromPhoton = s ? await photon(row.sk, s, deadline - Date.now()) : undefined;

@@ -2,7 +2,8 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda
 import { maskPnr, statusLine } from '@nama/engine';
 import { get, put, query, ttl } from '../db';
 import { getAppUrl, learnAppUrl, notify, vapid } from '../notify';
-import { buildRecovery, hotelsCached, queueHotels } from '../recovery';
+import { buildRecovery } from '../recovery';
+import { stayFor } from '../stay';
 import { addLegs, createTrip, evaluate, load, mergeTrips, removeLeg, splitTrip, startTracking, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
 import { parseIncoming, sendText } from '../whatsapp';
@@ -151,9 +152,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     }
     if (seg[0] === 'hotels' && seg[1]) {
       const code = seg[1].toUpperCase().slice(0, 6), night = Number(e.queryStringParameters?.night) || Date.now();
-      const hotels = await hotelsCached(code, night);
-      if (!hotels) await queueHotels(code);
-      return json(200, { hotels: hotels ?? [], pending: !hotels });
+      return json(200, await stayFor(code, night)); // { hotels, pending, attribution, googleMapsUrl, bookingUrl, mmtUrl }
     }
     if (seg[0] === 'trains' && seg[1] && seg[2] === 'record') {
       const [rows, reviews] = await Promise.all([query<any>(`RECORD#${seg[1]}`, undefined, { desc: true, limit: 30 }), query<any>(`REVIEW#${seg[1]}`, undefined, { limit: 200 })]);
