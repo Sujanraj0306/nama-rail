@@ -20,60 +20,65 @@ Nama Rail (working name was "Fog Mode"): an installable web app (PWA) that follo
 
 ## Code map
 ```
-packages/engine   risk engine (risk.ts), alerts hysteresis (alerts.ts), monitor/tick (monitor.ts), GPS route matching (geo.ts),
-                  shared position (crowd.ts), PNR extraction (pnr.ts), WhatsApp/status text (reply.ts), stations.json (datameet, CC0)
-packages/sim      trip simulator: 14 scenarios on a fake clock (npm run sim)
-backend/src       handlers/api.ts (all routes), handlers/tick.ts (every minute), trips.ts, rail.ts (RapidAPI provider, fail-soft),
-                  recovery.ts, llm.ts (anthropic | bedrock | off), notify.ts (web push, VAPID keys auto-generated and stored in the table),
-                  whatsapp.ts (Meta Cloud API v25), db.ts (DynamoDB single table; LOCAL_DB=1 = in memory), demo.ts,
-                  server.ts (one Node server = API + web + tick; CREATE_TABLE=1 creates the table for simulators)
-apps/web          React + Vite PWA, MapLibre + OpenFreeMap, offline.ts, sw.ts (push, tile cache), i18n.ts (en/hi)
-e2e/flow.py       11-step UI test (Playwright for Python) against a running server
-template.yaml     SAM: Lambda (api, tick) + HTTP API + DynamoDB + S3 + CloudFront  ← preferred on a healthy account
-template-ec2.yaml EC2 + DynamoDB + CloudFront (written because Lambda was blocked)
-scripts/          deploy-cloudshell.sh (SAM deploy, uses ap-south-1), ec2-user-data.sh, feasibility.mjs, local-sim.sh (moto), create-table.mjs
-docker-compose.yml + Dockerfile   LocalStack (simulated AWS) + server
-.github/workflows ci.yml (test → sim → build → publish 'deploy' branch → deploy job gated by a DEPLOY_AWS file), feasibility.yml, aws-probe.yml
+packages/engine   risk.ts (change levels; defaultTransfer: 30/15 min, cross-town per city, different cities = impossible),
+                  cities.ts (42 city groups + 12 km rule), alerts.ts (hysteresis), monitor.ts, arrival.ts ("station coming" 20/10 min),
+                  group.ts (tickets -> trips), geo.ts, crowd.ts, pnr.ts, reply.ts; data/: stations.json (datameet, CC0),
+                  station-overrides.json (current codes, old codes as aliases), junctions.json (busy stations, all zones)
+packages/sim      trip simulator: 24 scenarios (1-19 north + demo, 20-24 south/west/north-east) (npm run sim)
+backend/src       handlers/api.ts (all routes), tick.ts (every minute: live status for tracking trips, alerts, arrivals),
+                  hotels.ts (every 2 min: OSM hotels, Google place IDs, web search), authTriggers.ts (Cognito custom auth)
+                  railkit.ts (RailKit SDK wrapper: cache, monthly/daily budget, per-address shares), rail.ts (stations incl. learned
+                  ones, PNR, schedule, live, trains between, fare, seats), timetable.ts (2016 datameet timetable, fallback + change places),
+                  search.ts (direct + one-change, city-wide), trips.ts, recovery.ts, stay.ts + places.ts + websearch.ts (hotels:
+                  Google Places if key, OSM/Photon, Tavily "rooms online" cards), auth.ts + accounts.ts (phone login via WhatsApp,
+                  Cognito tokens), bot.ts + whatsapp.ts (WhatsApp menu/intents/alerts, signed webhook), notify.ts, limits.ts, llm.ts
+backend/data      timetable2016.json (compact datameet timetable, CC0)
+apps/web          React + Vite PWA: Home (search, add tickets, my trips), Live, Recovery (stay cards), Login, Privacy, session.ts
+e2e/flow.py       36-step UI test (Playwright for Python) against a running server
+template.yaml     SAM: Lambdas (api, tick, hotels, auth trigger) + HTTP API + DynamoDB + Cognito + EventBridge Scheduler;
+                  UseCdn=false serves the app from API Gateway (CloudFront needs a verified account)
+scripts/          coverage-check.mjs (20 city pairs through /api/search), railkit-probe.mjs / search-probe.mjs (run in GitHub
+                  Actions with the secrets), build-timetable.mjs, build-junctions.mjs, feasibility.mjs
+docs/BUILD-CONTRACT.md  API shapes and rules for all units (read before changing the API)
+.github/workflows ci.yml (test, sim, build:lambda, publish 'deploy' branch, SAM deploy to ap-southeast-2 when DEPLOY_AWS exists)
 ```
 
 ## Commands
 ```bash
 npm ci
-npx vitest run                 # 20 tests (engine incl. property tests, API with in-memory DB)
-npm run sim                    # 14 scenarios, must all PASS
-npm run build:api && npm run build:web
-LOCAL_DB=1 DEMO_SPEED=600 LLM_PROVIDER=off npx tsx backend/src/local.ts   # quick local run on :3001
-python3 e2e/flow.py            # needs the server running on :3001
-bash scripts/local-sim.sh      # simulated AWS with moto
+npx tsc -p packages/engine/tsconfig.json && npx tsc -p backend/tsconfig.json && npx tsc -p apps/web/tsconfig.json
+npx vitest run                 # ~400 tests
+npm run sim                    # 24 scenarios, must all pass
+npm run build:lambda           # api/tick/hotels/authTriggers bundles + web, web copied into the api function
+LOCAL_DB=1 DEMO_SPEED=600 LLM_PROVIDER=off npx tsx backend/src/local.ts   # local run on :3001 (no keys needed)
+python3 e2e/flow.py            # needs the server running; BASE=http://localhost:<port> to change
+BASE=<app url> node scripts/coverage-check.mjs   # live check, about 150 RailKit calls at most
 ```
-Rule: after any change run tsc (engine, backend, web), vitest, sim, and e2e before pushing.
+Rule: after any change run tsc (engine, backend, web), vitest, sim, and e2e before pushing. Pushing main deploys.
 
-## Status at handoff (18 Dec, 07:10 IST)
-- Repo: https://github.com/Sujanraj0306/nama-rail (public). CI green. `deploy` branch = ready-built bundle (server/index.mjs + web/).
-- Original AWS account 379454270135 ("New Project", Free plan, under org 653865282535) is **blocked by AWS**
-  ("This account is currently blocked and not recognized as a valid account"). Lambda, EC2, Amplify refused. Support case 179755760400408 open.
-  Do not spend more time on that account.
-- **Plan now: deploy to a friend's healthy AWS account.**
-- Feasibility (from GitHub Actions): OpenStreetMap hotels PASS (slow ~30 s, now cached per station/day), OpenFreeMap tiles PASS,
-  Anthropic API PASS, Bedrock lists Claude models. Train API (RapidAPI) not tested: no key yet. Hotel prices: no open API, use links.
+## Status (19 Dec 2026, 01:00 IST)
+- Live: https://lu58qruhgf.execute-api.ap-southeast-2.amazonaws.com on Agilaa's AWS account 829075844143, Sydney only
+  (the Free-plan project allows only ap-southeast-2). CloudFront refused until AWS verifies that account. Budget alert $25.
+- Accounts 379454270135 (Sujanraj) and Sujitha's are on hold/closed by AWS fraud review; documents re-uploaded, case
+  179760698700265 open. Do not deploy there.
+- GitHub secrets: AWS_ACCESS_KEY_ID/SECRET (Agilaa's IAM user nama-rail-deploy), ANTHROPIC_API_KEY, RAPIDAPI_KEY (RailKit),
+  WA_TOKEN, WA_APP_SECRET, SEARCH_API_KEY (Tavily). Not set: GOOGLE_MAPS_KEY (optional), WA_TEMPLATE.
+- RailKit: SDK only (REST not on the plan). The current key is on the 50-call free plan and is used up for this month, so
+  live search/fares fall back to the 2016 timetable with a note until the plan is upgraded.
+- Bedrock: "Operation not allowed" in this account (model access not granted); LLM runs on the Anthropic API.
+- WhatsApp: webhook verified and signed; Meta app not yet published (needs the /privacy URL in app settings), so real
+  phone messages do not arrive yet. Test number can message only 5 allowlisted numbers.
+- Commits: author Sujanraj <170791046+Sujanraj0306@users.noreply.github.com> (repo-local git config); no Co-Authored-By lines.
 
 ## Next steps (in order)
-1. **Deploy to the friend's account.** With their IAM keys configured locally (`aws configure`, region `ap-south-1`):
-   - Preferred: serverless SAM. `sam build` is not needed (we bundle with esbuild): run `npm run build:api && npm run build:web`, then the
-     `sam deploy` + `s3 sync` + CloudFront invalidation steps from `scripts/deploy-cloudshell.sh` (that script runs end to end; VAPID/SSM part is optional now
-     because the app generates push keys itself).
-   - Then update `.github/workflows/ci.yml` deploy job to SAM in ap-south-1 (the job currently targets the EC2 template in ap-southeast-2), set GitHub
-     secrets `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` to the friend's IAM user, add the `DEPLOY_AWS` file, push, confirm the smoke test.
-   - Set an AWS Budgets alert ($25) on the friend's account.
-2. Run `scripts/feasibility.mjs` against the live account; report the table.
-3. WhatsApp: Meta app "Nama Rail" (app 1939718933701592), test number +15556465795, phone ID 1590480854138212, WABA 1737884534537764.
-   Needs `WA_TOKEN` (system-user token) as a secret/env. Webhook = `<app url>/api/whatsapp`, verify token `nama-rail-verify`, subscribe to `messages`.
-   Test number can only message 5 allowlisted numbers. Business-initiated alerts need an approved template (`WA_TEMPLATE`).
-4. `RAPIDAPI_KEY` for real PNRs (an Indian Railways API on RapidAPI; endpoint paths in backend/src/rail.ts may need adjusting to the chosen API —
-   check with scripts/feasibility.mjs first).
-5. Strands Agents for the recovery agent is a nice "Built on AWS" point (Python); currently llm.ts calls Claude directly. Optional.
-6. Writeup + 3-minute video script (scenario: Ankit, Delhi → Lucknow → Darbhanga, fog midway; show AWS console). Video in the team's own voice.
-7. After the event: rotate the AWS keys and both Anthropic keys that were pasted into chat.
+1. Upgrade RailKit to a paid plan (Pro 5,000 or Advance 10,000 calls/month) and put that account's key in RAPIDAPI_KEY;
+   set RailkitMonthlyLimit to match. Then run scripts/coverage-check.mjs against the live URL and check real PNR/fare/seat parsing.
+2. Meta: add <app url>/privacy as the Privacy Policy URL, publish the app; submit the alert template (WA_TEMPLATE).
+3. Testers (Sujitha, Agilaa) follow the steps in Notion; their fixes come on branches fix/<name>-<topic>, merged by the agent after checks.
+4. Optional: Bedrock model access in ap-southeast-2 (then LlmProvider=bedrock), GOOGLE_MAPS_KEY for Google hotel lists,
+   CloudFront once AWS verifies the account (vars.USE_CDN=true).
+5. Writeup + 3-minute video (team's own voice; show the AWS console: Lambda, DynamoDB, Cognito, CloudWatch dashboard).
+6. After the event: rotate every key pasted into chat (AWS, Anthropic, WhatsApp app secret, RailKit, Tavily).
 
 ## Rules for the agent
 - Never write secrets into the repo or logs. Secrets go in GitHub Actions secrets or the server's env file.
