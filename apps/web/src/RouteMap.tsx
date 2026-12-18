@@ -70,7 +70,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     const mk = (html: string, ll: [number, number], title?: string) => { const d = document.createElement('div'); d.innerHTML = html; d.title = title ?? ''; markers.current.push(new maplibregl.Marker({ element: d }).setLngLat(ll).addTo(m)); };
     for (const l of legs) for (const s of l.stops ?? []) if (s === l.stops![0] || s === l.stops![l.stops!.length - 1]) mk(`<div class="mk-stop"></div>`, [s.lon, s.lat], s.name);
     for (const j of junctions) { const s = legs.flatMap((l) => l.stops ?? []).find((x) => x.code === j.code); if (s) mk(`<div class="mk-junction" style="background:${j.color}"></div>`, [s.lon, s.lat], s.name); }
-    for (const p of pins ?? []) mk(`<a class="mk-pin" style="background:${p.color}" ${p.href ? `href="${p.href}" target="_blank" rel="noopener"` : ''}>${p.label}</a>`, [p.lon, p.lat]);
+    for (const p of pins ?? []) mk(`<a class="mk-pin" style="background:${p.color}" ${p.href ? `href="${p.href}" target="_blank" rel="noopener noreferrer"` : ''}>${p.label}</a>`, [p.lon, p.lat]);
     const leg = legs.find((l) => l.id === runningLegId);
     const pt = leg && trainPoint(leg, now, progress);
     if (pt) mk(`<div class="mk-train ${estimated ? 'est' : ''}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a2 2 0 0 1 2 2v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2zM4 11h16M8 21l2-3M16 21l-2-3"/></svg></div>`, pt, 'Train');

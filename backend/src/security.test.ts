@@ -96,6 +96,22 @@ describe('a trip of an account', () => {
     expect((await load(a))!.legs).toHaveLength(1);
     expect((await load(b))).toBeTruthy();
   });
+
+  it('removing a middle train that would leave two cities apart is refused (split the trip instead); the last one can go', async () => {
+    sched['15000'] = (d) => ({ source: 'railkit', runDate: d, stops: [stop('DBG', 26.16, 85.91, d, undefined, '23:30'), stop('SPJ', 25.86, 85.78, addDays(d, 1), '01:00', undefined)] });
+    try {
+      const t = (await call('POST', '/trips', { trains: [...TWO, { trainNo: '15000', date: D1, from: 'DBG', to: 'SPJ' }] })).body.token;
+      expect((await load(t))!.legs.map((l) => l.trainNo)).toEqual(['12554', '15211', '15000']);
+      const mid = (await load(t))!.legs[1].id;
+      const r = await call('DELETE', `/trips/${t}/legs/${mid}`);
+      expect(r.status).toBe(400);
+      expect(r.body).toMatchObject({ code: 'not-connected' });
+      expect(r.body.error).toMatch(/12554.*15000/);
+      expect((await load(t))!.legs).toHaveLength(3); // untouched
+      expect((await call('DELETE', `/trips/${t}/legs/${(await load(t))!.legs[2].id}`)).status).toBe(200);
+      expect((await load(t))!.legs.map((l) => l.trainNo)).toEqual(['12554', '15211']);
+    } finally { delete sched['15000']; }
+  });
 });
 
 describe('WhatsApp', () => {

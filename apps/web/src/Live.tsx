@@ -174,7 +174,8 @@ function RiskLines({ conns, legs, token, t, lang, family }: { conns: ConnectionR
       {conns.map((c, i) => {
         const name = pretty(legs[c.index]?.toName, c.at);
         // train 1 ends in one city and train 2 starts in another: 'Not possible' with the engine's reason, never a margin
-        const line = impossibleChange(c) ? { head: (lang === 'hi' ? `${name} पर ट्रेन बदलें` : `Change at ${name}`), level: t.notPossible, detail: t.diffCities, text: `${name}: ${t.diffCities}` }
+        const impossible = impossibleChange(c);
+        const line = impossible ? { head: (lang === 'hi' ? `${name} पर ट्रेन बदलें` : `Change at ${name}`), level: t.notPossible, detail: t.diffCities, text: `${name}: ${t.diffCities}` }
           : riskLine(c, name, LEVEL_UI[c.level][lang], (x) => time(x, lang), lang);
         const isOpen = open === i;
         return (
@@ -186,9 +187,10 @@ function RiskLines({ conns, legs, token, t, lang, family }: { conns: ConnectionR
             {isOpen && (
               <div className="risk-body">
                 <p>{c.reason}</p>
+                {/* a change between two cities: only the engine's reason, no level line and no time to spare */}
                 {/* 'You will make your connection' only when there is a reading (or a later level) behind it */}
-                {(c.level !== 'green' || legs[c.index]?.delayMin !== undefined) && <p className="strong">{lang === 'hi' ? LEVEL_UI[c.level].hiLine : LEVEL_UI[c.level].enLine}</p>}
-                <div className="metric"><b>{mins(Math.abs(c.marginMin), lang)}</b>{c.marginMin >= 0 ? t.spare : t.short}</div>
+                {!impossible && (c.level !== 'green' || legs[c.index]?.delayMin !== undefined) && <p className="strong">{lang === 'hi' ? LEVEL_UI[c.level].hiLine : LEVEL_UI[c.level].enLine}</p>}
+                {!impossible && <div className="metric"><b>{mins(Math.abs(c.marginMin), lang)}</b>{c.marginMin >= 0 ? t.spare : t.short}</div>}
                 {!family && conns.length > 1 && c.level !== 'green' && <button className="link" onClick={() => navigate(`/t/${token}/recovery?i=${i}`)}>{t.optionsAt(name)}<Icon name="arrow" size={16} /></button>}
               </div>
             )}
@@ -308,7 +310,7 @@ function WhatsAppButton({ code, t }: { code: string; t: Dict }) {
   const [num, setNum] = useState('');
   useEffect(() => { api.config().then((c) => setNum(c.whatsapp)).catch(() => {}); }, []);
   if (!num) return null;
-  return <a className="btn tile wa" href={`https://wa.me/${num.replace(/\D/g, '')}?text=${encodeURIComponent(code)}`} target="_blank" rel="noopener"><span className="ib"><Icon name="message" /></span>{t.whatsapp}</a>;
+  return <a className="btn tile wa" href={`https://wa.me/${num.replace(/\D/g, '')}?text=${encodeURIComponent(code)}`} target="_blank" rel="noopener noreferrer"><span className="ib"><Icon name="message" /></span>{t.whatsapp}</a>;
 }
 
 function Review({ view, t }: { view: TripView; t: Dict }) {

@@ -9,5 +9,6 @@ export function webFile(dir: string, pathname: string) {
   let f = join(dir, pathname.replace(/\.\.+/g, ''));
   if (!f.startsWith(dir) || !existsSync(f) || !extname(f)) f = join(dir, 'index.html');
   const ext = extname(f);
-  return { body: readFileSync(f), headers: { 'content-type': TYPES[ext] ?? 'application/octet-stream', 'cache-control': ext === '.html' || f.endsWith('sw.js') ? 'no-cache' : 'public, max-age=31536000, immutable' } };
+  // trip pages carry the trip's full-access token in their URL (/t/<token>): no browser may send it on in a Referer
+  return { body: readFileSync(f), headers: { 'content-type': TYPES[ext] ?? 'application/octet-stream', 'cache-control': ext === '.html' || f.endsWith('sw.js') ? 'no-cache' : 'public, max-age=31536000, immutable', 'referrer-policy': 'strict-origin-when-cross-origin' } };
 }

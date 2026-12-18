@@ -441,7 +441,10 @@ export async function removeLeg(token: string, legId: string, by?: string) {
     assertCanChange(t, by);
     if (!t.legs.some((l) => l.id === legId)) throw new UserError('Unknown train. Pick a train from this trip.');
     if (t.legs.length === 1) throw new UserError('This is the only train of the trip. Remove the trip instead.');
-    t.legs = t.legs.filter((l) => l.id !== legId);
+    // the trains left must still connect (removing a middle train can leave two cities apart): split the trip instead
+    const c = sortAndCheck(t.legs.filter((l) => l.id !== legId));
+    if (c.broken.length) throw notConnected(c.broken);
+    t.legs = c.legs;
     t.state = emptyState();
   });
 }
