@@ -44,8 +44,16 @@ describe('search: validation', () => {
     try { parseSearch(q as any, NOW); } catch (e: any) { expect(e.status).toBe(400); }
   });
   it('defaults and limits: today and +120 days are fine, pax 20, codes are case-insensitive', () => {
-    expect(parseSearch({ from: 'lko', to: 'dbg', date: '2026-12-18' }, NOW)).toEqual({ from: 'LKO', to: 'DBG', date: '2026-12-18', pax: 1, cls: 'SL' });
+    expect(parseSearch({ from: 'lko', to: 'dbg', date: '2026-12-18' }, NOW)).toEqual({ from: 'LKO', to: 'DBG', date: '2026-12-18', pax: 1, cls: 'SL', fares: true });
     expect(parseSearch({ ...ok, date: addDays('2026-12-18', 120), pax: '20', cls: '3a' }, NOW).pax).toBe(20);
+  });
+  it('changes and fares switches; old station codes mean the current station', () => {
+    expect(parseSearch({ ...ok, changes: '1', fares: '0' }, NOW)).toMatchObject({ changes: true, fares: false });
+    expect(parseSearch({ ...ok, changes: '0' }, NOW)).toMatchObject({ changes: false, fares: true });
+    expect(parseSearch({ ...ok, changes: '' }, NOW).changes).toBeUndefined();
+    expect(() => parseSearch({ ...ok, changes: 'maybe' }, NOW)).toThrow(/changes must be 0 or 1/);
+    expect(() => parseSearch({ ...ok, fares: '2' }, NOW)).toThrow(/fares must be 0 or 1/);
+    expect(parseSearch({ from: 'cstm', to: 'ald', date: DATE }, NOW)).toMatchObject({ from: 'CSMT', to: 'PRYJ' });
   });
 });
 
@@ -122,15 +130,68 @@ describe('search: one change', () => {
     lists[`LKO-DBG-${DATE}`] = [tr('13001', 'LJN', 'DBG', DATE, '16:00', 300), tr('13002', 'LJN', 'DBG', DATE, '17:00', 300)];
     const r = await search({ from: 'NDLS', to: 'DBG', date: DATE }, NOW);
     expect(r.oneChange.map((x) => [x.legs[1].trainNo, x.transferMin, x.level])).toEqual([['13002', 75, 'amber']]);
+    expect(r.oneChange[0]).toMatchObject({ changeAt: 'LKO', changeName: 'LUCKNOW → LUCKNOW JN' });
   });
-  it('direct trains take the fare budget first', async () => {
+  it('the old timetable covers every station of both cities, and a change across Chennai', async () => {
+    useTimetable({ trains: {
+      '30001': ['To Egmore', 'SL', [['MDU', -1, 400], ['TBM', 820, 822], ['MS', 870, -1]]], // 06:40 -> Chennai Egmore 14:30
+      '30002': ['Central to Bengaluru', 'SL', [['MAS', -1, 960], ['SBC', 1260, -1]]], // Chennai Central 16:00 -> 21:00
+      '30003': ['Perambur to SMVT', 'SL', [['PER', -1, 900], ['SMVB', 1290, -1]]], // Perambur 15:00: 30 min after Egmore, too tight
+      '30004': ['Madurai to Yesvantpur', 'SL', [['MDU', -1, 1200], ['YPR', 1800, -1]]],
+    } });
+    const r = await search({ from: 'MDU', to: 'SBC', date: DATE }, NOW);
+    expect(r.source).toBe('timetable');
+    expect(r.direct.map((o) => [o.trainNo, o.to, o.toName])).toEqual([['30004', 'YPR', 'Yesvantpur Jn (Bengaluru)']]);
+    expect(r.meta.changePlaces).toEqual(['MAS']);
+    expect(r.oneChange.map((x) => [x.legs[0].trainNo, x.legs[0].to, x.legs[1].trainNo, x.legs[1].from, x.changeMin, x.transferMin, x.level])).toEqual([
+      ['30001', 'MS', '30002', 'MAS', 90, 75, 'orange'],
+    ]);
+    expect(r.oneChange[0].changeName).toBe('Chennai Egmore → MGR Chennai Central (Chennai Central)');
+  });
+  it('direct trains take the fare budget first (routes asked for with changes=1)', async () => {
+    lists[`LKO-DBG-${DATE}`] = [tr('11001', 'LKO', 'DBG', DATE, '06:00', 600), tr('11002', 'LKO', 'DBG', DATE, '07:00', 600), tr('11003', 'LKO', 'DBG', DATE, '08:00', 600)];
+    lists[`LKO-GKP-${DATE}`] = [tr('12001', 'LKO', 'GKP', DATE, '10:00', 300)];
+    lists[`GKP-DBG-${DATE}`] = [tr('13004', 'GKP', 'DBG', DATE, '17:40', 300)];
+    const r = await search({ from: 'LKO', to: 'DBG', date: DATE, changes: '1' }, NOW);
+    expect(r.oneChange).toHaveLength(1);
+    expect(r.oneChange[0].totalFare).toBeUndefined();
+    expect(fare).toHaveBeenCalledTimes(3);
+    expect(r.meta).toMatchObject({ changesSearched: true, changePlaces: ['GKP'], faresSearched: true, railkitCalls: 0 });
+  });
+  it('3 or more direct trains that day: no one-change search (RailKit budget) unless asked', async () => {
     lists[`LKO-DBG-${DATE}`] = [tr('11001', 'LKO', 'DBG', DATE, '06:00', 600), tr('11002', 'LKO', 'DBG', DATE, '07:00', 600), tr('11003', 'LKO', 'DBG', DATE, '08:00', 600)];
     lists[`LKO-GKP-${DATE}`] = [tr('12001', 'LKO', 'GKP', DATE, '10:00', 300)];
     lists[`GKP-DBG-${DATE}`] = [tr('13004', 'GKP', 'DBG', DATE, '17:40', 300)];
     const r = await search({ from: 'LKO', to: 'DBG', date: DATE }, NOW);
-    expect(r.oneChange).toHaveLength(1);
-    expect(r.oneChange[0].totalFare).toBeUndefined();
-    expect(fare).toHaveBeenCalledTimes(3);
+    expect(r.oneChange).toEqual([]);
+    expect(between).toHaveBeenCalledTimes(1);
+    expect(r.meta).toMatchObject({ changesSearched: false, changePlaces: [] });
+  });
+  it('2 direct trains running (a third does not run that day): one-change routes are looked for', async () => {
+    lists[`LKO-DBG-${DATE}`] = [tr('11001', 'LKO', 'DBG', DATE, '06:00', 600), tr('11002', 'LKO', 'DBG', DATE, '07:00', 600), tr('11003', 'LKO', 'DBG', DATE, '08:00', 600, { runningDays: '1110111' })];
+    const r = await search({ from: 'LKO', to: 'DBG', date: DATE }, NOW);
+    expect(r.meta.changesSearched).toBe(true);
+  });
+  it('changes=0: never, even with no direct train', async () => {
+    lists[`LKO-GKP-${DATE}`] = [tr('12001', 'LKO', 'GKP', DATE, '10:00', 300)];
+    lists[`GKP-DBG-${DATE}`] = [tr('13004', 'GKP', 'DBG', DATE, '17:40', 300)];
+    const r = await search({ from: 'LKO', to: 'DBG', date: DATE, changes: '0' }, NOW);
+    expect(r.oneChange).toEqual([]);
+    expect(r.meta.changesSearched).toBe(false);
+  });
+  it('fares=0: no fare or seat lookups', async () => {
+    lists[`LKO-DBG-${DATE}`] = [tr('11001', 'LKO', 'DBG', DATE, '06:00', 600)];
+    const r = await search({ from: 'LKO', to: 'DBG', date: DATE, fares: '0' }, NOW);
+    expect(r.direct[0].fare).toBeUndefined();
+    expect(fare).not.toHaveBeenCalled();
+    expect(avail).not.toHaveBeenCalled();
+    expect(r.meta.faresSearched).toBe(false);
+  });
+  it('second legs only on the days a running first leg reaches the change place', async () => {
+    lists[`LKO-GKP-${DATE}`] = [tr('12001', 'LKO', 'GKP', DATE, '06:00', 300)]; // in at 11:00, a change waits up to 23:00 the same day
+    const r = await search({ from: 'LKO', to: 'DBG', date: DATE }, NOW);
+    expect(r.meta.changePlaces).toEqual(['GKP']);
+    expect(between.mock.calls.map((c) => c.slice(0, 3).join(' '))).toEqual([`LKO DBG ${DATE}`, `LKO GKP ${DATE}`, `GKP DBG ${DATE}`]);
   });
 });
 
@@ -143,6 +204,7 @@ describe('search: no live data', () => {
     expect(r.direct[0]).toMatchObject({ trainNo: '15000', trainName: 'Old Direct', runsOnDate: false, runningDaysUnknown: true, dep: at(DATE, '20:00'), durationMin: 700 });
     expect(r.oneChange.map((x) => x.legs.map((l) => l.trainNo))).toEqual([['20001', '20002']]);
     expect(fare).not.toHaveBeenCalled();
+    expect(r.meta).toMatchObject({ changesSearched: true, faresSearched: false, railkitCalls: 0 });
     expect(istDate(r.direct[0].dep)).toBe(DATE);
   });
   it('a provider error counts as no data', async () => {

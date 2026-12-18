@@ -2,11 +2,14 @@
  * Train search: direct trains and one-change routes for a date, with fares and seats for the top few only (budget).
  * Live data comes from rail.ts. When the live source gives nothing at all we fall back to the 2016 timetable with an
  * honest note. The change level is the engine's arithmetic (defaultTransfer + levelForMargin), never a model.
+ * A search between two cities covers all their stations (Chennai = MAS, MS, TBM, ...): RailKit lists them itself, the
+ * 2016 timetable is asked for each pair, and a change may arrive at one station of a city and leave from another.
  */
 import stations from '../../packages/engine/data/stations.json';
 import overrides from '../../packages/engine/data/station-overrides.json';
-import { BIG_JUNCTIONS, CITIES, cityOf, currentCode, defaultTransfer, Level, levelForMargin, rank, REGIONS, sameCity } from '@nama/engine';
+import { BIG_JUNCTIONS, CITIES, cityCodes, cityOf, currentCode, defaultTransfer, Level, levelForMargin, rank, REGIONS, sameCity } from '@nama/engine';
 import { UserError } from './errors';
+import { countCalls } from './railkit';
 import { availability, fare, station, stationAsync, stationsByNameLive, TrainOption, trainsBetween, within } from './rail';
 import { changeCandidates, oldTrainsBetween, trainsAt } from './timetable';
 
@@ -18,6 +21,10 @@ export const TIMETABLE_NOTE = 'Live data unavailable, showing the 2016 timetable
 export const NOTHING_NOTE = 'No trains found between these stations on this date. Live data may be unavailable; check IRCTC before you travel.';
 const MAX_CHANGE_MIN = 12 * 60;
 const PRICE_DEADLINE = 25_000;
+/** One-change routes are looked for when fewer direct trains than this run that day (or the query asks, changes=1). */
+const ENOUGH_DIRECT = 3;
+/** Change places asked about per search: 1 RailKit call each for the first leg, 1-2 for the second (only when a first leg runs). */
+const CHANGE_PLACES = 4;
 
 export interface Option {
   trainNo: string; trainName: string; from: string; to: string; fromName: string; toName: string;
@@ -27,8 +34,19 @@ export interface Option {
   fare?: { cls: string; perPerson: number; total: number }; seats?: string; bookUrl: string;
 }
 export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin: number; level: Level; totalFare?: number; perPerson?: number }
-export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; direct: Option[]; oneChange: Route[] }
-export interface SearchQuery { from: string; to: string; date: string; pax: number; cls: string }
+export interface SearchMeta {
+  /** RailKit SDK calls this search made (cache hits not counted) */
+  railkitCalls: number;
+  /** one-change routes were looked for (fewer than 3 direct trains that day, or changes=1) */
+  changesSearched: boolean;
+  /** the change places asked about (main station code of each city), best first */
+  changePlaces: string[];
+  /** fares and seats were looked up (not with fares=0, never on the old timetable) */
+  faresSearched: boolean;
+}
+export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; direct: Option[]; oneChange: Route[]; meta: SearchMeta }
+/** changes: true = always look for one-change routes, false = never, undefined = when fewer than 3 direct trains run. */
+export interface SearchQuery { from: string; to: string; date: string; pax: number; cls: string; changes?: boolean; fares: boolean }
 
 export const istDate = (t: number) => new Date(t + IST).toISOString().slice(0, 10);
 export const addDays = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
@@ -52,7 +70,17 @@ export function parseSearch(q: Record<string, string | undefined>, now = Date.no
   if (!Number.isInteger(pax) || pax < 1 || pax > 20) throw new UserError('Passengers must be a whole number from 1 to 20.');
   const cls = code(q.cls) || 'SL';
   if (!CLASSES.includes(cls)) throw new UserError(`Class must be one of ${CLASSES.join(', ')}.`);
-  return { from, to, date, pax, cls };
+  const changes = flag(q.changes, 'changes'), fares = flag(q.fares, 'fares') ?? true;
+  return { from, to, date, pax, cls, ...(changes === undefined ? {} : { changes }), fares };
+}
+
+/** '1' / '0' (also true/false, yes/no); empty means not given. */
+function flag(v: string | undefined, name: string): boolean | undefined {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!s) return undefined;
+  if (['1', 'true', 'yes'].includes(s)) return true;
+  if (['0', 'false', 'no'].includes(s)) return false;
+  throw new UserError(`${name} must be 0 or 1.`);
 }
 
 /** What the live provider may add to a TrainOption (field names from the RailKit unit). */
@@ -70,7 +98,8 @@ function option(o: Live, runsOnDate: boolean, unknownDays = false): Option | nul
   const classes = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [];
   return {
     trainNo: String(o.trainNo), trainName: o.trainName ?? '', from: o.from, to: o.to,
-    fromName: station(o.from)?.name ?? o.from, toName: station(o.to)?.name ?? o.to,
+    // current name from our list, else RailKit's own name for a station we do not know yet, else the code
+    fromName: station(o.from)?.name ?? o.fromName ?? o.from, toName: station(o.to)?.name ?? o.toName ?? o.to,
     dep: o.dep, arr: o.arr, durationMin: Math.round((o.arr - o.dep) / M), classes, runsOnDate,
     ...(unknownDays ? { runningDaysUnknown: true } : {}), bookUrl: BOOK_URL,
   };
@@ -82,18 +111,30 @@ async function live(from: string, to: string, date: string): Promise<Option[]> {
   try { list = await trainsBetween(from, to, date); } catch { list = null; }
   return (Array.isArray(list) ? list : []).map((o) => option(o, runsOn(o, date))).filter(isOption);
 }
-const old = (from: string, to: string, date: string) => oldTrainsBetween(from, to, date).map((o) => option(o, false, true)).filter(isOption);
+/** 2016 timetable between every station of both cities (the given stations first), one entry per train. */
+function old(from: string, to: string, date: string): Option[] {
+  const seen = new Set<string>(), out: Option[] = [];
+  for (const f of cityCodes(from)) for (const t of cityCodes(to)) for (const o of oldTrainsBetween(f, t, date)) {
+    if (seen.has(o.trainNo)) continue;
+    seen.add(o.trainNo);
+    const opt = option(o, false, true);
+    if (opt) out.push(opt);
+  }
+  return out.sort((a, b) => a.dep - b.dep);
+}
+const usable = (o: Option) => o.runsOnDate || !!o.runningDaysUnknown;
 
 /** Pair first legs with second legs that leave the same station (or same city) after the transfer time and within 12 h. */
 export function pairRoutes(first: Option[], second: Option[]): Route[] {
-  const usable = (o: Option) => o.runsOnDate || !!o.runningDaysUnknown;
   const out: Route[] = [];
   for (const a of first.filter(usable)) for (const b of second.filter(usable)) {
     if (a.trainNo === b.trainNo || !sameCity(a.to, b.from, station)) continue;
     const changeMin = Math.round((b.dep - a.arr) / M);
+    // another station of the same city needs the cross-town time (Chennai Egmore -> Chennai Central: 75 min)
     const transferMin = defaultTransfer(a.to, b.from, station);
     if (transferMin === null || changeMin < transferMin || changeMin > MAX_CHANGE_MIN) continue;
-    out.push({ legs: [a, b], changeAt: a.to, changeName: a.toName, changeMin, transferMin, level: levelForMargin(changeMin - transferMin) });
+    const changeName = a.to === b.from ? a.toName : `${a.toName} → ${b.fromName}`;
+    out.push({ legs: [a, b], changeAt: a.to, changeName, changeMin, transferMin, level: levelForMargin(changeMin - transferMin) });
   }
   return out;
 }
@@ -124,40 +165,61 @@ async function price(o: Option, cls: string, pax: number) {
   if (typeof s === 'string' && s) o.seats = s;
 }
 
+/** Search, counting the RailKit calls it makes (meta.railkitCalls). */
 export async function search(raw: Record<string, string | undefined>, now = Date.now()): Promise<SearchResult> {
+  const { value, calls } = await countCalls(() => runSearch(raw, now));
+  value.meta.railkitCalls = calls;
+  return value;
+}
+
+async function runSearch(raw: Record<string, string | undefined>, now: number): Promise<SearchResult> {
   // Stations newer than the bundled list (anywhere in India) are looked up once so parseSearch knows them.
   await Promise.all([raw.from, raw.to].map((c) => stationAsync(String(c ?? '')).catch(() => undefined)));
   const q = parseSearch(raw, now);
   const started = Date.now();
   const next = addDays(q.date, 1);
-  const cands = changeCandidates(q.from, q.to, 3);
-  const [direct, ...legs] = await Promise.all([
-    live(q.from, q.to, q.date),
-    ...cands.flatMap((b) => [live(q.from, b, q.date), live(b, q.to, q.date), live(b, q.to, next)]),
-  ]);
+  // RailKit lists the trains from and to the other stations of both cities too (MDU -> MAS includes Chennai Egmore)
+  const direct = await live(q.from, q.to, q.date);
+  // one-change routes cost RailKit calls: only when few direct trains run that day, or when asked (changes=1)
+  const wantChanges = (opts: Option[]) => q.changes ?? opts.filter(usable).length < ENOUGH_DIRECT;
+  let places: string[] = [], routes: Route[] = [], liveLegs = false, changesSearched = false;
+  if (wantChanges(direct)) {
+    changesSearched = true;
+    places = changeCandidates(q.from, q.to, CHANGE_PLACES);
+    const first = await Promise.all(places.map((b) => live(q.from, b, q.date)));
+    // second legs only on the days a running first leg reaches the change city (a change waits at most 12 h)
+    const days = first.map((l) => [...new Set(l.filter((o) => o.runsOnDate).flatMap((a) => [istDate(a.arr), istDate(a.arr + MAX_CHANGE_MIN * M)]))]);
+    const second = await Promise.all(places.map((b, i) => Promise.all(days[i].map((d) => live(b, q.to, d))).then((x) => x.flat())));
+    routes = places.flatMap((_, i) => pairRoutes(first[i], second[i]));
+    liveLegs = first.some((l) => l.length > 0) || second.some((l) => l.length > 0);
+  }
   let source: SearchResult['source'] = 'live', note: string | undefined;
-  let directOpts = direct, routes: Route[] = [];
-  if (direct.length || legs.some((l) => l.length)) {
-    routes = cands.flatMap((_, i) => pairRoutes(legs[3 * i], [...legs[3 * i + 1], ...legs[3 * i + 2]]));
-  } else {
+  let directOpts = direct;
+  if (!direct.length && !liveLegs) {
     // nothing live at all: no key, budget used up, or the provider is down
     const oldDirect = old(q.from, q.to, q.date);
-    const oldRoutes = cands.flatMap((b) => pairRoutes(old(q.from, b, q.date), [...old(b, q.to, q.date), ...old(b, q.to, next)]));
+    changesSearched = wantChanges(oldDirect);
+    places = changesSearched ? (places.length ? places : changeCandidates(q.from, q.to, CHANGE_PLACES)) : [];
+    const oldRoutes = places.flatMap((b) => pairRoutes(old(q.from, b, q.date), [...old(b, q.to, q.date), ...old(b, q.to, next)]));
     if (oldDirect.length || oldRoutes.length) { source = 'timetable'; note = TIMETABLE_NOTE; directOpts = oldDirect; routes = oldRoutes; }
     else note = NOTHING_NOTE;
   }
   directOpts.sort((a, b) => Number(b.runsOnDate) - Number(a.runsOnDate) || a.dep - b.dep);
   // a route using a train that also runs direct is pointless: board that train at the start instead
-  const directNos = new Set(directOpts.filter((o) => o.runsOnDate || o.runningDaysUnknown).map((o) => o.trainNo));
+  const directNos = new Set(directOpts.filter(usable).map((o) => o.trainNo));
   const oneChange = bestRoutes(routes.filter((r) => !directNos.has(r.legs[0].trainNo) && !directNos.has(r.legs[1].trainNo)), 3);
-  if (source === 'live') {
+  const faresSearched = source === 'live' && q.fares;
+  if (faresSearched) {
     // fares and seats for the top 3 options only: running direct trains first, then routes
     const top = [...directOpts.filter((o) => o.runsOnDate).map((o) => [o]), ...oneChange.map((r) => [...r.legs])].slice(0, 3);
     // prices only while the request has time (API Gateway: 29 s); late answers still land in the cache for the next search
     await within(Promise.all([...new Set(top.flat())].map((o) => price(o, q.cls, q.pax))), Math.max(1_000, PRICE_DEADLINE - (Date.now() - started)));
     for (const r of oneChange) if (r.legs[0].fare && r.legs[1].fare) { r.perPerson = r.legs[0].fare.perPerson + r.legs[1].fare.perPerson; r.totalFare = r.perPerson * q.pax; }
   }
-  return { checkedAt: Date.now(), source, ...(note ? { note } : {}), direct: directOpts, oneChange };
+  return {
+    checkedAt: Date.now(), source, ...(note ? { note } : {}), direct: directOpts, oneChange,
+    meta: { railkitCalls: 0, changesSearched, changePlaces: places, faresSearched },
+  };
 }
 
 const LOCAL = stations as unknown as Record<string, [number, number, string]>;
