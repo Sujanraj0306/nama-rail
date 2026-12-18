@@ -23,6 +23,10 @@ Parameters:
   GoogleMapsKey: { Type: String, NoEcho: true, Default: '' }
   # Google Places calls allowed per IST day; after that, OpenStreetMap only.
   GooglePlacesDailyCap: { Type: Number, Default: 200, MinValue: 1 }
+  # Optional web search API key (Tavily, or Serper with SearchProvider=serper) for "rooms near the station" cards.
+  # Only the hotels function holds it. Empty: no web results.
+  SearchApiKey: { Type: String, NoEcho: true, Default: '' }
+  SearchProvider: { Type: String, Default: tavily, AllowedValues: [tavily, serper] }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
   RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
@@ -31,6 +35,7 @@ Parameters:
 Conditions:
   HasCdn: !Equals [!Ref UseCdn, 'true']
   HasGoogleMaps: !Not [!Equals [!Ref GoogleMapsKey, '']]
+  HasSearchKey: !Not [!Equals [!Ref SearchApiKey, '']]
 
 Globals:
   Function:
@@ -40,6 +45,7 @@ Globals:
     Timeout: 29
     # Secrets (ANTHROPIC_API_KEY, RAPIDAPI_KEY, VAPID_PRIVATE, WA_TOKEN) are set on ApiFn and TickFn only, not here:
     # HotelsFn and AuthTriggerFn need none of them. GOOGLE_MAPS_KEY only on the functions that call Places: ApiFn, HotelsFn.
+    # SEARCH_API_KEY only on HotelsFn (web searches run in the background, never inside a request).
     Environment:
       Variables:
         TABLE: !Ref Table
@@ -52,6 +58,9 @@ Globals:
         LLM_PROVIDER: !Ref LlmProvider
         RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
         GOOGLE_PLACES_DAILY_CAP: !Ref GooglePlacesDailyCap
+        # The API and tick functions only queue web searches (no key there); the hotels function runs them.
+        WEB_SEARCH_ON: !If [HasSearchKey, '1', '0']
+        SEARCH_PROVIDER: !Ref SearchProvider
 
 Resources:
   Table:
@@ -126,7 +135,8 @@ Resources:
         EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)' } }
 
   # Hotels near change stations from OpenStreetMap: slow public servers, so its own function, never inside a request.
-  # With a Google key it also prefetches Google place IDs (IDs only, as Google's terms allow).
+  # With a Google key it also prefetches Google place IDs (IDs only, as Google's terms allow); with a search key it runs
+  # the "rooms near the station" web searches (30 a day, 900 a month).
   HotelsFn:
     Type: AWS::Serverless::Function
     Properties:
@@ -136,6 +146,7 @@ Resources:
       Environment:
         Variables:
           GOOGLE_MAPS_KEY: !Ref GoogleMapsKey
+          SEARCH_API_KEY: !Ref SearchApiKey
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
       Events:
