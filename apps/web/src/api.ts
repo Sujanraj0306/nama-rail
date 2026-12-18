@@ -1,5 +1,6 @@
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import type { ArrivalView, ConnectionResult, Level } from '@nama/engine';
+import { authHeader, refreshSession } from './session';
 
 export interface LegView {
   id: string; pnr?: string; trainNo: string; trainName?: string; from: string; to: string; fromName?: string; toName?: string;
@@ -10,8 +11,10 @@ export interface TripView { token: string; code: string; demo: boolean; speed: n
   /** stations ahead where the passenger gets down ("your station is coming") */
   arrivals?: ArrivalView[] }
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+async function req<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
+  const auth = await authHeader(); // signed in (optional): trips created now are linked to the account
+  const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401 && auth.authorization && !retried && (await refreshSession())) return req<T>(method, path, body, true);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error ?? `Request failed (${r.status})`);
   return j as T;
