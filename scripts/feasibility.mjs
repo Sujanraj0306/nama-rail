@@ -12,15 +12,23 @@ async function get(url, headers = {}) { const r = await fetch(url, { headers, si
 const rapid = (p, q) => get(`https://${HOST}${p}?${new URLSearchParams(q)}`, { 'x-rapidapi-key': KEY, 'x-rapidapi-host': HOST });
 const short = (o) => JSON.stringify(o?.data ?? o)?.slice(0, 140).replace(/\|/g, '/');
 
+// RailKit: find which host the key works on (RapidAPI or direct), then probe each endpoint once.
+const dmy = d.split('-').reverse().join('-');
+const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10).split('-').reverse().join('-');
+const HOSTS = [process.env.RAPIDAPI_HOST, 'railkit.p.rapidapi.com', 'railkit1.p.rapidapi.com', 'rail-kit.p.rapidapi.com', 'api.railkit.in'].filter(Boolean);
+let host;
+const rk = (h, p) => get(`https://${h}${p}`, h.endsWith('rapidapi.com') ? { 'x-rapidapi-key': KEY, 'x-rapidapi-host': h } : { 'x-api-key': KEY, accept: 'application/json' });
 if (KEY) {
-  await probe('Train: search station', async () => { const r = await rapid('/api/v1/searchStation', { query: 'Lucknow' }); return { ok: r.status === 200 && !!r.j?.data, note: `${r.status} ${short(r.j)}` }; });
-  await probe('Train: trains between LKO→DBG', async () => { const r = await rapid('/api/v3/trainBetweenStations', { fromStationCode: 'LKO', toStationCode: 'DBG', dateOfJourney: d }); return { ok: Array.isArray(r.j?.data) && r.j.data.length > 0, note: `${r.status} n=${r.j?.data?.length} ${short(r.j?.data?.[0])}` }; });
-  await probe('Train: schedule 12554', async () => { const r = await rapid('/api/v1/getTrainSchedule', { trainNo: '12554' }); return { ok: r.status === 200 && !!r.j?.data, note: `${r.status} ${short(r.j)}` }; });
-  await probe('Train: live status 12554', async () => { const r = await rapid('/api/v1/liveTrainStatus', { trainNo: '12554', startDay: '1' }); return { ok: r.status === 200 && r.j?.data !== undefined, note: `${r.status} ${short(r.j)}` }; });
-  await probe('Train: fare 12554 NDLS→LKO', async () => { const r = await rapid('/api/v2/getFare', { trainNo: '12554', fromStationCode: 'NDLS', toStationCode: 'LKO' }); return { ok: r.status === 200 && !!r.j?.data, note: `${r.status} ${short(r.j)}` }; });
-  await probe('Train: seat availability', async () => { const r = await rapid('/api/v1/checkSeatAvailability', { classType: 'SL', fromStationCode: 'NDLS', toStationCode: 'LKO', quota: 'GN', trainNo: '12554', date: d }); return { ok: r.status === 200 && !!r.j?.data, note: `${r.status} ${short(r.j)}` }; });
-  await probe('Train: PNR status (dummy PNR)', async () => { const r = await rapid('/api/v3/getPNRStatus', { pnrNumber: '1234567890' }); return { ok: r.status === 200, note: `${r.status} (endpoint reachable; needs a real PNR) ${short(r.j)}` }; });
-} else rows.push(['Train API (RapidAPI)', 'SKIP', 'RAPIDAPI_KEY secret not set', '']);
+  for (const h of HOSTS) {
+    const r = await rk(h, '/api/v1/stations/search?name=Lucknow').catch((e) => ({ status: 0, txt: String(e) }));
+    rows.push([`Train API host ${h}`, r.status === 200 ? 'PASS' : 'FAIL', `${r.status} ${short(r.j ?? r.txt?.slice(0, 100))}`, '']);
+    if (r.status === 200) { host = h; break; }
+  }
+  if (host) for (const [name, path] of [
+    ['trains between LKO→DBG', `/api/v1/trains/between/LKO/DBG?date=${dmy}`], ['train info 12554', '/api/v1/trains/12554/info'], ['live status 12554', `/api/v1/trains/12554/live/${today}`],
+    ['fare 12554 NDLS→LKO SL', `/api/v1/fare/12554/${dmy}/NDLS/LKO/SL/GN`], ['seats 12554 NDLS→LKO SL', `/api/v1/seats/12554/NDLS/LKO/${dmy}/SL/GN`], ['PNR (dummy)', '/api/v1/pnr/1234567890'],
+  ]) await probe(`Train: ${name}`, async () => { const r = await rk(host, path); return { ok: r.status === 200 || (name.startsWith('PNR') && r.status === 404), note: `${r.status} ${JSON.stringify(r.j ?? r.txt)?.slice(0, 700).replace(/\|/g, '/')}` }; });
+} else rows.push(['Train API (RailKit)', 'SKIP', 'RAPIDAPI_KEY secret not set', '']);
 
 await probe('Hotels near Lucknow station (OpenStreetMap)', async () => {
   const q = '[out:json][timeout:10];node(around:1200,26.832,80.923)[tourism~"hotel|guest_house"];out 10;';
