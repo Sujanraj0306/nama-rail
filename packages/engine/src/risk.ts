@@ -1,16 +1,40 @@
 import { ConnectionResult, Leg, Level, Observation, Options, Trip, rank, worst } from './types';
+import { cityRelation, Coords, crossTownMin, currentCode } from './cities';
 
 import junctions from '../data/junctions.json';
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
 
-/** Busy stations across India (60+ express trains stop there; scripts/build-junctions.mjs) need more time to change platforms. */
-export const BIG_JUNCTIONS = new Set<string>(junctions.codes);
+/** Big stations in every zone, whatever the 2016 data says: terminals and junctions where changing platforms takes long. */
+const ALL_ZONES = [
+  // south
+  'MAS', 'MS', 'TBM', 'SBC', 'YPR', 'SMVB', 'SC', 'HYB', 'KCG', 'BZA', 'VSKP', 'TVC', 'ERS', 'CBE', 'MDU', 'TPJ', 'MAQ',
+  // west and central
+  'CSMT', 'LTT', 'BCT', 'MMCT', 'DR', 'BDTS', 'PUNE', 'NGP', 'BPL', 'ADI', 'BRC', 'ST', 'JP', 'JU',
+  // east and north-east
+  'HWH', 'SDAH', 'KOAA', 'BBS', 'GHY', 'RNC', 'R',
+  // the original northern list
+  'NDLS', 'DLI', 'ANVT', 'NZM', 'LKO', 'LJN', 'CNB', 'PRYJ', 'DDU', 'MFP', 'PNBE', 'GKP', 'BSB', 'HWH', 'MGS', 'ALD',
+];
 
-export function defaultTransfer(at: string, nextFrom: string): number {
-  if (at !== nextFrom) return 75; // different station in same city: travel across town
-  return BIG_JUNCTIONS.has(at) ? 30 : 15;
+/**
+ * Busy stations need more time to change platforms: stations where 60+ express trains stop in the 2016 timetable
+ * (scripts/build-junctions.mjs), the list above, and the current codes of renamed ones.
+ */
+export const BIG_JUNCTIONS = new Set<string>([...junctions.codes, ...ALL_ZONES].flatMap((c) => [c, currentCode(c)]));
+
+/**
+ * Minutes needed to change from a train arriving at `at` to a train leaving `nextFrom`:
+ * same station 30 at a big junction, else 15; another station of the same city: the cross-town time (75 min, longer in
+ * Mumbai, Kolkata and Delhi); different cities: null, the change is impossible. When the positions are unknown
+ * (no coordinates and no city group) the cross-town time is assumed.
+ */
+export function defaultTransfer(at: string, nextFrom: string, coords?: Coords): number | null {
+  const r = cityRelation(at, nextFrom, coords);
+  if (r === 'same-station') return BIG_JUNCTIONS.has(currentCode(at)) ? 30 : 15;
+  if (r === 'different') return null;
+  return crossTownMin(at, nextFrom);
 }
 
 export function levelForMargin(marginMin: number): Level {
@@ -55,10 +79,16 @@ function fmtDelay(m: number): string {
   return h ? `${h} h ${r} min late` : `${r} min late`;
 }
 
+const stopOf = (l: Leg, code: string) => l.stops?.find((s) => s.code === code);
+
 export function evaluateConnection(trip: Trip, i: number, obs: Observation[], now: number, opt: Options = {}): ConnectionResult {
   const a: Leg = trip.legs[i];
   const b: Leg = trip.legs[i + 1];
-  const transfer = (opt.transferMin ?? defaultTransfer)(a.to, b.from);
+  const coords: Coords = (c) => opt.coords?.(c) ?? stopOf(a, c) ?? stopOf(b, c);
+  const t = opt.transferMin ? opt.transferMin(a.to, b.from) : defaultTransfer(a.to, b.from, coords);
+  // different cities: no transfer time makes this change possible; the arithmetic below uses 0 and the level is red
+  const impossible = t === null || !Number.isFinite(t);
+  const transfer = impossible ? 0 : (t as number);
   const stale = opt.staleAfterMin ?? 45;
   const oa = latest(obs, a.trainNo, now);
   const ob = latest(obs, b.trainNo, now);
@@ -82,15 +112,13 @@ export function evaluateConnection(trip: Trip, i: number, obs: Observation[], no
   const dataAge = oa ? Math.round((now - oa.at) / MIN) : Infinity;
   // Only "uncertain" while train A is actually running and we have lost track of it.
   const running = now >= a.schedDep && !oa?.arrivedAt && now <= expectedArr + 30 * MIN;
-  const uncertain = running && (dataAge > stale || oa?.source === 'estimate');
+  const uncertain = !impossible && running && (dataAge > stale || oa?.source === 'estimate');
+  const name = (code: string) => opt.stationName?.(code) ?? stopOf(a, code)?.name ?? stopOf(b, code)?.name ?? code;
 
-  // Two different stations far apart (more than ~30 km, from the legs' own stop lists): no transfer time makes this work.
-  const pa = a.stops?.find((s) => s.code === a.to), pb = b.stops?.find((s) => s.code === b.from);
-  const apart = a.to !== b.from && !!pa && !!pb && Math.hypot(pa.lat - pb.lat, pa.lon - pb.lon) > 0.3;
-
-  if (apart) {
+  // Different cities (city groups, else more than ~30 km apart from the legs' own stop lists): no transfer time makes this work.
+  if (impossible) {
     level = 'red';
-    reason = `Train ${a.trainNo} ends at ${a.to} but train ${b.trainNo} starts at ${b.from}: these trains do not connect.`;
+    reason = `Train ${a.trainNo} ends at ${name(a.to)} but train ${b.trainNo} starts at ${name(b.from)}: different cities. This change is not possible; check the tickets.`;
   } else if (cancelled) {
     level = 'red';
     reason = `${a.cancelled || oa?.cancelled ? `Train ${a.trainNo}` : `Train ${b.trainNo}`} is cancelled.`;
@@ -114,7 +142,7 @@ export function evaluateConnection(trip: Trip, i: number, obs: Observation[], no
   return {
     index: i, at: a.to, level, marginMin: margin, expectedArr, expectedDep,
     projectedDelayMin: projected, nextDelayMin: nextDelay, uncertain, dataAgeMin: dataAge,
-    reason, decideBy, dependsOnPlanB: false, alertLevel,
+    reason, decideBy, dependsOnPlanB: false, alertLevel, ...(impossible ? { impossible: true } : {}),
   };
 }
 

@@ -6,6 +6,7 @@ const sent: any[] = [];
 vi.mock('./whatsapp', async (orig) => ({ ...(await orig<any>()), sendText: async (to: string, text: string) => { sent.push({ to, text }); return true; } }));
 process.env.LLM_PROVIDER = 'off';
 delete process.env.RAPIDAPI_KEY; // never call the real train API from tests
+delete process.env.GOOGLE_MAPS_KEY; // nor Google Places
 globalThis.fetch = (async () => { throw new Error('offline in tests'); }) as any;
 
 const { handler } = await import('./handlers/api');
@@ -74,7 +75,14 @@ describe('api', () => {
     expect(store.has('HOTELQ|LKO')).toBe(true); // queued at trip creation
     const r1 = await call('GET', `/trips/${c.body.token}/recovery`);
     expect(r1.body.stay.hotelsPending).toBe(true);
-    expect((await call('GET', '/hotels/LKO')).body.pending).toBe(true);
+    // retiring room first; links that work with no key while the hotel list is pending
+    expect(Object.keys(r1.body.stay)[0]).toBe('retiringRoomUrl');
+    expect(r1.body.stay).toMatchObject({ attribution: 'osm', googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=hotels+near+LUCKNOW+railway+station' });
+    expect(r1.body.stay.bookingUrl).toContain('booking.com');
+    expect(r1.body.stay.mmtUrl).toContain('makemytrip.com');
+    const p = (await call('GET', '/hotels/LKO')).body;
+    expect(p).toMatchObject({ pending: true, attribution: 'osm', hotels: [] });
+    expect(p.googleMapsUrl).toContain('hotels+near+LUCKNOW');
     const calls: string[] = [];
     const old = globalThis.fetch;
     globalThis.fetch = (async (url: string) => { calls.push(url); if (calls.length === 1) throw new Error('mirror 1 down'); return { ok: true, status: 200, text: async () => JSON.stringify({ elements: [{ lat: 26.833, lon: 80.924, tags: { name: 'Hotel Test', tourism: 'hotel' } }, { lat: 26.83, lon: 80.92, tags: { tourism: 'hotel' } }] }) }; }) as any;
@@ -85,6 +93,8 @@ describe('api', () => {
     expect(h.pending).toBe(false);
     expect(h.hotels.map((x: any) => x.name)).toEqual(['Hotel Test']);
     expect(h.hotels[0].bookingUrl).toContain('booking.com');
+    expect(h.hotels[0]).toMatchObject({ source: 'osm', partnerId: null, commissionPct: null, bookUrl: null });
+    expect(h.hotels[0].directionsUrl).toContain('travelmode=walking');
     expect((await call('GET', `/trips/${c.body.token}/recovery`)).body.stay.hotelsPending).toBe(false);
   });
   it('tick runs over active trips without throwing', async () => {

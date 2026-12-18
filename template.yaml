@@ -22,6 +22,10 @@ Parameters:
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
   # Bedrock model or inference profile for LlmProvider=bedrock. 'us.' profiles only work from US regions: in Asia use 'apac.'.
   BedrockModel: { Type: String, Default: apac.anthropic.claude-haiku-4-5-20251001-v1:0 }
+  # Optional Google Maps Platform key (Places API New) for the in-app hotel list. Empty: OpenStreetMap list only.
+  GoogleMapsKey: { Type: String, NoEcho: true, Default: '' }
+  # Google Places calls allowed per IST day; after that, OpenStreetMap only.
+  GooglePlacesDailyCap: { Type: Number, Default: 200, MinValue: 1 }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
   RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
@@ -29,6 +33,7 @@ Parameters:
 
 Conditions:
   HasCdn: !Equals [!Ref UseCdn, 'true']
+  HasGoogleMaps: !Not [!Equals [!Ref GoogleMapsKey, '']]
 
 Globals:
   Function:
@@ -37,7 +42,7 @@ Globals:
     MemorySize: 512
     Timeout: 29
     # Secrets (ANTHROPIC_API_KEY, RAPIDAPI_KEY, VAPID_PRIVATE, WA_TOKEN) are set on ApiFn and TickFn only, not here:
-    # HotelsFn and AuthTriggerFn need none of them.
+    # HotelsFn and AuthTriggerFn need none of them. GOOGLE_MAPS_KEY only on the functions that call Places: ApiFn, HotelsFn.
     Environment:
       Variables:
         TABLE: !Ref Table
@@ -49,6 +54,7 @@ Globals:
         WA_TEMPLATE: !Ref WaTemplate
         LLM_PROVIDER: !Ref LlmProvider
         RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
+        GOOGLE_PLACES_DAILY_CAP: !Ref GooglePlacesDailyCap
 
 Resources:
   Table:
@@ -82,6 +88,7 @@ Resources:
           BEDROCK_MODEL: !Ref BedrockModel
           # behind CloudFront the caller's address comes from CloudFront-Viewer-Address (per-address limits, limits.ts)
           BEHIND_CDN: !If [HasCdn, '1', '']
+          GOOGLE_MAPS_KEY: !Ref GoogleMapsKey
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         # Claude Haiku 4.5 only (llm.ts), through a cross-region inference profile or directly
@@ -121,6 +128,8 @@ Resources:
           RAPIDAPI_KEY: !Ref RapidApiKey
           VAPID_PRIVATE: !Ref VapidPrivate
           WA_TOKEN: !Ref WaToken
+          # The tick never calls Places (no key here); it only needs to know whether to queue Google place-ID prefetches.
+          GOOGLE_PLACES_ON: !If [HasGoogleMaps, '1', '0']
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
       Events:
@@ -128,13 +137,18 @@ Resources:
         EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)', Name: !Sub '${AWS::StackName}-tick' } }
 
   # Hotels near change stations from OpenStreetMap: slow public servers, so its own function, never inside a request.
+  # With a Google key it also prefetches Google place IDs (IDs only, as Google's terms allow).
   HotelsFn:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: backend/dist/hotels
       Handler: index.handler
       Timeout: 120
-      # only its own rows: the hotel queue and lists, station lookups (RailKit cache and budget). Not users, codes or keys.
+      Environment:
+        Variables:
+          GOOGLE_MAPS_KEY: !Ref GoogleMapsKey
+      # only its own rows: the hotel queue and lists, Google place IDs and their daily count, station lookups
+      # (RailKit cache and budget). Not users, codes or keys.
       Policies:
         - Statement:
             - Effect: Allow
@@ -142,7 +156,7 @@ Resources:
               Resource: !GetAtt Table.Arn
               Condition:
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['HOTELQ', 'HOTELS#*', 'STATION#*', 'RKCACHE#*', 'RAILKIT']
+                  dynamodb:LeadingKeys: ['HOTELQ', 'HOTELS#*', 'GPLACES', 'GPLACES#*', 'STATION#*', 'RKCACHE#*', 'RAILKIT']
       Events:
         EveryTwoMinutes: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(2 minutes)', Name: !Sub '${AWS::StackName}-hotels' } }
 

@@ -2,10 +2,14 @@
  * Train search: direct trains and one-change routes for a date, with fares and seats for the top few only (budget).
  * Live data comes from rail.ts. When the live source gives nothing at all we fall back to the 2016 timetable with an
  * honest note. The change level is the engine's arithmetic (defaultTransfer + levelForMargin), never a model.
+ * A search between two cities covers all their stations (Chennai = MAS, MS, TBM, ...): RailKit lists them itself, the
+ * 2016 timetable is asked for each pair, and a change may arrive at one station of a city and leave from another.
  */
 import stations from '../../packages/engine/data/stations.json';
-import { defaultTransfer, Level, levelForMargin, rank, sameCity } from '@nama/engine';
+import overrides from '../../packages/engine/data/station-overrides.json';
+import { BIG_JUNCTIONS, CITIES, cityCodes, cityOf, currentCode, defaultTransfer, Level, levelForMargin, rank, REGIONS, sameCity } from '@nama/engine';
 import { UserError } from './errors';
+import { countCalls } from './railkit';
 import { availability, fare, station, stationAsync, stationsByNameLive, TrainOption, trainsBetweenResult, within } from './rail';
 import { changeCandidates, oldTrainsBetween, trainsAt } from './timetable';
 
@@ -18,6 +22,10 @@ export const NOTHING_NOTE = 'No trains found between these stations on this date
 export const PARTLY_NOTE = 'Some train searches failed; the list may be incomplete. Check IRCTC before you travel.';
 const MAX_CHANGE_MIN = 12 * 60;
 const PRICE_DEADLINE = 25_000;
+/** One-change routes are looked for when fewer direct trains than this run that day (or the query asks, changes=1). */
+const ENOUGH_DIRECT = 3;
+/** Change places asked about per search: 1 RailKit call each for the first leg, 1-2 for the second (only when a first leg runs). */
+const CHANGE_PLACES = 4;
 
 export interface Option {
   trainNo: string; trainName: string; from: string; to: string; fromName: string; toName: string;
@@ -27,9 +35,20 @@ export interface Option {
   fare?: { cls: string; perPerson: number; total: number }; seats?: string; bookUrl: string;
 }
 export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin: number; level: Level; totalFare?: number; perPerson?: number }
+export interface SearchMeta {
+  /** RailKit SDK calls this search made (cache hits not counted) */
+  railkitCalls: number;
+  /** one-change routes were looked for (fewer than 3 direct trains that day, or changes=1) */
+  changesSearched: boolean;
+  /** the change places asked about (main station code of each city), best first */
+  changePlaces: string[];
+  /** fares and seats were looked up (not with fares=0, never on the old timetable) */
+  faresSearched: boolean;
+}
 /** noteCode names the note for the app (shown in the user's language); note is the English text. */
-export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: 'timetable2016' | 'nothing' | 'partly'; direct: Option[]; oneChange: Route[] }
-export interface SearchQuery { from: string; to: string; date: string; pax: number; cls: string }
+export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: 'timetable2016' | 'nothing' | 'partly'; direct: Option[]; oneChange: Route[]; meta: SearchMeta }
+/** changes: true = always look for one-change routes, false = never, undefined = when fewer than 3 direct trains run. */
+export interface SearchQuery { from: string; to: string; date: string; pax: number; cls: string; changes?: boolean; fares: boolean }
 
 export const istDate = (t: number) => new Date(t + IST).toISOString().slice(0, 10);
 export const addDays = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
@@ -42,7 +61,7 @@ export function validYmd(s: string): boolean {
 const code = (x?: string) => String(x ?? '').trim().toUpperCase();
 
 export function parseSearch(q: Record<string, string | undefined>, now = Date.now()): SearchQuery {
-  const from = code(q.from), to = code(q.to);
+  const from = currentCode(code(q.from)), to = currentCode(code(q.to)); // old codes (CSTM, ALD) mean today's station
   if (!from || !to) throw new UserError('Choose where you start and where you are going.');
   for (const c of [from, to]) if (!station(c)) throw new UserError(/^[A-Z0-9]{1,8}$/.test(c) ? `Unknown station code ${c}. Pick a station from the list.` : 'Unknown station. Pick a station from the list.');
   if (from === to) throw new UserError('Start and destination are the same station.');
@@ -59,7 +78,17 @@ function parseRest(q: Record<string, string | undefined>, now: number): Omit<Sea
   if (!Number.isInteger(pax) || pax < 1 || pax > 20) throw new UserError('Passengers must be a whole number from 1 to 20.');
   const cls = code(q.cls) || 'SL';
   if (!CLASSES.includes(cls)) throw new UserError(`Class must be one of ${CLASSES.join(', ')}.`);
-  return { date, pax, cls };
+  const changes = flag(q.changes, 'changes'), fares = flag(q.fares, 'fares') ?? true;
+  return { date, pax, cls, ...(changes === undefined ? {} : { changes }), fares };
+}
+
+/** '1' / '0' (also true/false, yes/no); empty means not given. */
+function flag(v: string | undefined, name: string): boolean | undefined {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!s) return undefined;
+  if (['1', 'true', 'yes'].includes(s)) return true;
+  if (['0', 'false', 'no'].includes(s)) return false;
+  throw new UserError(`${name} must be 0 or 1.`);
 }
 
 /** What the live provider may add to a TrainOption (field names from the RailKit unit). */
@@ -77,7 +106,8 @@ function option(o: Live, runsOnDate: boolean, unknownDays = false): Option | nul
   const classes = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [];
   return {
     trainNo: String(o.trainNo), trainName: o.trainName ?? '', from: o.from, to: o.to,
-    fromName: station(o.from)?.name ?? o.from, toName: station(o.to)?.name ?? o.to,
+    // current name from our list, else RailKit's own name for a station we do not know yet, else the code
+    fromName: station(o.from)?.name ?? o.fromName ?? o.from, toName: station(o.to)?.name ?? o.toName ?? o.to,
     dep: o.dep, arr: o.arr, durationMin: Math.round((o.arr - o.dep) / M), classes, runsOnDate,
     ...(unknownDays ? { runningDaysUnknown: true } : {}), bookUrl: BOOK_URL,
   };
@@ -90,18 +120,30 @@ async function live(from: string, to: string, date: string): Promise<{ opts: Opt
   try { r = await trainsBetweenResult(from, to, date); } catch { r = { list: [], ok: false }; }
   return { opts: (Array.isArray(r.list) ? r.list : []).map((o) => option(o, runsOn(o, date))).filter(isOption), ok: r.ok, at: r.at };
 }
-const old = (from: string, to: string, date: string) => oldTrainsBetween(from, to, date).map((o) => option(o, false, true)).filter(isOption);
+/** 2016 timetable between every station of both cities (the given stations first), one entry per train. */
+function old(from: string, to: string, date: string): Option[] {
+  const seen = new Set<string>(), out: Option[] = [];
+  for (const f of cityCodes(from)) for (const t of cityCodes(to)) for (const o of oldTrainsBetween(f, t, date)) {
+    if (seen.has(o.trainNo)) continue;
+    seen.add(o.trainNo);
+    const opt = option(o, false, true);
+    if (opt) out.push(opt);
+  }
+  return out.sort((a, b) => a.dep - b.dep);
+}
+const usable = (o: Option) => o.runsOnDate || !!o.runningDaysUnknown;
 
 /** Pair first legs with second legs that leave the same station (or same city) after the transfer time and within 12 h. */
 export function pairRoutes(first: Option[], second: Option[]): Route[] {
-  const usable = (o: Option) => o.runsOnDate || !!o.runningDaysUnknown;
   const out: Route[] = [];
   for (const a of first.filter(usable)) for (const b of second.filter(usable)) {
     if (a.trainNo === b.trainNo || !sameCity(a.to, b.from, station)) continue;
     const changeMin = Math.round((b.dep - a.arr) / M);
-    const transferMin = defaultTransfer(a.to, b.from);
-    if (changeMin < transferMin || changeMin > MAX_CHANGE_MIN) continue;
-    out.push({ legs: [a, b], changeAt: a.to, changeName: a.toName, changeMin, transferMin, level: levelForMargin(changeMin - transferMin) });
+    // another station of the same city needs the cross-town time (Chennai Egmore -> Chennai Central: 75 min)
+    const transferMin = defaultTransfer(a.to, b.from, station);
+    if (transferMin === null || changeMin < transferMin || changeMin > MAX_CHANGE_MIN) continue;
+    const changeName = a.to === b.from ? a.toName : `${a.toName} → ${b.fromName}`;
+    out.push({ legs: [a, b], changeAt: a.to, changeName, changeMin, transferMin, level: levelForMargin(changeMin - transferMin) });
   }
   return out;
 }
@@ -132,39 +174,58 @@ async function price(o: Option, cls: string, pax: number) {
   if (typeof s === 'string' && s) o.seats = s;
 }
 
+/** Search, counting the RailKit calls it makes (meta.railkitCalls). */
 export async function search(raw: Record<string, string | undefined>, now = Date.now()): Promise<SearchResult> {
   const started = Date.now(); // the whole request counts toward the price deadline, lookups included
   parseRest(raw, now);
   if (!code(raw.from) || !code(raw.to) || code(raw.from) === code(raw.to)) parseSearch(raw, now); // the clear error, no lookup
+  const { value, calls } = await countCalls(() => runSearch(raw, now, started));
+  value.meta.railkitCalls = calls;
+  return value;
+}
+
+async function runSearch(raw: Record<string, string | undefined>, now: number, started: number): Promise<SearchResult> {
   // Stations newer than the bundled list (anywhere in India) are looked up once so parseSearch knows them.
   await Promise.all([raw.from, raw.to].map((c) => within(stationAsync(String(c ?? '')).catch(() => undefined), 8_000)));
   const q = parseSearch(raw, now);
   const next = addDays(q.date, 1);
-  const cands = changeCandidates(q.from, q.to, 3);
-  const searches = await Promise.all([
-    live(q.from, q.to, q.date),
-    ...cands.flatMap((b) => [live(q.from, b, q.date), live(b, q.to, q.date), live(b, q.to, next)]),
-  ]);
-  const [direct, ...legs] = searches.map((x) => x.opts);
+  // RailKit lists the trains from and to the other stations of both cities too (MDU -> MAS includes Chennai Egmore)
+  const searches: Awaited<ReturnType<typeof live>>[] = [];
+  const ask = async (from: string, to: string, date: string) => { const r = await live(from, to, date); searches.push(r); return r.opts; };
+  const direct = await ask(q.from, q.to, q.date);
+  // one-change routes cost RailKit calls: only when few direct trains run that day, or when asked (changes=1)
+  const wantChanges = (opts: Option[]) => q.changes ?? opts.filter(usable).length < ENOUGH_DIRECT;
+  let places: string[] = [], routes: Route[] = [], liveLegs = false, changesSearched = false;
+  if (wantChanges(direct)) {
+    changesSearched = true;
+    places = changeCandidates(q.from, q.to, CHANGE_PLACES);
+    const first = await Promise.all(places.map((b) => ask(q.from, b, q.date)));
+    // second legs only on the days a running first leg reaches the change city (a change waits at most 12 h)
+    const days = first.map((l) => [...new Set(l.filter((o) => o.runsOnDate).flatMap((a) => [istDate(a.arr), istDate(a.arr + MAX_CHANGE_MIN * M)]))]);
+    const second = await Promise.all(places.map((b, i) => Promise.all(days[i].map((d) => ask(b, q.to, d))).then((x) => x.flat())));
+    routes = places.flatMap((_, i) => pairRoutes(first[i], second[i]));
+    liveLegs = first.some((l) => l.length > 0) || second.some((l) => l.length > 0);
+  }
   const worked = searches.filter((x) => x.ok);
   let source: SearchResult['source'] = 'live', note: string | undefined;
-  let directOpts = direct, routes: Route[] = [];
-  if (direct.length || legs.some((l) => l.length)) {
-    routes = cands.flatMap((_, i) => pairRoutes(legs[3 * i], [...legs[3 * i + 1], ...legs[3 * i + 2]]));
-    // a failed search looks like "no trains": say so when any of them failed (direct or a change leg)
-    if (worked.length < searches.length) note = PARTLY_NOTE;
-  } else {
+  let directOpts = direct;
+  // a failed search looks like "no trains": say so when any of them failed (direct or a change leg)
+  if (direct.length || liveLegs) { if (worked.length < searches.length) note = PARTLY_NOTE; }
+  else {
     // nothing live at all: no key, budget used up, or the provider is down
     const oldDirect = old(q.from, q.to, q.date);
-    const oldRoutes = cands.flatMap((b) => pairRoutes(old(q.from, b, q.date), [...old(b, q.to, q.date), ...old(b, q.to, next)]));
+    changesSearched = wantChanges(oldDirect);
+    places = changesSearched ? (places.length ? places : changeCandidates(q.from, q.to, CHANGE_PLACES)) : [];
+    const oldRoutes = places.flatMap((b) => pairRoutes(old(q.from, b, q.date), [...old(b, q.to, q.date), ...old(b, q.to, next)]));
     if (oldDirect.length || oldRoutes.length) { source = 'timetable'; note = TIMETABLE_NOTE; directOpts = oldDirect; routes = oldRoutes; }
     else note = NOTHING_NOTE;
   }
   directOpts.sort((a, b) => Number(b.runsOnDate) - Number(a.runsOnDate) || a.dep - b.dep);
   // a route using a train that also runs direct is pointless: board that train at the start instead
-  const directNos = new Set(directOpts.filter((o) => o.runsOnDate || o.runningDaysUnknown).map((o) => o.trainNo));
+  const directNos = new Set(directOpts.filter(usable).map((o) => o.trainNo));
   const oneChange = bestRoutes(routes.filter((r) => !directNos.has(r.legs[0].trainNo) && !directNos.has(r.legs[1].trainNo)), 3);
-  if (source === 'live') {
+  const faresSearched = source === 'live' && q.fares;
+  if (faresSearched) {
     // fares and seats for the top 3 options only: running direct trains first, then routes
     const top = [...directOpts.filter((o) => o.runsOnDate).map((o) => [o]), ...oneChange.map((r) => [...r.legs])].slice(0, 3);
     // prices only while the request has time (API Gateway: 29 s); late answers still land in the cache for the next search
@@ -175,31 +236,102 @@ export async function search(raw: Record<string, string | undefined>, now = Date
   const ats = worked.map((x) => x.at).filter((x): x is number => typeof x === 'number');
   const checkedAt = source === 'live' && ats.length ? Math.min(...ats) : Date.now();
   const noteCode = note === TIMETABLE_NOTE ? 'timetable2016' as const : note === NOTHING_NOTE ? 'nothing' as const : note === PARTLY_NOTE ? 'partly' as const : undefined;
-  return { checkedAt, source, ...(note ? { note, noteCode } : {}), direct: directOpts, oneChange };
+  return {
+    checkedAt, source, ...(note ? { note, noteCode } : {}), direct: directOpts, oneChange,
+    meta: { railkitCalls: 0, changesSearched, changePlaces: places, faresSearched },
+  };
 }
 
-const ALL = Object.entries(stations as unknown as Record<string, [number, number, string]>).map(([code, [, , name]]) => ({ code, name, low: name.toLowerCase() }));
+const LOCAL = stations as unknown as Record<string, [number, number, string]>;
+type Entry = { code: string; name: string; words: string[]; names: string[] };
+let INDEX: Entry[] | undefined;
 
-/** Station picker: exact code first, then name words or codes starting with the text, then anywhere; busy stations first. */
-export function searchStations(q: string, max = 8): { code: string; name: string }[] {
-  const s = String(q ?? '').trim().toLowerCase().slice(0, 40);
-  if (!s) return [];
-  const S = s.toUpperCase();
-  const hits: { code: string; name: string; score: number; trains: number }[] = [];
-  for (const st of ALL) {
-    const score = st.code === S ? 0 : st.code.startsWith(S) || st.low.startsWith(s) || st.low.split(/[\s\-.()/]+/).some((w) => w.startsWith(s)) ? 1 : st.low.includes(s) ? 2 : -1;
-    if (score >= 0) hits.push({ code: st.code, name: st.name, score, trains: trainsAt(st.code).length });
+/**
+ * One entry per current station: the bundled list plus new and renamed stations (station-overrides.json), with the
+ * current name and every older name (CSMT is also "Mumbai CST", PRYJ also "Allahabad Jn").
+ */
+function index(): Entry[] {
+  if (INDEX) return INDEX;
+  const names = new Map<string, Set<string>>();
+  const add = (code: string, name: string) => (names.get(code) ?? names.set(code, new Set()).get(code)!).add(name.toLowerCase());
+  for (const [code, [, , name]] of Object.entries(LOCAL)) add(currentCode(code), name);
+  for (const code of Object.keys(overrides.stations)) add(code, station(code)?.name ?? code);
+  INDEX = [...names].flatMap(([code, set]) => {
+    const s = station(code);
+    if (!s) return [];
+    const all = [s.name.toLowerCase(), ...set];
+    return [{ code, name: s.name, names: all, words: all.flatMap((n) => n.split(/[\s\-.()/,]+/).filter(Boolean)) }];
+  });
+  return INDEX;
+}
+
+/** Old and local spellings: each city's own words (cities.ts), plus a few station names. */
+const SYNONYMS: string[][] = [...CITIES.map((c) => c.names), ['madgaon', 'margao'], ['mughalsarai', 'deen dayal'], ['jhansi', 'virangana']];
+
+/** The text as typed plus the same text in the other spellings: "bombay central" -> "mumbai central", "bangal" -> "bengaluru". */
+export function spellings(q: string): string[] {
+  const out = new Set([q]);
+  // a whole word from 3 letters ("goa"), the start of one from 4 ("bang"): "new" alone would pull in all of Delhi
+  if (q.length >= 3) for (const g of SYNONYMS) for (const w of g) {
+    if (w === q || (q.length >= 4 && w.startsWith(q))) g.forEach((v) => out.add(v));
+    else if (q.startsWith(w + ' ')) g.forEach((v) => out.add(v + q.slice(w.length)));
   }
-  hits.sort((a, b) => a.score - b.score || b.trains - a.trains || a.name.length - b.name.length);
-  return hits.slice(0, Math.max(1, Math.min(max, 8))).map(({ code, name }) => ({ code, name }));
+  return [...out];
 }
+
+/** Cities (and Goa) named by the text: the whole name from 3 letters, its start from 4; exact names first. */
+function citiesFor(q: string) {
+  if (q.length < 3) return [];
+  const all = [...CITIES, ...REGIONS];
+  const words = (c: (typeof all)[number]) => [c.name.toLowerCase(), ...c.names];
+  const hit = (c: (typeof all)[number]) => (words(c).includes(q) ? 0 : q.length >= 4 && words(c).some((n) => n.startsWith(q)) ? 1 : -1);
+  return all.map((c) => ({ c, h: hit(c) })).filter((x) => x.h >= 0).sort((a, b) => a.h - b.h).map((x) => x.c);
+}
+
+/**
+ * How busy a station is: big junctions first (the engine's list, which has new terminals such as SMVB that the 2016
+ * data lacks), then the express trains (numbers starting 1 or 2) stopping there in the 2016 timetable.
+ */
+const busy = (code: string) => (BIG_JUNCTIONS.has(code) ? 10_000 : 0) + trainsAt(code).filter(([no]) => /^[12]/.test(no)).length;
+
+export interface StationHit { code: string; name: string; city?: string }
+
+/**
+ * Station picker: exact code (old codes too) first; then, when the text is a city (Chennai, Madras, Bombay, Goa...),
+ * all its stations, main station first, then the busiest; then names or codes starting with the text in any spelling,
+ * then names containing it. Busy stations first within each group. Each hit has its current name and its city.
+ */
+export function searchStations(q: string, max = 8): StationHit[] {
+  const s = String(q ?? '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
+  if (!s) return [];
+  const S = s.toUpperCase(), exact = currentCode(S);
+  const vs = spellings(s);
+  const score = new Map<string, number>();
+  const better = (code: string, n: number) => { if (!(score.get(code)! <= n)) score.set(code, n); };
+  // a city typed in full ("goa", "pune") comes before a station code that happens to match it (GOA is Gohad Road)
+  citiesFor(s).forEach((c, ci) => {
+    const [main, ...rest] = c.codes.filter((code) => station(code));
+    const base = [c.name.toLowerCase(), ...c.names].includes(s) ? -1 : 1;
+    [main, ...rest.sort((a, b) => busy(b) - busy(a))].forEach((code, i) => better(code, base + ci * 0.01 + i * 0.0001));
+  });
+  for (const st of index()) {
+    if (st.code === exact) better(st.code, 0);
+    else if (st.code.startsWith(S) || vs.some((v) => st.words.some((w) => w.startsWith(v)) || st.names.some((n) => n.startsWith(v)))) better(st.code, 2);
+    else if (vs.some((v) => st.names.some((n) => n.includes(v)))) better(st.code, 3);
+  }
+  const hits = [...score].map(([code, sc]) => ({ code, sc, n: sc >= 2 ? busy(code) : 0, name: station(code)!.name }));
+  hits.sort((a, b) => a.sc - b.sc || b.n - a.n || a.name.length - b.name.length);
+  return hits.slice(0, Math.max(1, Math.min(max, 8))).map(({ code, name }) => hit(code, name));
+}
+
+const hit = (code: string, name: string): StationHit => { const city = cityOf(code)?.name; return city ? { code, name, city } : { code, name }; };
 
 /** Picker across all of India: the bundled list first; when it has few matches, RailKit's station search (new stations). */
 /** `mayAsk` is checked only when RailKit would be asked (the caller's share of lookups, see api.ts). */
-export async function searchStationsAll(q: string, max = 8, mayAsk: () => Promise<boolean> = async () => true): Promise<{ code: string; name: string }[]> {
+export async function searchStationsAll(q: string, max = 8, mayAsk: () => Promise<boolean> = async () => true): Promise<StationHit[]> {
   const local = searchStations(q, max);
   if (local.length >= 3 || String(q ?? '').trim().length < 4 || !(await mayAsk())) return local;
   const live = await stationsByNameLive(String(q ?? '').slice(0, 40)).catch(() => []);
   const seen = new Set(local.map((s) => s.code));
-  return [...local, ...live.filter((s) => !seen.has(s.code) && seen.add(s.code))].slice(0, max);
+  return [...local, ...live.filter((s) => !seen.has(s.code) && seen.add(s.code)).map((s) => hit(s.code, s.name))].slice(0, max);
 }

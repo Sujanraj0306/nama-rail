@@ -41,7 +41,7 @@ describe('connection', () => {
     t.legs[1] = { ...t.legs[1], from: 'NDLS', stops: [{ code: 'NDLS', name: 'New Delhi', lat: 28.64, lon: 77.22 }] };
     const c = tick(t, [ob('11111', 10, 0)], T0 + 10 * M, emptyState()).result.connections[0];
     expect(c.level).toBe('red');
-    expect(c.reason).toMatch(/do not connect/);
+    expect(c.reason).toMatch(/different cities. This change is not possible/);
     t.legs[1] = { ...t.legs[1], from: 'LJN', stops: [{ code: 'LJN', name: 'Lucknow Jn', lat: 26.86, lon: 80.94 }] }; // same city: the cross-town time applies
     expect(tick(t, [ob('11111', 10, 0)], T0 + 10 * M, emptyState()).result.connections[0].level).toBe('green');
   });

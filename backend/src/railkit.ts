@@ -4,6 +4,7 @@
  * No RAPIDAPI_KEY (local runs, tests) means null at once, with no SDK call.
  */
 import * as rk from 'railkit';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { get, put } from './db';
 import { monthlyCap, takeCall } from './budget';
@@ -27,6 +28,16 @@ const log = (fn: RkFn, ms: number, ok: boolean, month: number, reason?: RkFail) 
 
 class Timeout extends Error {}
 
+/** Counts the SDK calls (not cache hits) made inside one piece of work, e.g. one search (meta.railkitCalls). */
+const counter = new AsyncLocalStorage<{ n: number }>();
+export async function countCalls<T>(work: () => Promise<T>): Promise<{ value: T; calls: number }> {
+  const box = { n: 0 };
+  const value = await counter.run(box, work);
+  return { value, calls: box.n };
+}
+/** Calls counted so far in the current piece of work (0 outside countCalls). */
+export const callsSoFar = () => counter.getStore()?.n ?? 0;
+
 export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: { trim?: (data: any) => any; timeoutMs?: number } = {}): Promise<RkResult | null> {
   const key = process.env.RAPIDAPI_KEY;
   if (!key) return null;
@@ -40,6 +51,8 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
     const taken = await takeCall(now);
     if (taken === null) { log(fn, 0, false, monthlyCap(), 'budget'); return { ok: false, reason: 'budget', at: now }; }
     month = taken;
+    const box = counter.getStore();
+    if (box) box.n++;
 
     if (configuredWith !== key) { rk.configure(key); configuredWith = key; }
     let timer: ReturnType<typeof setTimeout> | undefined;

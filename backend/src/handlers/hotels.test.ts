@@ -4,6 +4,7 @@ vi.mock('../db', () => import('../testing/memdb'));
 import { store } from '../testing/memdb';
 import { handler, MIRRORS, PHOTON } from './hotels';
 import { queueHotels } from '../recovery';
+import { NEARBY_URL } from '../places';
 
 const ok = (body: unknown) => ({ ok: true, status: 200, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
 const hotel = { lat: 26.833, lon: 80.924, tags: { name: 'Hotel Test', tourism: 'hotel' } };
@@ -15,8 +16,8 @@ const feature = (name: string, lat: number, lon: number) => ({ geometry: { coord
 describe('hotels function (Photon first, then OpenStreetMap Overpass)', () => {
   const old = globalThis.fetch;
   let log: ReturnType<typeof vi.spyOn>;
-  beforeEach(() => { store.clear(); log = vi.spyOn(console, 'log').mockImplementation(() => {}); });
-  afterEach(() => { globalThis.fetch = old; vi.restoreAllMocks(); });
+  beforeEach(() => { store.clear(); delete process.env.GOOGLE_MAPS_KEY; log = vi.spyOn(console, 'log').mockImplementation(() => {}); });
+  afterEach(() => { globalThis.fetch = old; delete process.env.GOOGLE_MAPS_KEY; vi.restoreAllMocks(); });
 
   it('mirrors in order; an HTML error page or a JSON runtime error is not "no hotels"; one log line per attempt', async () => {
     await queueHotels('LKO');
@@ -57,5 +58,41 @@ describe('hotels function (Photon first, then OpenStreetMap Overpass)', () => {
     await handler();
     expect(store.get('HOTELS#DBG|LIST').hotels).toEqual([]);
     expect(store.has('HOTELQ|DBG')).toBe(false);
+  });
+
+  it('a station queued under its old code (CSTM): looked up at its current position, list kept under the current code (CSMT)', async () => {
+    store.set('HOTELQ|CSTM', { pk: 'HOTELQ', sk: 'CSTM' });
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => { urls.push(url); return ok({ features: [feature('Test CSMT Hotel', 18.941, 72.836)] }); }) as any;
+    await handler();
+    expect(urls[0]).toContain('lat=18.94');
+    expect(log.mock.calls.map((c) => c[0])).toEqual(['hotels CSMT photon 200 1']);
+    expect(store.get('HOTELS#CSMT|LIST').hotels.map((h: any) => h.name)).toEqual(['Test CSMT Hotel']);
+    expect(store.has('HOTELS#CSTM|LIST')).toBe(false);
+    expect(store.has('HOTELQ|CSTM')).toBe(false);
+  });
+
+  it('a connection turned amber, with a Google key: place IDs prefetched (IDs only), then OpenStreetMap; a cached list is not fetched again', async () => {
+    process.env.GOOGLE_MAPS_KEY = 'test-key-hotelsfn';
+    await queueHotels('MAS', { google: true });
+    const seen: { url: string; mask?: string }[] = [];
+    globalThis.fetch = (async (url: string, init: any) => {
+      seen.push({ url, mask: init?.headers?.['X-Goog-FieldMask'] });
+      return url === NEARBY_URL ? { ok: true, status: 200, json: async () => ({ places: [{ id: 'g1', location: { latitude: 13.086, longitude: 80.276 } }] }) } : ok({ features: [feature('Near Hotel', 13.086, 80.276)] });
+    }) as any;
+    await handler();
+    expect(seen.map((x) => x.url.startsWith(PHOTON) ? 'photon' : x.url)).toEqual([NEARBY_URL, 'photon']);
+    expect(seen[0].mask).toBe('places.id,places.location');
+    expect(store.get('GPLACES#MAS|IDS')).toMatchObject({ ids: ['g1'], via: 'nearby' });
+    expect(store.get('HOTELS#MAS|LIST').hotels.map((h: any) => h.name)).toEqual(['Near Hotel']);
+    for (const c of log.mock.calls) expect(String(c[0])).not.toContain('test-key-hotelsfn');
+    // queued again later: IDs known and the OpenStreetMap list cached, so nothing to do
+    seen.length = 0;
+    await queueHotels('MAS', { google: true });
+    expect(store.has('HOTELQ|MAS')).toBe(false);
+    store.set('HOTELQ|MAS', { pk: 'HOTELQ', sk: 'MAS' });
+    await handler();
+    expect(seen).toEqual([]);
+    expect(store.has('HOTELQ|MAS')).toBe(false);
   });
 });
