@@ -81,8 +81,13 @@ describe('live status (trackTrainV2)', () => {
     { stnCode: 'ALJN', status: 'at-station', arrival: { scheduled: '22:33 17-Dec', actual: '23:20 17-Dec' }, departure: { scheduled: '22:35 17-Dec', actual: null } },
     { stnCode: 'TDL', status: 'upcoming', arrival: { scheduled: '23:38 17-Dec', actual: null }, departure: { scheduled: '23:40 17-Dec', actual: null } },
   ];
-  it('real response: at the origin, on time', () => {
-    expect(parseTrack('12554', '2026-12-17', fx('track-v2-12554.json').data, 123)).toEqual({ trainNo: '12554', at: 123, delayMin: 0, source: 'feed' });
+  it('real response that is not live (isLive false, last update a day old): no reading, never "on time"', async () => {
+    const d = fx('track-v2-12554.json').data, asked = IST('2026-12-18T20:16:00');
+    expect(parseTrack('12554', '2026-12-17', d, asked)).toBeNull();
+    expect(parseTrack('12554', '2026-12-17', { ...d, isLive: undefined }, asked)).toBeNull(); // last update 23.5 h old
+    expect(parseTrack('12554', '2026-12-17', { ...d, isLive: true, lastUpdatedAt: 'Dec 18, 2026, 19:50' }, asked)).toMatchObject({ delayMin: 0 });
+    sdk.trackTrainV2.mockResolvedValue(fx('track-v2-12554.json'));
+    expect(await liveFeed('12554', '2026-12-17', undefined, asked)).toEqual({ obs: null, failed: true, reason: 'stale' });
   });
   it('synthetic running train: delay at the last reached stop, plus the passenger’s actual departure and arrival', () => {
     const o = parseTrack('12554', '2026-12-17', { route }, 5, { from: 'NDLS', to: 'ALJN' })!;

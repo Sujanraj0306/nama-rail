@@ -107,6 +107,16 @@ describe('tracking', () => {
     await refreshFeed((await load(c.body.token))!);
     expect(liveFeed).toHaveBeenCalledTimes(1);
   });
+  it('a live answer that is not live (stale) after departure keeps the honest note; before departure it is normal', async () => {
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }] });
+    liveFeed.mockResolvedValue({ obs: null, failed: true, reason: 'stale' });
+    const t = (await load(c.body.token))!;
+    await refreshFeed(t, istToEpoch(D, '19:00')); // before the train leaves
+    expect(t.dataNote).toBeUndefined();
+    t.feedAt = undefined;
+    await refreshFeed(t, istToEpoch(D, '21:00'));
+    expect(t.dataNote).toBe('Live data unavailable, showing timetable');
+  });
   it('the demo trip tracks from the start and keeps its shape', async () => {
     const c = await call('POST', '/trips', { demo: true });
     expect(c.body.trips).toEqual([{ token: c.body.token, code: c.body.code }]);

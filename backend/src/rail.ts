@@ -212,12 +212,32 @@ const trimTrack = (d: any) => ({
   route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false).map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure })),
 });
 
+/** "Dec 17, 2026, 20:40" (IST) -> epoch ms */
+function updatedAt(s: unknown): number | undefined {
+  const m = String(s ?? '').trim().match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})/);
+  const mo = m ? MONTHS.indexOf(m[1].toLowerCase()) : -1;
+  return m && mo >= 0 ? Date.UTC(Number(m[3]), mo, Number(m[2]), Number(m[4]), Number(m[5])) - IST : undefined;
+}
+/** A reading older than this is not live. */
+const STALE_MS = 90 * M;
+/**
+ * The feed says this is not a live reading: isLive false, or its last update is old. RailKit answers a run it has lost
+ * track of with the scheduled times as "actual" (an on-time train that never left), which must not count as a reading.
+ */
+export function staleTrack(d: any, at: number): boolean {
+  if (d?.isLive === false) return true;
+  const u = updatedAt(d?.lastUpdatedAt);
+  return u !== undefined && at - u > STALE_MS;
+}
+
 /**
  * Delay = latest actual vs scheduled time at the last passed / at-station stop, else the feed's own delay figure.
- * Null while the run has not started or the data says nothing. `leg` adds the passenger's actual departure and arrival.
+ * Null while the run has not started, when the reading is not live (staleTrack), or when the data says nothing.
+ * `leg` adds the passenger's actual departure and arrival.
  */
 export function parseTrack(trainNo: string, startYmd: string, d: any, at: number, leg?: { from: string; to: string }): Observation | null {
   if (/cancel/i.test(`${d?.status ?? ''} ${d?.statusText ?? ''}`)) return { trainNo, at, delayMin: 0, source: 'feed', cancelled: true };
+  if (staleTrack(d, at)) return null;
   const route: any[] = Array.isArray(d?.route) ? d.route : [];
   const reached = route.filter((s) => s?.status === 'passed' || s?.status === 'at-station');
   if (!reached.length) return null;
@@ -243,13 +263,15 @@ export function parseTrack(trainNo: string, startYmd: string, d: any, at: number
   return o;
 }
 
-/** Live reading plus whether the source failed (as opposed to "run not started yet"). */
-export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: string; to: string }, now = Date.now()): Promise<{ obs: Observation | null; failed: boolean; reason?: RkFail | 'no-key' }> {
+/** Live reading plus whether the source failed (as opposed to "run not started yet"); 'stale': it answered, but not live. */
+export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: string; to: string }, now = Date.now()): Promise<{ obs: Observation | null; failed: boolean; reason?: RkFail | 'no-key' | 'stale' }> {
   // RailKit tracks runs that started today or up to five days ago; other dates are not worth a call
   if (startYmd > istYmd(now) || startYmd < istYmd(now - 5 * DAY)) return { obs: null, failed: false };
   const r = await call('trackTrainV2', [trainNo, ymdToDmy(startYmd)], 300, { trim: trimTrack });
   if (!r) return { obs: null, failed: true, reason: 'no-key' };
   if (!r.ok) return { obs: null, failed: true, reason: r.reason };
+  const cancelled = /cancel/i.test(`${r.data?.status ?? ''} ${r.data?.statusText ?? ''}`);
+  if (!cancelled && staleTrack(r.data, r.at)) return { obs: null, failed: true, reason: 'stale' };
   return { obs: parseTrack(trainNo, startYmd, r.data, r.at, leg), failed: false };
 }
 

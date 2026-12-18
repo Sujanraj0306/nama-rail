@@ -442,7 +442,7 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
       l.checkedAt = r.obs.at;
       if (r.obs.arrivedAt) l.arrivedAt = r.obs.arrivedAt; // stop asking about a train the passenger has left
       await put({ pk: `TRIP#${t.token}`, sk: `OBS#${new Date(r.obs.at).toISOString()}#${l.id}`, obs: r.obs, ttl: ttl(3) });
-    } else if (r.failed && (r.reason !== 'api' || now >= l.schedDep)) failed = true; // "not available" before departure is normal
+    } else if (r.failed && ((r.reason !== 'api' && r.reason !== 'stale') || now >= l.schedDep)) failed = true; // "not available" / not live before departure is normal
   }));
   if (failed) t.dataNote = DATA_NOTE;
   else if (worked) t.dataNote = undefined;
