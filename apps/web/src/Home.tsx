@@ -25,6 +25,8 @@ export function Home({ t, lang }: { t: Dict; lang: Lang }) {
         <span className="eyebrow"><Icon name="shield" size={14} />{t.eyebrow}</span>
         <h1 className="tagline">{t.tagline}</h1>
         <p className="lede">{t.lede}</p>
+        {/* on a phone the demo button sits two screens down: a short way to it at the top */}
+        <button className="link demo-link" disabled={busy} onClick={demo}><Icon name="play" size={14} fill />{t.demoLink}</button>
         <ul className="points">{t.points.map((x, i) => <li key={x}><span className="tick"><Icon name={['bell', 'wifiOff', 'undo'][i]} size={15} /></span>{x}</li>)}</ul>
       </section>
       <div className="home-main">

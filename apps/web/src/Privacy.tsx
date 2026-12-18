@@ -45,7 +45,7 @@ const P: Record<Lang, { title: string; updated: string; short: string; storeH: s
     never: ['Sell or rent your data.', 'Show ads or track you across other sites.', 'Put your PNR, berth or name in WhatsApp replies.', 'Charge a stranded passenger.'],
     deleteH: 'Delete your data',
     deleteIn: 'This deletes your phone number, your list of trips, your sign-in sessions and WhatsApp alerts at once. To stop WhatsApp alerts only, send STOP.',
-    deleteOut: 'Without an account we hold no phone number. Remove a trip from this phone with "Remove" on the home screen; on our side it is deleted 30 days after the journey. If you signed in on another phone, sign in here to delete your account.',
+    deleteOut: 'Without an account we hold no phone number. Remove a trip from this phone with "Remove from this phone" in My trips; on our side it is deleted 30 days after the journey. If you signed in on another phone, sign in here to delete your account.',
     signIn: 'Sign in to delete my account',
     contactH: 'Contact', contact: 'Questions or a request about your data:', contactLink: 'open an issue on GitHub',
   },
@@ -81,7 +81,7 @@ const P: Record<Lang, { title: string; updated: string; short: string; storeH: s
     never: ['आपका डेटा बेचना या किराये पर देना।', 'विज्ञापन दिखाना या दूसरी साइटों पर आपको ट्रैक करना।', 'WhatsApp जवाब में आपका PNR, बर्थ या नाम लिखना।', 'फँसे हुए यात्री से पैसे लेना।'],
     deleteH: 'अपना डेटा मिटाएँ',
     deleteIn: 'इससे आपका फ़ोन नंबर, यात्राओं की सूची, साइन-इन सेशन और WhatsApp अलर्ट एक साथ मिट जाते हैं। सिर्फ़ WhatsApp अलर्ट रोकने के लिए STOP भेजें।',
-    deleteOut: 'बिना अकाउंट के हमारे पास कोई फ़ोन नंबर नहीं है। होम स्क्रीन पर "हटाएँ" से इस फ़ोन से यात्रा हटाएँ; हमारी तरफ़ वह यात्रा के 30 दिन बाद मिट जाती है। अगर आपने किसी दूसरे फ़ोन पर साइन इन किया था, तो अकाउंट मिटाने के लिए यहाँ साइन इन करें।',
+    deleteOut: 'बिना अकाउंट के हमारे पास कोई फ़ोन नंबर नहीं है। मेरी यात्राएँ में "इस फ़ोन से हटाएँ" से इस फ़ोन से यात्रा हटाएँ; हमारी तरफ़ वह यात्रा के 30 दिन बाद मिट जाती है। अगर आपने किसी दूसरे फ़ोन पर साइन इन किया था, तो अकाउंट मिटाने के लिए यहाँ साइन इन करें।',
     signIn: 'अकाउंट मिटाने के लिए साइन इन करें',
     contactH: 'संपर्क', contact: 'आपके डेटा के बारे में सवाल या अनुरोध:', contactLink: 'GitHub पर issue खोलें',
   },
@@ -108,7 +108,9 @@ export function Privacy({ lang }: { lang: Lang }) {
       <section className="card" id="delete">
         <h2>{p.deleteH}</h2>
         {note && <p className="ok small" role="status"><Icon name="check" size={15} /> {note}</p>}
+        {/* just deleted: the confirmation only, not a sign-in button asking to delete the account again */}
         {s ? <><p className="small">{p.deleteIn}</p><DeleteAccount lang={lang} className="danger-btn wide" onDone={setNote} /></>
+          : note ? <p className="small muted">{p.deleteOut.split(/(?<=30 days after the journey\.|यात्रा के 30 दिन बाद मिट जाती है।)/)[0]}</p>
           : <><p className="small">{p.deleteOut}</p><button className="secondary wide" onClick={() => navigate('/login?next=/privacy')}>{p.signIn}</button></>}
       </section>
       <section className="card slim"><h2>{p.contactH}</h2><p className="small">{p.contact} <a href={CONTACT} target="_blank" rel="noopener">{p.contactLink}</a>.</p></section>
