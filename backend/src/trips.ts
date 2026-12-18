@@ -40,22 +40,22 @@ async function save(t: TripMeta) {
 }
 export const load = (token: string) => get<TripMeta>(`TRIP#${token}`, 'META');
 
-async function legsFromInput(text: string | undefined, pnrs: string[] | undefined, startIdx: number): Promise<TripLeg[]> {
+async function legsFromInput(text: string | undefined, pnrs: string[] | undefined, startIdx: number, started = Date.now()): Promise<TripLeg[]> {
   let list = pnrs?.filter((p) => /^\d{10}$/.test(p)) ?? [];
   if (!list.length && text) list = extractPnrs(text);
   if (!list.length && text && text.length > 20) list = await pnrsFromText(text);
   if (!list.length) throw new UserError('No 10-digit PNR found. Paste the booking SMS or type the PNR.');
-  return legsFromPnrs(list, startIdx);
+  return legsFromPnrs(list, startIdx, started);
 }
 
 /** Time left for schedule lookups inside one request (API Gateway allows 29 s). */
 const REQUEST_BUDGET = 26_000;
 
-async function legsFromPnrs(list: string[], startIdx: number): Promise<TripLeg[]> {
+/** `started` is when the request began: reading a picture or an SMS with the AI helper uses up part of the budget. */
+async function legsFromPnrs(list: string[], startIdx: number, started = Date.now()): Promise<TripLeg[]> {
   if (list.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
   // in parallel, and the timetable only while time is left: a PNR lookup alone can take 10-25 s.
   // Without a current timetable the 2016 timetable fills in (labelled); without either the leg keeps the ticket's own times.
-  const started = Date.now();
   return Promise.all(list.map(async (p, i) => {
     const info = await pnrStatus(p);
     if (!info) throw new UserError(`Could not look up PNR ${maskPnr(p)} right now. Try again in a minute, or use the demo trip.`, 502);
@@ -205,10 +205,11 @@ export async function createTrip(input: CreateInput) {
     const t = await newTrip(demoTrip(token, now).legs, { lang: input.lang, owner: input.owner, demo: { t0: now, createdAt: now }, trackingFrom: now }, token);
     return { token: t.token, code: t.code, warnings: [] as string[], trips: [{ token: t.token, code: t.code }] };
   }
+  const started = Date.now();
   let legs: TripLeg[];
   if (input.trains !== undefined) legs = await legsFromTrains(input.trains);
-  else if (input.image !== undefined) legs = await legsFromPnrs(await pnrsFromPicture(input.image), 0);
-  else legs = await legsFromInput(input.text, input.pnrs, 0);
+  else if (input.image !== undefined) legs = await legsFromPnrs(await pnrsFromPicture(input.image), 0, started);
+  else legs = await legsFromInput(input.text, input.pnrs, 0, started);
   const groups = groupLegs(legs, station) as TripLeg[][];
   const warnings: string[] = [];
   if (groups.length > 1) warnings.push(`These tickets do not connect, so they are saved as ${groups.length} separate trips.`);
