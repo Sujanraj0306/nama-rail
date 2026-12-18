@@ -92,7 +92,10 @@ describe('search: direct trains', () => {
     failing.add('LKO-DBG'); // the direct search fails
     const r = await search({ from: 'LKO', to: 'DBG', date: DATE }, NOW);
     expect(r.source).toBe('live');
-    expect(r.direct).toEqual([]);
+    // never "no direct train": the 2016 timetable's direct trains, labelled, running days unknown, no fare lookups
+    expect(r.direct.map((o) => [o.trainNo, o.runsOnDate, o.runningDaysUnknown])).toEqual([['15000', false, true]]);
+    expect(r.meta).toMatchObject({ directFailed: true, directSource: 'timetable2016' });
+    expect(fare).not.toHaveBeenCalledWith('15000', expect.anything(), expect.anything(), expect.anything(), expect.anything());
     expect(r.oneChange).toHaveLength(1);
     expect(r.note).toBe(PARTLY_NOTE);
     failing.clear(); failing.add('LKO-GKP'); failing.add('GKP-DBG'); // the change searches fail, the direct one works
@@ -100,6 +103,13 @@ describe('search: direct trains', () => {
     const r2 = await search({ from: 'LKO', to: 'DBG', date: DATE }, NOW);
     expect(r2.direct).toHaveLength(1);
     expect(r2.note).toBe(PARTLY_NOTE);
+    expect(r2.meta.directFailed).toBeUndefined();
+    failing.clear(); failing.add('LKO-DBG');
+    useTimetable({ trains: {} }); // and with nothing in 2016 either: still marked as failed, not as "none"
+    const r0 = await search({ from: 'LKO', to: 'DBG', date: DATE, changes: '1' }, NOW);
+    expect(r0.direct).toEqual([]);
+    expect(r0.meta.directFailed).toBe(true);
+    expect(r0.meta.directSource).toBeUndefined();
   });
   it('the seat answer carries the fare: one RailKit call per option, no fareLookup', async () => {
     lists[`LKO-DBG-${DATE}`] = [tr('11001', 'LKO', 'DBG', DATE, '06:00', 600)];

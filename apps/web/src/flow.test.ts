@@ -95,6 +95,8 @@ describe('track a searched trip', () => {
     expect(trainsFor([{ trainNo: '12651', from: 'MDU', to: 'MS', dep: T0, arr }], 'SL', 'live')).toEqual([
       { trainNo: '12651', date: '2026-12-19', from: 'MDU', to: 'MS', cls: 'SL', dep: T0, arr, source: 'live' },
     ]);
+    // a 2016 train in a live answer (the direct search failed) is sent as from the timetable
+    expect(trainsFor([{ trainNo: '16731', from: 'MDU', to: 'SBC', dep: T0, arr, runningDaysUnknown: true }], 'SL', 'live')[0].source).toBe('timetable');
   });
 });
 

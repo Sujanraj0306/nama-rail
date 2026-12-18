@@ -50,6 +50,10 @@ export interface SearchMeta {
   faresSearched: boolean;
   /** both stations are in this city: only trains between exactly these two, never one-change routes */
   sameCity?: string;
+  /** the live search for direct trains failed (other searches worked): `direct` is not "no trains" */
+  directFailed?: boolean;
+  /** then the direct trains come from the 2016 timetable (labelled in the app, check times) */
+  directSource?: 'timetable2016';
 }
 /** noteCode names the note for the app (shown in the user's language); note is the English text. */
 export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: 'timetable2016' | 'nothing' | 'partly' | 'sameCity'; direct: Option[]; oneChange: Route[]; meta: SearchMeta }
@@ -204,6 +208,7 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   const searches: Awaited<ReturnType<typeof live>>[] = [];
   const ask = async (from: string, to: string, date: string) => { const r = await live(from, to, date); searches.push(r); return r.opts; };
   const direct = (await ask(q.from, q.to, q.date)).filter((o) => !city || (currentCode(o.from) === q.from && currentCode(o.to) === q.to));
+  const directOk = searches[0].ok;
   // one-change routes cost RailKit calls: only when few direct trains run that day, or when asked (changes=1)
   const wantChanges = (opts: Option[]) => !city && (q.changes ?? opts.filter(usable).length < ENOUGH_DIRECT);
   let places: string[] = [], routes: Route[] = [], liveLegs = false, changesSearched = false;
@@ -219,9 +224,18 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   }
   const worked = searches.filter((x) => x.ok);
   let source: SearchResult['source'] = 'live', note: string | undefined;
-  let directOpts = direct;
+  let directOpts = direct, directOld = false;
+  const directFailed = !directOk;
   // a failed search looks like "no trains": say so when any of them failed (direct or a change leg)
-  if (direct.length || liveLegs) { if (worked.length < searches.length) note = PARTLY_NOTE; }
+  if (direct.length || liveLegs) {
+    if (worked.length < searches.length) note = PARTLY_NOTE;
+    // the direct search itself failed while change legs came back: never "no direct train"; the 2016 timetable's
+    // direct trains fill in, labelled (they are often the quickest way, e.g. Madurai -> Bengaluru)
+    if (!directOk) {
+      directOpts = old(q.from, q.to, q.date, !!city);
+      directOld = directOpts.length > 0;
+    }
+  }
   else {
     // nothing live at all: no key, budget used up, or the provider is down
     const oldDirect = old(q.from, q.to, q.date, !!city);
@@ -249,7 +263,10 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   const noteCode = note === TIMETABLE_NOTE ? 'timetable2016' as const : note === NOTHING_NOTE ? 'nothing' as const : note === PARTLY_NOTE ? 'partly' as const : city && note ? 'sameCity' as const : undefined;
   return {
     checkedAt, source, ...(note ? { note, noteCode } : {}), direct: directOpts, oneChange,
-    meta: { railkitCalls: 0, changesSearched, changePlaces: places, changePlaceNames: places.map((c) => station(c)?.name ?? c), faresSearched, ...(city ? { sameCity: city.name } : {}) },
+    meta: {
+      railkitCalls: 0, changesSearched, changePlaces: places, changePlaceNames: places.map((c) => station(c)?.name ?? c), faresSearched, ...(city ? { sameCity: city.name } : {}),
+      ...(directFailed ? { directFailed } : {}), ...(directOld ? { directSource: 'timetable2016' as const } : {}),
+    },
   };
 }
 

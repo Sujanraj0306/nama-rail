@@ -90,6 +90,7 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
   const routes = [...r.oneChange].sort((a, b) => Number(left(a.legs)) - Number(left(b.legs)));
   const allGone = sorted.length + routes.length > 0 && sorted.every((o) => left([o])) && routes.every((x) => left(x.legs));
   const direct = all ? sorted : sorted.slice(0, 5);
+  const oldDirect = r.source === 'live' && r.meta?.directSource === 'timetable2016' && r.direct.length > 0;
 
   async function track(key: string, opts: Option[]) {
     setBusy(key); setErr('');
@@ -129,13 +130,15 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
       {err && <p className="error" role="alert">{err}</p>}
 
       <h3 className="over">{t.direct} · {r.direct.length}</h3>
+      {/* the live direct search failed: the 2016 timetable's trains, tagged, or a plain "could not check" (never "none") */}
+      {oldDirect && <p className="small muted">{t.directOld}</p>}
       {r.direct.length ? direct.map((o) => (
         <article className="card slim opt" key={`${o.trainNo}-${o.dep}`}>
-          <TrainRow o={o} t={t} lang={lang} cls={r.cls} gone={left([o])} />
+          <TrainRow o={o} t={t} lang={lang} cls={r.cls} gone={left([o])} old={oldDirect} />
           <Price fare={o.fare && { total: o.fare.total, per: o.fare.perPerson }} pax={r.pax} known={r.source === 'live'} t={t} />
           {actions(`d${o.trainNo}${o.dep}`, [o], o.bookUrl)}
         </article>
-      )) : <p className="muted small empty">{t.noDirect}</p>}
+      )) : <p className="muted small empty">{r.meta?.directFailed ? t.directFailed : t.noDirect}</p>}
       {r.direct.length > 5 && !all && <button className="link" onClick={() => setAll(true)}>{t.showAll(r.direct.length)}<Icon name="down" size={16} /></button>}
 
       {/* two stations of one city: no one-change routes are looked for, so no such section */}
@@ -181,7 +184,7 @@ function RouteCard({ rt, r, t, lang, actions, gone }: { rt: Route; r: SearchResu
   );
 }
 
-function TrainRow({ o, t, lang, cls, n, gone }: { o: Option; t: Dict; lang: Lang; cls: string; n?: number; gone?: boolean }) {
+function TrainRow({ o, t, lang, cls, n, gone, old }: { o: Option; t: Dict; lang: Lang; cls: string; n?: number; gone?: boolean; old?: boolean }) {
   const plus = dayDiff(o.dep, o.arr);
   return (
     <div className="train-row">
@@ -194,6 +197,7 @@ function TrainRow({ o, t, lang, cls, n, gone }: { o: Option; t: Dict; lang: Lang
       <div className="tr-meta">
         {o.classes.map((c) => <span key={c} className={`cls ${c === cls ? 'on' : ''}`}>{c}</span>)}
         {gone && <span className="flag bad">{t.departed}</span>}
+        {old && <span className="flag">{t.schedSrc.timetable2016}</span>}
         {!o.runsOnDate && (o.runningDaysUnknown ? <span className="flag">{t.daysUnknown}</span> : <span className="flag bad">{t.notRunning}</span>)}
         {o.seats && <span className="seat">{o.seats}</span>}
       </div>

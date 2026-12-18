@@ -39,6 +39,10 @@ export interface SearchMeta {
   faresSearched?: boolean;
   /** both stations are in this city: only trains between exactly these two, no one-change routes */
   sameCity?: string;
+  /** the live search for direct trains failed: an empty list is not "no direct train" */
+  directFailed?: boolean;
+  /** then the direct trains are from the 2016 timetable */
+  directSource?: 'timetable2016';
 }
 export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: string; direct: Option[]; oneChange: Route[]; meta?: SearchMeta }
 /** A station from GET /stations; city: the city it belongs to (Bengaluru for SBC), when known */

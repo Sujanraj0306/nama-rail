@@ -89,12 +89,16 @@ export function riskLine(c: ConnectionResult, stationName: string, levelName: st
  * When the user travels: train inputs for POST /trips { trains } from searched options (date = day the train leaves
  * `from`, IST), with the times the search showed and where they came from (`source`), so the server keeps that run.
  */
-export interface TrainPick { trainNo: string; trainName?: string; from: string; to: string; dep: number; arr?: number }
+export interface TrainPick { trainNo: string; trainName?: string; from: string; to: string; dep: number; arr?: number; runningDaysUnknown?: boolean }
 export const trainsFor = (opts: TrainPick[], cls?: string, source?: 'live' | 'timetable') =>
-  opts.map((o) => ({
-    trainNo: o.trainNo, date: istYmd(o.dep), from: o.from, to: o.to, ...(o.trainName ? { trainName: o.trainName } : {}), ...(cls ? { cls } : {}),
-    ...(o.arr ? { dep: o.dep, arr: o.arr } : {}), ...(source ? { source } : {}),
-  }));
+  opts.map((o) => {
+    // a 2016-timetable option inside a live answer (the direct search failed) keeps its own source
+    const src = o.runningDaysUnknown ? 'timetable' : source;
+    return {
+      trainNo: o.trainNo, date: istYmd(o.dep), from: o.from, to: o.to, ...(o.trainName ? { trainName: o.trainName } : {}), ...(cls ? { cls } : {}),
+      ...(o.arr ? { dep: o.dep, arr: o.arr } : {}), ...(src ? { source: src } : {}),
+    };
+  });
 
 /** A trip as My trips shows it: device and account trips, with the view when it loaded. */
 export interface TripItem { token: string; title: string; firstDep?: number; lastArr?: number; demo?: boolean }
