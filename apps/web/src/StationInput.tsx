@@ -15,9 +15,12 @@ export function StationInput({ label, value, onChange, placeholder, empty, name 
   const [hi, setHi] = useState(0);
   const [asked, setAsked] = useState('');
   const seq = useRef(0);
+  const typing = useRef(false);
+  const picked = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
 
-  // keep the text in step when the value changes from outside (swap, restore)
-  useEffect(() => { setQ(value ? stationLabel(value) : ''); }, [value?.code]);
+  // keep the text in step when the value changes from outside (swap, restore), but not when typing cleared it
+  useEffect(() => { if (value) setQ(stationLabel(value)); else if (!typing.current) setQ(''); typing.current = false; }, [value?.code]);
 
   useEffect(() => {
     const s = q.trim();
@@ -27,20 +30,22 @@ export function StationInput({ label, value, onChange, placeholder, empty, name 
     return () => clearTimeout(h);
   }, [q, open]);
 
-  const pick = (s: Station) => { onChange(s); setQ(stationLabel(s)); setOpen(false); setList([]); };
+  // after a pick the field lets go of focus (closes the phone keyboard); tapping it again selects the text to type over
+  const pick = (s: Station) => { picked.current = true; onChange(s); setQ(stationLabel(s)); setOpen(false); setList([]); input.current?.blur(); };
   const showList = open && q.trim() && !(value && q === stationLabel(value));
   return (
     <label className="field station">
       <span className="field-label">{label}</span>
       <input
-        name={name} role="combobox" aria-expanded={!!showList} aria-controls={id + 'l'} aria-autocomplete="list" autoComplete="off" spellCheck={false}
+        ref={input} name={name} role="combobox" aria-expanded={!!showList} aria-controls={id + 'l'} aria-autocomplete="list" autoComplete="off" spellCheck={false}
         value={q} placeholder={placeholder}
-        onChange={(e) => { setQ(e.target.value); setOpen(true); if (value) onChange(null); }}
+        onChange={(e) => { picked.current = false; setQ(e.target.value); setOpen(true); if (value) { typing.current = true; onChange(null); } }}
         onFocus={(e) => { setOpen(true); if (value) e.target.select(); }}
         onBlur={() => setTimeout(() => {
+          if (document.activeElement === input.current) return; // focused again meanwhile: the user is typing
           setOpen(false);
           // a typed station code counts as picked
-          if (!value && list[0] && list[0].code === q.trim().toUpperCase()) pick(list[0]);
+          if (!picked.current && !value && list[0] && list[0].code === q.trim().toUpperCase()) pick(list[0]);
         }, 150)}
         onKeyDown={(e) => {
           if (!showList || !list.length) return;

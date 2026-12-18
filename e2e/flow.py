@@ -47,7 +47,12 @@ with sync_playwright() as pw:
     # ---- new trip flow: search, track a searched route, add a train by number, my trips
     def search():
         p.goto(BASE); p.get_by_role('heading', name='Search trains').wait_for()
-        pick_station('from', 'LKO', 'LKO'); pick_station('to', 'darbhanga', 'DBG')
+        pick_station('from', 'NDLS', 'NDLS')
+        # typing over a picked station keeps every key (the first one used to be lost)
+        p.click('input[name=from]'); p.locator('input[name=from]').press_sequentially('LKO', delay=40)
+        if p.input_value('input[name=from]') != 'LKO': raise Exception('station field lost a key: ' + p.input_value('input[name=from]'))
+        p.get_by_role('option', name=re.compile('LKO')).first.click()
+        pick_station('to', 'darbhanga', 'DBG')
         p.fill('input[name=date]', TOMORROW)
         p.get_by_role('button', name='More passengers').click()
         p.get_by_role('radio', name=re.compile('3A')).click()
