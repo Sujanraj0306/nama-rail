@@ -46,13 +46,16 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   (2) last-resort schedule when RailKit is unavailable, labelled `"Old timetable (2016), check times"`.
 - **Hotels**: OpenStreetMap (Photon, then Overpass), fetched only in the background (never inside a user request).
   With `GOOGLE_MAPS_KEY`: Google Places API (New), fetched live when the stay screen opens (4 s budget, then OpenStreetMap),
-  max `GOOGLE_PLACES_DAILY_CAP` (200) calls per IST day (`pk: 'GPLACES', sk: 'D#YYYY-MM-DD'`). Google's terms: only place IDs
+  max `GOOGLE_PLACES_DAILY_CAP` (200) calls per IST day (`pk: 'GPLACES', sk: 'D#YYYY-MM-DD'`); each client address gets at most
+  5 live Google lists an hour and 20 a day (`limits.ts` kinds `PLACES`/`PLACESD`, on `/hotels` and recovery), then OpenStreetMap;
+  the app's polls send `google=0` (never a Google call) and keep a Google list already shown. Google's terms: only place IDs
   are stored (`GPLACES#<code>`), never names/ratings; Google items carry no coordinates and must not be drawn on our
   MapLibre map; show "Hotel data from Google Maps" when `attribution: 'google'`.
 - **Web search for rooms** (websearch.ts): with `SEARCH_API_KEY` (Tavily; `SEARCH_PROVIDER=serper` for Serper), the hotels
   function searches "hotels near <station> railway station <city>": booking/hotel sites first (`include_domains`), one open
   search when they give fewer than 3 cards. Never scrape search result pages. Background only (queued with `web` where hotels
-  are queued when a connection is no longer green, and by a stay request that finds no cached answer); cached 12 h
+  are queued when a connection is no longer green, and by the recovery screen for the trip's change station; never by
+  `GET /hotels/:code`, which only reports a search already queued as `pending`); cached 12 h
   (`pk: 'WEB#<code>', sk: 'LIST'`); `SEARCH_DAILY_CAP` 30 per IST day and `SEARCH_MONTHLY_CAP` 900 per IST month
   (`pk: 'WEBSEARCH', sk: 'D#…' / 'M#…'`), then empty with `source: 'none'`. Only the hotels function holds the key; the API
   and tick get `WEB_SEARCH_ON=1`. Log `websearch <code> <provider> <status> <n>` (no key, no query).
@@ -70,6 +73,10 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `{ checkedAt, source: 'live'|'timetable', note?, direct: Option[], oneChange: Route[], meta }`
   - Old codes work (`CSTM` = CSMT). A search covers every station of both cities: RailKit lists them itself (MDU→MAS has
     trains to MS and TBM; each Option keeps its real `from`/`to` code and current name); the 2016 fallback asks each pair.
+    Two stations of ONE city (MAS→MS): only trains between exactly those two, no one-change routes, `meta.sameCity` = the
+    city's name, `noteCode: 'sameCity'` when none run.
+  - Each client address may spend 150 RailKit calls an hour and 300 a day on searches (`meta.railkitCalls`, kinds `RK`/`RKD`),
+    then 429; cached searches cost nothing.
   - `changes`: omitted = look for one-change routes only when fewer than 3 direct trains run that day; `1` = always (the UI's
     "Show routes with one change"); `0` = never. `fares=0` skips fare and seat lookups (default 1). Anything else → 400.
   - `meta = { railkitCalls, changesSearched, changePlaces, changePlaceNames, faresSearched }`: `railkitCalls` = RailKit SDK
@@ -106,13 +113,16 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   Google, Booking.com and MakeMyTrip: the current name without the bracketed old name, `Junction` for `Jn`, plus the city
   group's name when the name lacks it in every spelling (`Hazrat Nizamuddin railway station, Delhi`,
   `MGR Chennai Central railway station`); a hotel's own booking links search `<hotel>, <city>` (else the station's name).
+  `lookupFailed: true` (optional, new): the OpenStreetMap servers failed (not "no hotels"); kept 1 hour, the app says the
+  list could not be loaded. `GET /hotels/:code?google=0`: no live Google call (polls).
   Both also carry `web: { results: WebResult[], pending: boolean, source: 'tavily'|'serper'|'none', checkedAt? }` with
   `WebResult = { title, url, domain, iconUrl?, snippet, price?: { amount, text } }`: at most 8, booking sites first, no social
   media or video, blogs only when fewer than 3 listings; `price` only when the result shows a rupee price (₹, Rs., INR;
   200–50,000), `text` like "from ₹684 / night (as shown on the site)"; no price -> the app says "See price on site".
-  The app polls `GET /hotels/:code` while `pending` or `web.pending`. That route takes any code, so each client address may
-  add at most 20 new stations an hour to the hotel/web queue (`limits.ts`, kind `HOTELQ`); past that it answers from the
-  cache only (`pending: false`, `web.source: 'none'` when nothing is cached). Polling a station already queued is not counted.
+  The app polls `GET /hotels/:code?google=0` while `pending` or `web.pending` and the stay tab is open. That route takes any
+  code, so each client address may add at most 20 new stations an hour to the hotel queue (`limits.ts`, kind `HOTELQ`) and
+  make 10 RailKit lookups of unknown codes (`STLOOKUP`); past that it answers from the cache only (`pending: false`,
+  `web.source: 'none'` when nothing is cached). Polling a station already queued is not counted.
 - Auth (phone number = identity; Cognito user pool, custom auth, tokens issued by the backend):
   - `POST /auth/start { phone }` (E.164 or 10-digit Indian) → `{ loginId, waLink, waText: 'LOGIN 482913', codeSent: boolean }`
   - `POST /auth/verify { loginId, code? }` → 200 `{ idToken, accessToken, refreshToken, expiresIn, phoneMasked }`,
@@ -130,8 +140,10 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   CSTM→CSMT, BCT→MMCT, ALD→PRYJ, ALY→PRRB, MGS→DDU, HBJ→RKMP, JHS→VGLB, FD→AYC, KCVL→TVCN, MUV→BSBS. Data:
   `packages/engine/data/station-overrides.json` (aliases, current names, new stations; coordinates only from the old code or
   a real RailKit answer). `currentCode()` in the engine; `station()` in rail.ts returns the current code and name.
-- City groups: `packages/engine/src/cities.ts` (`CITIES`, `cityOf`, `cityCodes`, `sameCity`, `cityRelation`). Stations not
-  in a group: two stations within 12 km are one city.
+- City groups: `packages/engine/src/cities.ts` (`CITIES`, `cityOf`, `cityCodes`, `sameCity`, `cityRelation`). A city's `area`
+  (Mumbai: TNA, KYN, BSR; Delhi: GZB, FDB, SSB; Varanasi: DDU; Kochi: AWY) is the same city for changes and searches, but
+  `cityProper()` is undefined for it (own change place and hotel search place). Stations not in a group: within 12 km of the
+  other station, or of the NEAREST station of the other's city when that one is in a group, is one city. Old code CP = KOAA.
 - `defaultTransfer(at, nextFrom, coords?)` → minutes or `null`: same station 30 (big junction: junctions.json plus an
   all-zone list) or 15; same city, other station: cross-town 75 (Mumbai 120, Kolkata 90, Delhi 90); different cities: `null`.
   The engine then marks the connection `impossible: true`, level red, reason `Train X ends at A but train Y starts at B:
