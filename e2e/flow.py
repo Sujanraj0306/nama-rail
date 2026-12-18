@@ -91,6 +91,11 @@ with sync_playwright() as pw:
         p.get_by_text(re.compile('2016 timetable')).first.wait_for()  # local mode: honest note, no live data
         if not p.locator('.results .opt').count(): raise Exception('no results')
         p.locator('.results h3', has_text='With one change').wait_for()
+        # 3+ direct trains: the server skips one-change routes (saves lookups) and the app offers them on demand (changes=1)
+        if not p.locator('.results .route').count():
+            p.get_by_role('button', name='Show routes with one change').click()
+            p.locator('.results .route').first.wait_for(timeout=30000)
+            p.get_by_text(re.compile('Changes looked for at')).first.wait_for()
         no_sideways('search results'); shot('09-search-results')
     step('search LKO to DBG shows trains with the honest 2016 note', search)
     def track_route():
@@ -124,7 +129,7 @@ with sync_playwright() as pw:
     step('ticket screenshot is shrunk and sent; a clear error when reading is off', screenshot_ticket)
     def my_trips():
         p.get_by_role('link', name='My trips').click(); p.wait_for_url(re.compile('/trips$'))
-        p.locator('.trip').filter(has_text='19165').wait_for(timeout=20000)
+        p.locator('.trip').filter(has_text='19165').first.wait_for(timeout=20000)
         if p.locator('.trip').count() < 3: raise Exception(f'expected 3 trips, saw {p.locator(".trip").count()}')
         p.locator('.trip .departs').first.wait_for()
         no_sideways('my trips'); shot('12-my-trips')
