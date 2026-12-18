@@ -91,7 +91,8 @@ function Results({ r, t, lang }: { r: SearchResult & { pax: number; cls: string;
     <section className="results" id="results" aria-live="polite">
       <div className="res-head">
         <h2>{t.resultsFor} {day}</h2>
-        <span className="small muted"><span className={`dot ${r.source === 'live' ? '' : 'grey'}`} />{checkedText(r.checkedAt, Date.now(), time, lang)}</span>
+        {/* 'Checked …' only next to live trains that came back, never next to the 2016 timetable or an empty list */}
+        {r.source === 'live' && (r.direct.length > 0 || r.oneChange.length > 0) && <span className="small muted"><span className="dot" />{checkedText(r.checkedAt, Date.now(), time, lang)}</span>}
       </div>
       {r.note && <div className="banner note"><Icon name="info" size={18} /><span>{r.note}</span></div>}
       {err && <p className="error" role="alert">{err}</p>}

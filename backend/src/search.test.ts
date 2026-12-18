@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./rail', async (orig) => ({ ...(await orig<typeof import('./rail')>()), trainsBetween: vi.fn(), fare: vi.fn(), availability: vi.fn() }));
+vi.mock('./rail', async (orig) => ({ ...(await orig<typeof import('./rail')>()), trainsBetween: vi.fn(), trainsBetweenResult: vi.fn(), fare: vi.fn(), availability: vi.fn() }));
 const rail = await import('./rail');
-const { search, parseSearch, searchStations, TIMETABLE_NOTE, BOOK_URL, addDays, istDate } = await import('./search');
+const { search, parseSearch, searchStations, TIMETABLE_NOTE, PARTLY_NOTE, BOOK_URL, addDays, istDate } = await import('./search');
 const { useTimetable } = await import('./timetable');
 const { istToEpoch } = rail;
 
@@ -15,11 +15,18 @@ const tr = (trainNo: string, from: string, to: string, date: string, dep: string
   ({ trainNo, trainName: `Train ${trainNo}`, from, to, dep: at(date, dep), arr: at(date, dep) + arrMin * M, classes: ['SL', '3A'], ...extra });
 
 let lists: Record<string, T[]>;
+const failing = new Set<string>();
 const between = vi.mocked(rail.trainsBetween), fare = vi.mocked(rail.fare), avail = vi.mocked(rail.availability);
 
 beforeEach(() => {
   lists = {};
   between.mockReset().mockImplementation(async (f: string, t: string, d: string) => (lists[`${f}-${t}-${d}`] ?? []) as any);
+  // the live search: `between` gives the list; a throw (or a code in `failing`) is a failed search, not "no trains"
+  vi.mocked(rail.trainsBetweenResult).mockReset().mockImplementation(async (f: string, t: string, d: string) => {
+    if (failing.has(`${f}-${t}`)) return { list: [], ok: false };
+    try { return { list: await between(f, t, d), ok: true, at: NOW - 5 * M }; } catch { return { list: [], ok: false }; }
+  });
+  failing.clear();
   fare.mockReset().mockImplementation(async () => 400 as any); // RailKit unit returns totalFare as a number
   avail.mockReset().mockImplementation(async () => ({ seats: 'AVAILABLE-0042' })); // no fare in the seat answer: fareLookup fills in
   // change suggestions from a small timetable: LKO -> GKP -> DBG
@@ -69,7 +76,22 @@ describe('search: direct trains', () => {
     expect(fare).toHaveBeenCalledTimes(3);
     expect(avail).toHaveBeenCalledTimes(3);
     expect(fare).toHaveBeenCalledWith('11001', 'LKO', 'DBG', DATE, 'SL');
-    expect(r.checkedAt).toBeGreaterThan(0);
+    expect(r.checkedAt).toBe(NOW - 5 * M); // when the answer was fetched, not when the page asked
+  });
+  it('a failed search is not "no trains": when any search fails the list says it may be incomplete', async () => {
+    lists[`LKO-GKP-${DATE}`] = [tr('20001', 'LKO', 'GKP', DATE, '10:00', 300)];
+    lists[`GKP-DBG-${DATE}`] = [tr('20002', 'GKP', 'DBG', DATE, '16:00', 340)];
+    failing.add('LKO-DBG'); // the direct search fails
+    const r = await search({ from: 'LKO', to: 'DBG', date: DATE }, NOW);
+    expect(r.source).toBe('live');
+    expect(r.direct).toEqual([]);
+    expect(r.oneChange).toHaveLength(1);
+    expect(r.note).toBe(PARTLY_NOTE);
+    failing.clear(); failing.add('LKO-GKP'); failing.add('GKP-DBG'); // the change searches fail, the direct one works
+    lists[`LKO-DBG-${DATE}`] = [tr('11001', 'LKO', 'DBG', DATE, '06:00', 600)];
+    const r2 = await search({ from: 'LKO', to: 'DBG', date: DATE }, NOW);
+    expect(r2.direct).toHaveLength(1);
+    expect(r2.note).toBe(PARTLY_NOTE);
   });
   it('the seat answer carries the fare: one RailKit call per option, no fareLookup', async () => {
     lists[`LKO-DBG-${DATE}`] = [tr('11001', 'LKO', 'DBG', DATE, '06:00', 600)];

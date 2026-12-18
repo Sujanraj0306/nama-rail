@@ -6,7 +6,7 @@
 import stations from '../../packages/engine/data/stations.json';
 import { defaultTransfer, Level, levelForMargin, rank, sameCity } from '@nama/engine';
 import { UserError } from './errors';
-import { availability, fare, station, stationAsync, stationsByNameLive, TrainOption, trainsBetween, within } from './rail';
+import { availability, fare, station, stationAsync, stationsByNameLive, TrainOption, trainsBetweenResult, within } from './rail';
 import { changeCandidates, oldTrainsBetween, trainsAt } from './timetable';
 
 const M = 60_000, DAY = 86_400_000, IST = 5.5 * 3_600_000;
@@ -15,6 +15,7 @@ export const CLASSES = ['SL', '3A', '2A', '1A', 'CC', '3E', '2S', 'EC'];
 export const BOOK_URL = 'https://www.irctc.co.in/nget/train-search';
 export const TIMETABLE_NOTE = 'Live data unavailable, showing the 2016 timetable. Check times before you travel.';
 export const NOTHING_NOTE = 'No trains found between these stations on this date. Live data may be unavailable; check IRCTC before you travel.';
+export const PARTLY_NOTE = 'Some train searches failed; the list may be incomplete. Check IRCTC before you travel.';
 const MAX_CHANGE_MIN = 12 * 60;
 const PRICE_DEADLINE = 25_000;
 
@@ -82,10 +83,11 @@ function option(o: Live, runsOnDate: boolean, unknownDays = false): Option | nul
 }
 const isOption = (o: Option | null): o is Option => !!o;
 
-async function live(from: string, to: string, date: string): Promise<Option[]> {
-  let list: Live[] | null | undefined;
-  try { list = await trainsBetween(from, to, date); } catch { list = null; }
-  return (Array.isArray(list) ? list : []).map((o) => option(o, runsOn(o, date))).filter(isOption);
+/** One live search. `ok` false means the search failed (timeout, budget, provider down), not "no trains". */
+async function live(from: string, to: string, date: string): Promise<{ opts: Option[]; ok: boolean; at?: number }> {
+  let r: { list: Live[]; ok: boolean; at?: number };
+  try { r = await trainsBetweenResult(from, to, date); } catch { r = { list: [], ok: false }; }
+  return { opts: (Array.isArray(r.list) ? r.list : []).map((o) => option(o, runsOn(o, date))).filter(isOption), ok: r.ok, at: r.at };
 }
 const old = (from: string, to: string, date: string) => oldTrainsBetween(from, to, date).map((o) => option(o, false, true)).filter(isOption);
 
@@ -138,14 +140,18 @@ export async function search(raw: Record<string, string | undefined>, now = Date
   const q = parseSearch(raw, now);
   const next = addDays(q.date, 1);
   const cands = changeCandidates(q.from, q.to, 3);
-  const [direct, ...legs] = await Promise.all([
+  const searches = await Promise.all([
     live(q.from, q.to, q.date),
     ...cands.flatMap((b) => [live(q.from, b, q.date), live(b, q.to, q.date), live(b, q.to, next)]),
   ]);
+  const [direct, ...legs] = searches.map((x) => x.opts);
+  const worked = searches.filter((x) => x.ok);
   let source: SearchResult['source'] = 'live', note: string | undefined;
   let directOpts = direct, routes: Route[] = [];
   if (direct.length || legs.some((l) => l.length)) {
     routes = cands.flatMap((_, i) => pairRoutes(legs[3 * i], [...legs[3 * i + 1], ...legs[3 * i + 2]]));
+    // a failed search looks like "no trains": say so when any of them failed (direct or a change leg)
+    if (worked.length < searches.length) note = PARTLY_NOTE;
   } else {
     // nothing live at all: no key, budget used up, or the provider is down
     const oldDirect = old(q.from, q.to, q.date);
@@ -164,7 +170,10 @@ export async function search(raw: Record<string, string | undefined>, now = Date
     await within(Promise.all([...new Set(top.flat())].map((o) => price(o, q.cls, q.pax))), Math.max(1_000, PRICE_DEADLINE - (Date.now() - started)));
     for (const r of oneChange) if (r.legs[0].fare && r.legs[1].fare) { r.perPerson = r.legs[0].fare.perPerson + r.legs[1].fare.perPerson; r.totalFare = r.perPerson * q.pax; }
   }
-  return { checkedAt: Date.now(), source, ...(note ? { note } : {}), direct: directOpts, oneChange };
+  // when the live list was fetched (the oldest answer used; cached answers can be up to 15 minutes old)
+  const ats = worked.map((x) => x.at).filter((x): x is number => typeof x === 'number');
+  const checkedAt = source === 'live' && ats.length ? Math.min(...ats) : Date.now();
+  return { checkedAt, source, ...(note ? { note } : {}), direct: directOpts, oneChange };
 }
 
 const ALL = Object.entries(stations as unknown as Record<string, [number, number, string]>).map(([code, [, , name]]) => ({ code, name, low: name.toLowerCase() }));
