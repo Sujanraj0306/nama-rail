@@ -4,6 +4,8 @@ import { evaluate, load, refreshFeed } from '../trips';
 
 /** Runs every minute. Demo trips are evaluated every run; real trips fetch the feed every 5 minutes. */
 export async function handler() {
+  // The API function can't get APP_URL from the template (dependency cycle); it reads this row instead.
+  if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
   const realMinute = new Date().getUTCMinutes();
   const active = await query<{ sk: string; end: number }>(ACTIVE);
   let sent = 0;

@@ -33,7 +33,6 @@ Globals:
         WA_NUMBER: !Ref WaNumber
         WA_VERIFY: !Ref WaVerify
         LLM_PROVIDER: !Ref LlmProvider
-        APP_URL: !Sub 'https://${Cdn.DomainName}'
 
 Resources:
   Table:
@@ -66,6 +65,8 @@ Resources:
       CodeUri: backend/dist/tick
       Handler: index.handler
       Timeout: 55
+      # APP_URL only here: on ApiFn it would make a cycle (Api -> ApiFn -> Cdn -> Api). Tick stores it for the API.
+      Environment: { Variables: { APP_URL: !Sub 'https://${Cdn.DomainName}' } }
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
