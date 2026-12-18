@@ -108,6 +108,28 @@ describe('web search for rooms near a station', () => {
     expect(parsePrice('Hotels near the station')).toBeUndefined();
   });
 
+  it('amounts that are not a nightly room price are never shown as one (review, 19 Dec)', () => {
+    expect(parsePrice('Best hotels under ₹1,000 near Chennai Central')).toBeUndefined(); // a bound, not a price
+    expect(parsePrice('Budget rooms below Rs 1500')).toBeUndefined();
+    expect(parsePrice('Rooms less than ₹2,000 a night')).toBeUndefined();
+    expect(parsePrice('PG near station rent ₹4,500 per month')).toBeUndefined();
+    expect(parsePrice('Hostel beds ₹6,000/month')).toBeUndefined();
+    expect(parsePrice('Flights Chennai to Bengaluru from ₹2,199')).toBeUndefined();
+    expect(parsePrice('Book train tickets from Rs. 450 and hotels')).toBeUndefined();
+    expect(parsePrice('Taxes ₹ 250 extra')).toBeUndefined();
+    expect(parsePrice('₹800 per hour')).toBeUndefined();
+    expect(parsePrice('Rs. 700 per person')).toBeUndefined();
+    expect(parsePrice('GST: ₹ 360')).toBeUndefined();
+    // a room price next to one of those is still found; a nightly one is preferred to a plain amount
+    expect(parsePrice('Flights from ₹2,199. Hotels near MGR Chennai Central from ₹899 per night')).toBe(899);
+    expect(parsePrice('Hotels under ₹1,000: Test Lodge starting @ ₹650')).toBe(650);
+    expect(parsePrice('Deluxe room ₹2,400 (was ₹3,000). Standard rooms from ₹1,250')).toBe(1250);
+    expect(parsePrice('Test Residency ₹1,180')).toBe(1180); // a plain amount when nothing says otherwise
+    // through the cards: a booking site's flight offer is no room price
+    const [card] = shapeResults([{ title: 'Hotels near Chennai Central - Booking.com', url: 'https://www.booking.com/city/in/chennai.html', content: 'Flights Chennai to Bengaluru from ₹2,199. Hotels near the station with free cancellation.' }]);
+    expect(card.price).toBeUndefined();
+  });
+
   it('title clean-up drops a trailing site name only', () => {
     expect(cleanTitle('Hotel Test Inn - Booking.com', 'booking.com')).toBe('Hotel Test Inn');
     expect(cleanTitle('Hotels near Madurai Junction | MakeMyTrip', 'makemytrip.com')).toBe('Hotels near Madurai Junction');

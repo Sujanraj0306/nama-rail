@@ -59,20 +59,39 @@ export const roomsQuery = (s: { code: string; name: string }) => `hotels near ${
 // ---------- parsing (pure) ----------
 
 const RUPEE = /(₹|\bRs\.?|\bINR)\s?(\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?(?!\d|,\d)/gi;
-const NOT_A_ROOM_PRICE_AFTER = /^\s*(?:\+\s*)?(?:taxes|tax\b|fees?\b|off\b|discount|cashback|savings?\b|saved\b)/i;
-const NOT_A_ROOM_PRICE_BEFORE = /(\+|\bsave|\bsaving|\boff|\bupto|\bup to|\bdiscount of|\bcashback of)\s*$/i;
+/** Right after the amount: taxes, discounts, or a price per something other than a night (month, hour, person, bed). */
+const NOT_A_ROOM_PRICE_AFTER = /^\s*(?:\+\s*)?(?:taxes|tax\b|fees?\b|off\b|discount|cashback|savings?\b|saved\b|extra\b)/i;
+const PER_SOMETHING_ELSE = /^\s*(?:\/|per\b|a\b|an\b|each\b)\s*(?:month|mo|mth|hour|hr|hrs|person|persons|pax|head|bed|week|wk|year|yr|km|seat|ticket)\b/i;
+/** Right before it: a bound ('under ₹1,000'), a saving, a tax. */
+const NOT_A_ROOM_PRICE_BEFORE = /(\+|\bsave|\bsaving|\boff|\bupto|\bup to|\bdiscount of|\bcashback of|\bunder|\bbelow|\bless than|\bwithin|\bmax|\bmaximum|\btax|\btaxes|\bgst|\bbudget of)\s*[:-]?\s*$/i;
+/** The sentence the amount is in is about travel, not rooms ('Flights Chennai to Bengaluru from ₹2,199'). */
+const ABOUT_SOMETHING_ELSE = /\b(flights?|air ?fares?|airlines?|fares?|tickets?)\b/i;
+/** Signs of a nightly room price: 'from', 'starting @', 'per night', 'onwards'. */
+const ROOM_BEFORE = /(\bfrom|\bstarting(?: at| from)?|\bstarts? (?:at|from)|@|\bjust|\bonly|\bprice|\btariff|\brates?)\s*[:-]?\s*$/i;
+const ROOM_AFTER = /^\s*(?:(?:\/|per\b|a\b)\s*(?:night|nt|room)\b|onwards\b)/i;
 const MIN_PRICE = 200, MAX_PRICE = 50_000;
 
-/** First room price in rupees in the text, as the site shows it. Other currencies (R$, $, €) and taxes/discounts are ignored. */
+/**
+ * A room price in rupees in the text, as the site shows it: the first one that reads as a nightly room price ('from',
+ * 'starting @', 'per night', 'onwards'), else the first plain amount. Never an amount in another currency (R$, $, €),
+ * a tax or discount, a bound ('under ₹1,000'), a price per month, hour, person or bed, or one in a sentence about
+ * flights, fares or tickets.
+ */
 export function parsePrice(text: string): number | undefined {
-  for (const m of String(text ?? '').matchAll(RUPEE)) {
+  const str = String(text ?? '');
+  let plain: number | undefined;
+  for (const m of str.matchAll(RUPEE)) {
     const at = m.index ?? 0, end = at + m[0].length;
-    if (NOT_A_ROOM_PRICE_BEFORE.test(text.slice(Math.max(0, at - 14), at))) continue;
-    if (NOT_A_ROOM_PRICE_AFTER.test(text.slice(end, end + 16))) continue;
+    const before = str.slice(Math.max(0, at - 24), at), after = str.slice(end, end + 24);
+    if (NOT_A_ROOM_PRICE_BEFORE.test(before) || NOT_A_ROOM_PRICE_AFTER.test(after) || PER_SOMETHING_ELSE.test(after)) continue;
+    const sentence = str.slice(Math.max(0, at - 80), at).split(/[!?|;\n•·]|\.\s|\s[-–—]\s/).pop() ?? '';
+    if (ABOUT_SOMETHING_ELSE.test(sentence)) continue;
     const n = Number(m[2].replace(/,/g, ''));
-    if (Number.isFinite(n) && n >= MIN_PRICE && n <= MAX_PRICE) return n;
+    if (!Number.isFinite(n) || n < MIN_PRICE || n > MAX_PRICE) continue;
+    if (ROOM_BEFORE.test(before) || ROOM_AFTER.test(after)) return n;
+    plain ??= n;
   }
-  return undefined;
+  return plain;
 }
 export const priceText = (n: number) => `from ₹${n.toLocaleString('en-IN')} / night (as shown on the site)`;
 
