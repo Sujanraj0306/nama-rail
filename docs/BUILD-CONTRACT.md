@@ -110,7 +110,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `WebResult = { title, url, domain, iconUrl?, snippet, price?: { amount, text } }`: at most 8, booking sites first, no social
   media or video, blogs only when fewer than 3 listings; `price` only when the result shows a rupee price (₹, Rs., INR;
   200–50,000), `text` like "from ₹684 / night (as shown on the site)"; no price -> the app says "See price on site".
-  The app polls `GET /hotels/:code` while `pending` or `web.pending`.
+  The app polls `GET /hotels/:code` while `pending` or `web.pending`. That route takes any code, so each client address may
+  add at most 20 new stations an hour to the hotel/web queue (`limits.ts`, kind `HOTELQ`); past that it answers from the
+  cache only (`pending: false`, `web.source: 'none'` when nothing is cached). Polling a station already queued is not counted.
 - Auth (phone number = identity; Cognito user pool, custom auth, tokens issued by the backend):
   - `POST /auth/start { phone }` (E.164 or 10-digit Indian) → `{ loginId, waLink, waText: 'LOGIN 482913', codeSent: boolean }`
   - `POST /auth/verify { loginId, code? }` → 200 `{ idToken, accessToken, refreshToken, expiresIn, phoneMasked }`,

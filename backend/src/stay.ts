@@ -125,15 +125,28 @@ export async function queueHotels(code: string, opts: { google?: boolean; web?: 
 /**
  * Hotels for the stay screen: Google when it answers within its budget, else OpenStreetMap; links always; web results
  * from the cache (a missing answer is queued for the hotels function, never searched inside the request).
+ * `mayQueue`: asked only before a station that is not queued yet is added (GET /hotels/:code takes any code, so each
+ * client address may add only a few new stations an hour; the web search has a small daily cap).
  */
-export async function stayFor(code: string, night: number, opts: { budgetMs?: number } = {}): Promise<StayHotels> {
+export async function stayFor(code: string, night: number, opts: { budgetMs?: number; mayQueue?: () => Promise<boolean> } = {}): Promise<StayHotels> {
   const s = await stationAsync(code);
   const links = stayLinks(s ?? { code: currentCode(code), name: currentCode(code) }, night);
   const [hits, cachedWeb] = await Promise.all([s ? placesNow(s, opts.budgetMs) : undefined, s ? webCached(s.code) : undefined]);
-  const wantWeb = !!s && !cachedWeb && webSearchOn();
-  const web = webView(cachedWeb, wantWeb);
-  if (hits?.length) { await queueHotels(s!.code, { web: wantWeb }); return { hotels: hits.map((h) => googleHotel(h, s!, night)), pending: false, attribution: 'google', ...links, web }; }
+  const queue = async (web: boolean) => {
+    if (!s) return false;
+    if (opts.mayQueue && !(await get('HOTELQ', s.code)) && !(await opts.mayQueue())) return false;
+    await queueHotels(s.code, { web });
+    return true;
+  };
+  let wantWeb = !!s && !cachedWeb && webSearchOn();
+  if (hits?.length) {
+    // the OpenStreetMap list stays the fallback for when Google fails later
+    if ((wantWeb || !(await get(`HOTELS#${s!.code}`, 'LIST'))) && !(await queue(wantWeb))) wantWeb = false;
+    return { hotels: hits.map((h) => googleHotel(h, s!, night)), pending: false, attribution: 'google', ...links, web: webView(cachedWeb, wantWeb) };
+  }
   const osm = await hotelsCached(code, night);
-  if (!osm || wantWeb) await queueHotels(code, { web: wantWeb });
-  return { hotels: osm ?? [], pending: !osm, attribution: 'osm', ...links, web };
+  const queued = !osm || wantWeb ? await queue(wantWeb) : true;
+  if (!queued) wantWeb = false;
+  const web = webView(cachedWeb, wantWeb);
+  return { hotels: osm ?? [], pending: !osm && queued, attribution: 'osm', ...links, web };
 }

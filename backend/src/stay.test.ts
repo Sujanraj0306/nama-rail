@@ -171,6 +171,25 @@ describe('stay the night: any station in India', () => {
     expect(store.has('HOTELQ|QQQQQ')).toBe(false);
   });
 
+  it('mayQueue (GET /hotels/:code): asked only before a new station is queued; refused -> nothing queued, nothing pending', async () => {
+    process.env.WEB_SEARCH_ON = '1';
+    let asked = 0, allow = false;
+    const mayQueue = async () => { asked++; return allow; };
+    const no = await stayFor('MDU', NIGHT, { mayQueue });
+    expect(asked).toBe(1);
+    expect(store.has('HOTELQ|MDU')).toBe(false);
+    expect(no).toMatchObject({ hotels: [], pending: false, web: { results: [], pending: false, source: 'none' } });
+    allow = true;
+    const yes = await stayFor('MDU', NIGHT, { mayQueue });
+    expect(asked).toBe(2);
+    expect(store.get('HOTELQ|MDU')).toMatchObject({ web: true });
+    expect(yes).toMatchObject({ pending: true, web: { pending: true } });
+    // polling a station already queued is not asked again
+    allow = false;
+    expect(await stayFor('MDU', NIGHT, { mayQueue })).toMatchObject({ pending: true, web: { pending: true } });
+    expect(asked).toBe(2);
+  });
+
   it('queue: Google place IDs are prefetched only for stations where a connection is no longer green, and only with a key', async () => {
     osmRow('MAS', OSM_SBC);
     await queueHotels('MAS', { google: true });
