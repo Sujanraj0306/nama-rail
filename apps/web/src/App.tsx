@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ConnectionResult, MonitorState } from '@nama/engine';
+import { arrivalText, type ArrivalState, type ConnectionResult, type MonitorState } from '@nama/engine';
 import { api, forgetTrip, LegView, myTrips, rememberTrip, TripView } from './api';
 import { dayTime, dict, Lang, LEVEL_UI, mins, time } from './i18n';
-import { localEvaluate } from './offline';
+import { localArrivals, localEvaluate } from './offline';
 import { RouteMap, StopList } from './RouteMap';
 import { Icon } from './Icon';
 
@@ -86,11 +86,12 @@ function Live({ token, t, lang, family }: { token: string; t: ReturnType<typeof 
   const [view, setView] = useState<TripView | null>(null);
   const [offline, setOffline] = useState<{ savedAt: number } | null>(null);
   const [err, setErr] = useState('');
-  const [fix, setFix] = useState<{ lat: number; lon: number; at: number } | null>(null);
+  const [fix, setFix] = useState<{ lat: number; lon: number; at: number; speedKmh?: number } | null>(null);
   const [share, setShare] = useState(localStorage.getItem('nama:share') === '1');
   const [isNew, setIsNew] = useState(location.search.includes('new=1'));
   const [toast, setToast] = useState('');
   const localState = useRef<MonitorState | undefined>(undefined);
+  const localArr = useRef<ArrivalState | undefined>(undefined);
   const lastLevel = useRef<string>('');
   const device = useDevice();
 
@@ -106,7 +107,7 @@ function Live({ token, t, lang, family }: { token: string; t: ReturnType<typeof 
   // GPS while the page is open (works without internet)
   useEffect(() => {
     if (family || !('geolocation' in navigator)) return;
-    const id = navigator.geolocation.watchPosition((p) => setFix({ lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now() }), () => {}, { enableHighAccuracy: true, maximumAge: 60_000, timeout: 30_000 });
+    const id = navigator.geolocation.watchPosition((p) => setFix({ lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now(), speedKmh: p.coords.speed != null ? p.coords.speed * 3.6 : undefined }), () => {}, { enableHighAccuracy: true, maximumAge: 60_000, timeout: 30_000 });
     return () => navigator.geolocation.clearWatch(id);
   }, [family]);
 
@@ -134,6 +135,9 @@ function Live({ token, t, lang, family }: { token: string; t: ReturnType<typeof 
     localState.current = r.state; conns = r.result.connections; level = r.result.level; now = r.now; progress = r.progress; runningLegId = r.runningLegId;
     srcLabel = r.source === 'gps' ? t.source.gps : t.source.estimate;
     for (const a of r.alerts) navigator.serviceWorker?.ready.then((reg) => reg.showNotification(`Nama Rail · ${LEVEL_UI[a.to][lang]}`, { body: a.reason, tag: 'nama-local', icon: '/icon-192.png' })).catch(() => {});
+    // "your station is coming", from GPS; same tag as the server's push for that station, so never shown twice
+    const ar = localArrivals(view, r, fix, localArr.current); localArr.current = ar.state;
+    for (const a of ar.alerts) navigator.serviceWorker?.ready.then((reg) => reg.showNotification(`🚉 ${a.name} · ${a.minutes} ${lang === 'hi' ? 'मिनट' : 'min'}`, { body: arrivalText(a, lang), tag: `nama-/t/${token}?arrive=${a.code}`, icon: '/icon-192.png' })).catch(() => {});
   } else if (running) {
     const age = running.dataAt ? Math.round((Date.now() - running.dataAt) / 60000) : undefined;
     srcLabel = `${(t.source as any)[running.source ?? 'feed'] ?? running.source}${age !== undefined && !view.demo ? ` · ${age} ${t.minAgo}` : ''}`;
