@@ -109,3 +109,20 @@ export function checkedText(at: number, now: number, time: (t: number) => string
 
 /** Indian rupees with grouping: 12,345. */
 export const rupees = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
+
+/** A change between two trains in different cities cannot be made: red 'Not possible', never green. */
+export function impossibleChange(x: object): boolean {
+  const c = x as { impossible?: boolean; transferMin?: number | null }; // a search route, or a trip's connection (newer engines)
+  return c.impossible === true || c.transferMin === null;
+}
+
+/** Direct trains that can be taken that day (running, or running days unknown on the old timetable). */
+type Runs = { runsOnDate: boolean; runningDaysUnknown?: boolean };
+const usable = (o: Runs) => o.runsOnDate || !!o.runningDaysUnknown;
+/**
+ * 'Show routes with one change': the server skips one-change routes when 3 or more direct trains run (to save lookups).
+ * Offered then, while fewer than 3 routes are shown, until the user has asked once.
+ */
+export function offerChanges(r: { direct: Runs[]; oneChange: unknown[]; meta?: { changesSearched?: boolean } }, asked: boolean): boolean {
+  return !asked && r.meta?.changesSearched !== true && r.direct.filter(usable).length >= 3 && r.oneChange.length < 3;
+}

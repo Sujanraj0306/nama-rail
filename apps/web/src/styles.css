@@ -274,3 +274,49 @@ ol.card{padding-left:36px;gap:8px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .mapwrap:empty{display:none}
 @media (min-width:960px){.live-grid:has(.mapwrap:empty){grid-template-columns:1fr}}
+
+/* Stay the night (ui-stay): station buttons, rooms online, hotels near the station */
+.stay{display:flex;flex-direction:column;gap:14px}
+.stay-links{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stay-links .btn{min-height:46px;padding:10px 12px;font-size:14px}
+.stay-links .gmaps{grid-column:1 / -1;background:var(--blue-50);border-color:var(--blue-100)}
+.stay-links .gmaps .ic:first-child{color:var(--blue)}
+.stay-sec{display:flex;flex-direction:column;gap:10px}
+.sec-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:6px}
+.sec-head h3{display:flex;align-items:center;gap:8px}.sec-head h3 .ic{color:var(--blue)}
+.stay-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.quiet{display:flex;align-items:center;gap:10px;color:var(--mute);padding:4px 2px}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--blue-100);border-top-color:var(--blue);animation:spin .9s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.webr{gap:10px!important}
+.webr-head{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.site-ic{width:36px;height:36px;border-radius:10px;flex:none;object-fit:contain;background:#fff;border:1px solid var(--line);padding:5px}
+.site-ic.letter{display:grid;place-items:center;color:#fff;font-weight:750;font-size:16px;border:0;padding:0}
+.webr-t{display:flex;flex-direction:column;min-width:0;gap:1px}
+.webr-t b{font-size:15px;line-height:1.3;letter-spacing:-.01em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.webr-t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.webr-price{display:flex;flex-direction:column;gap:1px}.webr-price b{font-size:17px;color:#0E7A3C;letter-spacing:-.01em}.webr-price small{font-size:12px}
+.webr-price.none{color:var(--ink2);font-weight:600}
+.webr-snip{color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.webr-go{min-height:44px;padding:10px 14px;font-size:14px;margin-top:auto}
+.hotel{gap:10px!important}
+.hotel-head{display:flex;gap:10px;align-items:flex-start;min-width:0}.hotel-head .leg-n{margin-top:1px;align-self:flex-start}
+.hotel-t{display:flex;flex-direction:column;gap:4px;min-width:0}.hotel-t b{font-size:15px;letter-spacing:-.01em}
+.hotel-meta{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--ink2)}
+.rating{display:inline-flex;align-items:center;gap:4px;font-weight:650}.rating .ic{color:#E5A100}
+.hotel-meta .open{color:#0E7A3C;font-weight:650}.hotel-meta .closed{color:#B42318;font-weight:650}
+.hotel-actions{display:flex;flex-wrap:wrap;gap:8px}
+.hotel-actions .btn{flex:1 1 0;min-width:0;min-height:42px;padding:8px 10px;font-size:14px;gap:6px}
+.attrib{color:var(--mute);text-align:right;padding:0 2px}
+/* Search across India: one-change routes on demand, a change that cannot be made */
+.more-routes{align-self:flex-start}
+.change-chip.impossible{flex-wrap:wrap;color:#B42318;background:#FEECEC;border:1px solid #F7C9C9}
+.change-chip.impossible .ic{color:#DC2626}
+.change-chip .why{flex-basis:100%;font-weight:500;color:#7A1F17}
+.meta-line{padding:0 2px}
+.suggest li .st{display:flex;flex-direction:column;min-width:0}.suggest li .st small{font-size:12px;color:var(--mute)}
+@media (min-width:960px){
+  .shell main.recovery{max-width:880px}
+  .stay-links{grid-template-columns:1.4fr 1fr 1fr}.stay-links .gmaps{grid-column:auto}
+  .stay-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+}

@@ -4,7 +4,10 @@ import { checkedText, pretty } from './flow';
 import { dayTime, Dict, Lang, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
-import { RouteMap } from './RouteMap';
+import { StayTab } from './StayTab';
+import { mergeHotels, stayPending } from './stay';
+
+const POLL_MS = 5000, POLL_MAX = 36; // ask about the hotels and rooms for up to 3 minutes
 
 /** Plan B at a change station: continue, go back, stay the night, refund. `?i=` picks the change (default: the first at risk). */
 export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lang }) {
@@ -18,12 +21,19 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
     const h = setInterval(() => force((x) => x + 1), 1000);
     return () => clearInterval(h);
   }, [token]);
-  // Hotels for a new station are looked up in the background (up to a minute or two); ask again until they arrive.
+  // Hotels and rooms online for a new station are looked up in the background (up to a minute or two): ask again
+  // until both arrive, for up to 3 minutes; then the stay tab says it is taking long and points to the station buttons.
+  const [slow, setSlow] = useState(false);
+  const pending = stayPending(r?.stay);
   useEffect(() => {
-    if (!r?.stay?.hotelsPending) return;
-    const i = setInterval(() => api.hotels(r.at, r.stay.night).then((h) => { if (!h.pending) setR((x: any) => ({ ...x, stay: { ...x.stay, hotels: h.hotels, hotelsPending: false } })); }).catch(() => {}), 5000);
+    if (!pending) return;
+    let n = 0;
+    const i = setInterval(() => {
+      if (++n > POLL_MAX) { clearInterval(i); setSlow(true); return; }
+      api.hotels(r.at, r.stay.night ?? Date.now()).then((h) => setR((x: any) => ({ ...x, stay: mergeHotels(x.stay ?? {}, h) }))).catch(() => {});
+    }, POLL_MS);
     return () => clearInterval(i);
-  }, [r?.stay?.hotelsPending]);
+  }, [pending]);
   const back = <button className="link" onClick={() => navigate(`/t/${token}`)}><Icon name="back" size={16} />{t.back}</button>;
   if (err) return <main className="recovery">{back}<p className="error">{err}</p></main>;
   if (!r) return <main className="recovery"><div className="skeleton" /></main>;
@@ -67,16 +77,7 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
         {source}
         {r.back.length ? r.back.map((o: any, i: number) => <Train key={i} o={o} />) : <p className="muted">{t.noBack}</p>}
         <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener">{t.book}<Icon name="external" size={15} /></a></>}
-      {tab === 'stay' && <>
-        <a className="card slim accent btn-card" href={r.stay.retiringRoomUrl} target="_blank" rel="noopener"><span className="row"><b>{t.retiring}</b><Icon name="external" size={16} /></span><span className="small muted">{t.retiringSub}</span></a>
-        <h3>{t.hotels}</h3>
-        <RouteMap legs={[]} now={0} junctions={[]} height={200} pins={r.stay.hotels.map((h: any, i: number) => ({ lat: h.lat, lon: h.lon, label: String(i + 1), color: '#1667F2', href: h.bookingUrl }))} />
-        {r.stay.hotels.length ? r.stay.hotels.map((h: any, i: number) => (
-          <div className="card slim" key={i}><div className="row"><b>{i + 1} · {h.name}</b><span className="small muted">{t.walk(h.distM, h.walkMin)}</span></div>
-            <div className="small"><a href={h.bookingUrl} target="_blank" rel="noopener">{t.priceOn}</a> · <a href={h.mmtUrl} target="_blank" rel="noopener">MakeMyTrip</a></div></div>
-        )) : <p className="muted">{r.stay.hotelsPending ? t.hotelsWait : t.hotelsNone}</p>}
-        <p className="small muted">{t.stayNote || r.stay.note}</p>
-      </>}
+      {tab === 'stay' && <StayTab stay={r.stay} at={r.at} atName={pretty(r.atName, r.at)} slow={slow} t={t} lang={lang} />}
       {tab === 'refund' && <>
         <section className="card center"><small className="over">{t.fileWithin}</small>
           {notYet ? <div className="countdown later">{t.refundStarts(pretty(r.atName, r.at), tm(r.refund.deadline - 3 * 3.6e6))}</div> : <div className="countdown">{hms(left)}</div>}
