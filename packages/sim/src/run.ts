@@ -30,6 +30,13 @@ export function runScenario(s: Scenario): Outcome {
     if (implied !== e.finalTransfer) fail(`transfer ${implied} != ${e.finalTransfer}`);
   }
   if (e.dependsOnPlanB && !last!.connections.slice(2).every((c) => c.dependsOnPlanB)) fail('later connections not marked "depends on plan B"');
+  if (e.impossible !== undefined) {
+    const c = last!.connections[0];
+    if (!!c.impossible !== e.impossible) fail(`impossible ${c.impossible} != ${e.impossible}`);
+    else if (e.impossible && !/different cities/.test(c.reason)) fail(`reason "${c.reason}"`);
+    else if (e.impossible) notes.push(c.reason);
+    for (const k of ['marginMin', 'expectedArr', 'expectedDep'] as const) if (!Number.isFinite(c[k])) fail(`${k} not finite`);
+  }
   if (e.decideByBeforeArr) {
     const c = last!.connections[0];
     if (c.decideBy !== undefined && c.decideBy > c.expectedArr) fail('decide-by after arrival');
