@@ -1,0 +1,11 @@
+{
+  "_note": "Synthetic, made up for tests in the documented Serper /search response shape (organic[] with title, link, snippet, position). Not a recorded response; the hotel names are invented.",
+  "searchParameters": { "q": "hotels near MADURAI Junction railway station", "gl": "in", "hl": "en", "num": 10, "type": "search" },
+  "organic": [
+    { "title": "Test Lodge Madurai Junction - Booking.com", "link": "https://www.booking.com/hotel/in/test-lodge-madurai.html", "snippet": "Rooms from Rs. 1,150 per night. 300 m from Madurai Junction railway station.", "position": 1 },
+    { "title": "Hotels near Madurai Junction Railway Station | MakeMyTrip", "link": "https://www.makemytrip.com/hotels/hotels-near-madurai-junction.html", "snippet": "Book budget hotels near Madurai Junction. INR 2,499 onwards, free cancellation.", "position": 2 },
+    { "title": "Madurai station lodge reel", "link": "https://www.youtube.com/watch?v=TEST123", "snippet": "Room tour for ₹999!", "position": 3 },
+    { "title": "Test Residency Madurai - Hotel near the station", "link": "https://testresidency.example.in/", "snippet": "Family rooms, 24 hour check-in. Tariff US$ 30.", "position": 4 },
+    { "title": "Test Inn West Veli Street - Agoda", "link": "https://www.agoda.com/test-inn-madurai/hotel/madurai-in.html", "snippet": "Save ₹500 today. Deals from € 25.", "position": 5 }
+  ]
+}

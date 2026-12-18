@@ -2,6 +2,7 @@ import { ConnectionResult, defaultTransfer, Trip } from '@nama/engine';
 import { availability, fare, istYmd, station, stationAsync, TrainOption, trainsBetweenResult, TripLeg, within } from './rail';
 import { summarise } from './llm';
 import { Hotel, HotelSource, stayFor } from './stay';
+import type { StayWeb } from './websearch';
 // Hotels moved to stay.ts; re-exported for the modules that import them from here.
 export { distM, hotelsCached, queueHotels } from './stay';
 export type { Hotel, RawHotel } from './stay';
@@ -13,8 +14,9 @@ export interface Recovery {
   /** when the train list was fetched; note says when nothing is available or the source is down (noteCode: the same, for the app's language) */
   checkedAt: number; note?: string; noteCode?: 'liveDown' | 'noDirect' | 'partly';
   todayRule: string; tatkal: string;
-  /** retiring room first; hotels from Google Maps or OpenStreetMap (attribution); station-level map and booking links always */
-  stay: { retiringRoomUrl: string; hotels: Hotel[]; hotelsPending: boolean; night: number; note: string; attribution: HotelSource; googleMapsUrl: string; bookingUrl: string; mmtUrl: string };
+  /** retiring room first; hotels from Google Maps or OpenStreetMap (attribution); station-level map and booking links always;
+   *  web: "rooms near the station" search results as cards (websearch.ts) */
+  stay: { retiringRoomUrl: string; hotels: Hotel[]; hotelsPending: boolean; night: number; note: string; attribution: HotelSource; googleMapsUrl: string; bookingUrl: string; mmtUrl: string; web: StayWeb };
   /** trainNo: the train the refund is for (the steps name it; the app words them in Hindi from it) */
   refund: { deadline?: number; linkedNeeded: boolean; steps: string[]; url: string; trainNo?: string };
   summary?: string;

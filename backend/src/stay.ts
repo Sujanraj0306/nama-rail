@@ -5,12 +5,15 @@
  * - with GOOGLE_MAPS_KEY: a list from Google Places, fetched live (places.ts; Google's terms forbid caching it);
  * - otherwise, or when Google fails: the OpenStreetMap list, looked up in the background by the hotels function
  *   (handlers/hotels.ts) and cached, so a request never waits for the slow public servers.
+ * - with SEARCH_API_KEY: "rooms near the station" web results as cards (websearch.ts), searched in the background by the
+ *   hotels function and cached; `web.pending` while queued.
  * Partner slots (partnerId, commissionPct, bookUrl) are for hotel partners later; empty now. No payments here.
  */
 import { currentCode } from '@nama/engine';
 import { get, put } from './db';
 import { istYmd, StationInfo, stationAsync } from './rail';
 import { PlaceHit, placeIdsKnown, placesNow, placesOn, stationCity, stationLabel, stationQuery } from './places';
+import { StayWeb, webCached, webSearchOn, webView } from './websearch';
 
 const DAY = 86_400_000;
 export type HotelSource = 'google' | 'osm';
@@ -33,6 +36,8 @@ export interface StayHotels {
   attribution: HotelSource;
   /** station-level links, always present, no key needed */
   googleMapsUrl: string; bookingUrl: string; mmtUrl: string;
+  /** "rooms near the station" from a web search, as cards (empty with source 'none' when off, capped or failed) */
+  web: StayWeb;
 }
 export type RawHotel = { name: string; lat: number; lon: number; kind: string; distM: number; walkMin: number };
 
@@ -102,24 +107,33 @@ export async function hotelsCached(code: string, night: number): Promise<Hotel[]
 
 /**
  * Ask the hotels function to look up this station: the OpenStreetMap list unless cached, and with `google` (a
- * connection is no longer green) the Google place IDs too, when Google hotels are on and the IDs are not known yet.
+ * connection is no longer green) the Google place IDs too, when Google hotels are on and the IDs are not known yet,
+ * and with `web` the web search for rooms, when it is on and no fresh answer is cached. Flags already queued are kept.
  */
-export async function queueHotels(code: string, opts: { google?: boolean } = {}) {
+export async function queueHotels(code: string, opts: { google?: boolean; web?: boolean } = {}) {
   const s = await stationAsync(code);
   if (!s) return;
   const osm = !(await get(`HOTELS#${s.code}`, 'LIST'));
   const google = !!opts.google && placesOn() && !(await placeIdsKnown(s.code));
-  if (!osm && !google) return;
-  await put({ pk: 'HOTELQ', sk: s.code, ...(google ? { google: true } : {}), ttl: Math.floor(Date.now() / 1000) + 86400 });
+  const web = !!opts.web && webSearchOn() && !(await webCached(s.code));
+  if (!osm && !google && !web) return;
+  const prev = await get<{ google?: boolean; web?: boolean }>('HOTELQ', s.code);
+  const flags = { ...(google || prev?.google ? { google: true } : {}), ...(web || prev?.web ? { web: true } : {}) };
+  await put({ pk: 'HOTELQ', sk: s.code, ...flags, ttl: Math.floor(Date.now() / 1000) + 86400 });
 }
 
-/** Hotels for the stay screen: Google when it answers within its budget, else OpenStreetMap; links always. */
+/**
+ * Hotels for the stay screen: Google when it answers within its budget, else OpenStreetMap; links always; web results
+ * from the cache (a missing answer is queued for the hotels function, never searched inside the request).
+ */
 export async function stayFor(code: string, night: number, opts: { budgetMs?: number } = {}): Promise<StayHotels> {
   const s = await stationAsync(code);
   const links = stayLinks(s ?? { code: currentCode(code), name: currentCode(code) }, night);
-  const hits = s ? await placesNow(s, opts.budgetMs) : undefined;
-  if (hits?.length) { await queueHotels(s!.code); return { hotels: hits.map((h) => googleHotel(h, s!, night)), pending: false, attribution: 'google', ...links }; }
+  const [hits, cachedWeb] = await Promise.all([s ? placesNow(s, opts.budgetMs) : undefined, s ? webCached(s.code) : undefined]);
+  const wantWeb = !!s && !cachedWeb && webSearchOn();
+  const web = webView(cachedWeb, wantWeb);
+  if (hits?.length) { await queueHotels(s!.code, { web: wantWeb }); return { hotels: hits.map((h) => googleHotel(h, s!, night)), pending: false, attribution: 'google', ...links, web }; }
   const osm = await hotelsCached(code, night);
-  if (!osm) await queueHotels(code);
-  return { hotels: osm ?? [], pending: !osm, attribution: 'osm', ...links };
+  if (!osm || wantWeb) await queueHotels(code, { web: wantWeb });
+  return { hotels: osm ?? [], pending: !osm, attribution: 'osm', ...links, web };
 }

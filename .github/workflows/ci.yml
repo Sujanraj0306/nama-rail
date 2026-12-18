@@ -66,6 +66,7 @@ jobs:
           WA_TOKEN: ${{ secrets.WA_TOKEN }}
           WA_APP_SECRET: ${{ secrets.WA_APP_SECRET }}
           GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
+          SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
         run: |
           P=("LlmProvider=${{ vars.LLM_PROVIDER || 'off' }}")
           [ -n "$ANTHROPIC_API_KEY" ] && P=("AnthropicKey=$ANTHROPIC_API_KEY" "LlmProvider=${{ vars.LLM_PROVIDER || 'anthropic' }}")
@@ -80,6 +81,8 @@ jobs:
           [ -n "${{ vars.WA_OTP_TEMPLATE }}" ] && P+=("WaOtpTemplate=${{ vars.WA_OTP_TEMPLATE }}")
           [ -n "${{ vars.BEDROCK_MODEL }}" ] && P+=("BedrockModel=${{ vars.BEDROCK_MODEL }}")
           [ -n "$GOOGLE_MAPS_KEY" ] && P+=("GoogleMapsKey=$GOOGLE_MAPS_KEY")
+          [ -n "$SEARCH_API_KEY" ] && P+=("SearchApiKey=$SEARCH_API_KEY")
+          [ -n "${{ vars.SEARCH_PROVIDER }}" ] && P+=("SearchProvider=${{ vars.SEARCH_PROVIDER }}")
           P+=("UseCdn=${{ vars.USE_CDN || 'false' }}")  # set USE_CDN=true once AWS verifies the account for CloudFront
           sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capabilities CAPABILITY_IAM --region $AWS_REGION \
             --no-fail-on-empty-changeset --no-confirm-changeset --parameter-overrides "${P[@]}"

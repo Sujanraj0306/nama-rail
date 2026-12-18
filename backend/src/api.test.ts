@@ -7,6 +7,7 @@ vi.mock('./whatsapp', async (orig) => ({ ...(await orig<any>()), sendText: async
 process.env.LLM_PROVIDER = 'off';
 delete process.env.RAPIDAPI_KEY; // never call the real train API from tests
 delete process.env.GOOGLE_MAPS_KEY; // nor Google Places
+delete process.env.SEARCH_API_KEY; delete process.env.WEB_SEARCH_ON; // nor the web search for rooms
 globalThis.fetch = (async () => { throw new Error('offline in tests'); }) as any;
 
 const { handler } = await import('./handlers/api');
@@ -80,9 +81,11 @@ describe('api', () => {
     expect(r1.body.stay).toMatchObject({ attribution: 'osm', googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=hotels+near+LUCKNOW+railway+station' });
     expect(r1.body.stay.bookingUrl).toContain('booking.com');
     expect(r1.body.stay.mmtUrl).toContain('makemytrip.com');
+    expect(r1.body.stay.web).toEqual({ results: [], pending: false, source: 'none' }); // web search off without a key
     const p = (await call('GET', '/hotels/LKO')).body;
     expect(p).toMatchObject({ pending: true, attribution: 'osm', hotels: [] });
     expect(p.googleMapsUrl).toContain('hotels+near+LUCKNOW');
+    expect(p.web).toEqual({ results: [], pending: false, source: 'none' });
     const calls: string[] = [];
     const old = globalThis.fetch;
     globalThis.fetch = (async (url: string) => { calls.push(url); if (calls.length === 1) throw new Error('mirror 1 down'); return { ok: true, status: 200, text: async () => JSON.stringify({ elements: [{ lat: 26.833, lon: 80.924, tags: { name: 'Hotel Test', tourism: 'hotel' } }, { lat: 26.83, lon: 80.92, tags: { tourism: 'hotel' } }] }) }; }) as any;

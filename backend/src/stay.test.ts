@@ -32,7 +32,7 @@ describe('stay the night: any station in India', () => {
   const old = globalThis.fetch;
   let log: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
-    store.clear(); urls = []; delete process.env.GOOGLE_MAPS_KEY;
+    store.clear(); urls = []; delete process.env.GOOGLE_MAPS_KEY; delete process.env.SEARCH_API_KEY; delete process.env.WEB_SEARCH_ON;
     log = vi.spyOn(console, 'log').mockImplementation(() => {});
     globalThis.fetch = (async (url: string) => { urls.push(url); throw new Error('offline'); }) as any;
   });
@@ -48,6 +48,7 @@ describe('stay the night: any station in India', () => {
       googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=hotels+near+MGR+Chennai+Central+railway+station',
       bookingUrl: 'https://www.booking.com/searchresults.html?ss=MGR+Chennai+Central+railway+station&checkin=2026-12-18&checkout=2026-12-19&group_adults=1',
       mmtUrl: 'https://www.makemytrip.com/hotels/hotel-listing/?checkin=12182026&checkout=12192026&searchText=MGR+Chennai+Central+railway+station',
+      web: { results: [], pending: false, source: 'none' }, // no search key: no web results (websearch.test.ts)
     });
     expect(store.has('HOTELQ|MAS')).toBe(true);
     expect((await stayFor('MDU', NIGHT)).googleMapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=hotels+near+MADURAI+Junction+railway+station');
