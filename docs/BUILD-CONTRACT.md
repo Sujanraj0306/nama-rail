@@ -116,9 +116,11 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `lookupFailed: true` (optional, new): the OpenStreetMap servers failed (not "no hotels"); kept 1 hour, the app says the
   list could not be loaded. `GET /hotels/:code?google=0`: no live Google call (polls).
   Both also carry `web: { results: WebResult[], pending: boolean, source: 'tavily'|'serper'|'none', checkedAt? }` with
-  `WebResult = { title, url, domain, iconUrl?, snippet, price?: { amount, text } }`: at most 8, booking sites first, no social
+  `WebResult = { title, url, domain, iconUrl?, snippet, price?: { amount, text, night } }`: at most 8, booking sites first, no social
   media or video, blogs only when fewer than 3 listings; `price` only when the result shows a rupee price (₹, Rs., INR;
-  200–50,000), `text` like "from ₹684 / night (as shown on the site)"; no price -> the app says "See price on site".
+  200–50,000; not a bound like "under ₹1,000", a tax, a price per month/hour/person/bed, or one in a sentence about
+  flights, fares or tickets), `text` like "from ₹684 (as shown on the site)", with "/ night" and `night: true` only when the
+  site says per night; no price -> the app says "See price on site".
   The app polls `GET /hotels/:code?google=0` while `pending` or `web.pending` and the stay tab is open. That route takes any
   code, so each client address may add at most 20 new stations an hour to the hotel queue (`limits.ts`, kind `HOTELQ`) and
   make 10 RailKit lookups of unknown codes (`STLOOKUP`); past that it answers from the cache only (`pending: false`,

@@ -57,7 +57,7 @@ export interface Hotel {
   partnerId?: string | null; commissionPct?: number | null; bookUrl?: string | null;
 }
 /** A room listing from a web search (Tavily or Serper): price only in rupees, as the site's result shows it */
-export interface WebResult { title: string; url: string; domain: string; iconUrl?: string; snippet: string; price?: { amount: number; text: string } }
+export interface WebResult { title: string; url: string; domain: string; iconUrl?: string; snippet: string; price?: { amount: number; text: string; night?: boolean } }
 export interface WebRooms { results: WebResult[]; pending: boolean; source: 'tavily' | 'serper' | 'none'; checkedAt?: number }
 export interface Stay {
   retiringRoomUrl?: string; hotels?: Hotel[]; hotelsPending?: boolean; night?: number; note?: string;

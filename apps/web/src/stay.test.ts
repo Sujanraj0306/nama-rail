@@ -13,6 +13,10 @@ describe('price line of a room found online', () => {
     expect(priceLine({ amount: 684, text: 'Starting @ ₹684' })).toBe('from ₹684 / night');
     expect(priceLine({ amount: 1332, text: '₹1,332' })).toBe('from ₹1,332 / night');
     expect(priceLine({ amount: 12500, text: 'Rs. 12500' }, 'hi')).toBe('₹12,500 से / रात');
+    // the server says whether the site gave it per night
+    expect(priceLine({ amount: 684, text: 'from ₹684 (as shown on the site)', night: false })).toBe('from ₹684');
+    expect(priceLine({ amount: 684, text: 'from ₹684 (as shown on the site)', night: false }, 'hi')).toBe('₹684 से');
+    expect(priceLine({ amount: 999, text: 'from ₹999 / night (as shown on the site)', night: true })).toBe('from ₹999 / night');
   });
   it('no price, a zero, nonsense or another currency: "See price on site" instead', () => {
     expect(priceLine(undefined)).toBeNull();

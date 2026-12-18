@@ -46,13 +46,17 @@ export function stationLinks(stay: Stay | undefined, stationName: string, night:
   };
 }
 
-/** Price line of a web result: 'from ₹684 / night' when the site showed a rupee price, else null ('See price on site'). */
+/**
+ * Price line of a web result: 'from ₹684 / night' when the site showed a rupee price per night, 'from ₹684' when it did
+ * not say per what (night: false), else null ('See price on site'). Older servers send no `night`: per night.
+ */
 export function priceLine(price: WebResult['price'] | undefined, lang: Lang = 'en'): string | null {
   const n = Number(price?.amount);
   if (!price || !Number.isFinite(n) || n <= 0 || n > 10_00_000) return null;
   // the server sends rupees only; a text naming another currency is dropped rather than shown as rupees
   if (/\$|€|£|\bUSD\b|\bEUR\b|\bBRL\b|R\$/i.test(price.text ?? '')) return null;
-  return lang === 'hi' ? `${rupees(n)} से / रात` : `from ${rupees(n)} / night`;
+  const night = price.night !== false;
+  return lang === 'hi' ? `${rupees(n)} से${night ? ' / रात' : ''}` : `from ${rupees(n)}${night ? ' / night' : ''}`;
 }
 
 /** 'www.makemytrip.com' -> 'makemytrip.com' */

@@ -5,7 +5,7 @@ import { store } from './testing/memdb';
 import tavilyChennai from './fixtures/tavily/chennai-central.json';
 import serperMadurai from './fixtures/serper/synthetic-madurai.json';
 import {
-  BOOKING_DOMAINS, brandOf, cleanTitle, parsePrice, prefetchWeb, roomsQuery, searchRooms, SERPER_URL, shapeResults, TAVILY_URL, webCached,
+  BOOKING_DOMAINS, brandOf, cleanTitle, parsePrice, prefetchWeb, priceOf, roomsQuery, searchRooms, SERPER_URL, shapeResults, TAVILY_URL, webCached,
 } from './websearch';
 import { queueHotels, stayFor } from './stay';
 import { fetchQueuedHotels, PHOTON } from './handlers/hotels';
@@ -56,13 +56,13 @@ describe('web search for rooms near a station', () => {
     expect(oyo).toMatchObject({
       url: 'https://www.oyorooms.com/hotels-near-chennai-central-railway-station-chennai',
       iconUrl: 'https://www.oyorooms.com/favicon.ico',
-      price: { amount: 684, text: 'from ₹684 / night (as shown on the site)' }, // "Starting @ ₹684" in the title
+      price: { amount: 684, text: 'from ₹684 (as shown on the site)', night: false }, // "Starting @ ₹684" in the title: not said per night
     });
-    expect(momondo.price).toEqual({ amount: 2455, text: 'from ₹2,455 / night (as shown on the site)' }); // "from ₹ 2,455"
+    expect(momondo.price).toEqual({ amount: 2455, text: 'from ₹2,455 (as shown on the site)', night: false }); // "from ₹ 2,455"
     expect(momondo.title).toBe('The Greens - Near Chennai Central Railway Station in Chennai, India from ₹ 2,455: Deals, Reviews, Photos');
     expect(top.title).toBe('Top Hotels near Chennai Central Railway Station in Chennai — Special offers 2026');
     // "From R$ 103 /night" (Brazilian reals) comes first and is skipped; the page's own "Prices start around ₹1500 per night" is used
-    expect(top.price).toEqual({ amount: 1500, text: 'from ₹1,500 / night (as shown on the site)' });
+    expect(top.price).toEqual({ amount: 1500, text: 'from ₹1,500 / night (as shown on the site)', night: true });
     expect(google.title).toBe('OYO Flagship White Inn');
     expect(google.price).toBeUndefined(); // "R$132 /night"
     expect(google.iconUrl).toBe('https://www.gstatic.com/travel-trips-fe/travel_logo_32.png');
@@ -128,6 +128,11 @@ describe('web search for rooms near a station', () => {
     // through the cards: a booking site's flight offer is no room price
     const [card] = shapeResults([{ title: 'Hotels near Chennai Central - Booking.com', url: 'https://www.booking.com/city/in/chennai.html', content: 'Flights Chennai to Bengaluru from ₹2,199. Hotels near the station with free cancellation.' }]);
     expect(card.price).toBeUndefined();
+    // "/ night" only when the site says so
+    expect(priceOf('Rooms Rs. 1,332 per night')).toEqual({ amount: 1332, night: true });
+    expect(priceOf('₹999/night')).toEqual({ amount: 999, night: true });
+    expect(priceOf('Price per night from ₹1,100')).toEqual({ amount: 1100, night: true });
+    expect(priceOf('Starting @ ₹684')).toEqual({ amount: 684, night: false });
   });
 
   it('title clean-up drops a trailing site name only', () => {

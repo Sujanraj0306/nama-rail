@@ -17,8 +17,8 @@ import { stationQuery } from './places';
 export type WebSource = 'tavily' | 'serper' | 'none';
 export interface WebResult {
   title: string; url: string; domain: string; iconUrl?: string; snippet: string;
-  /** only when the result shows a rupee price; text says it is as shown on the site */
-  price?: { amount: number; text: string };
+  /** only when the result shows a rupee price; text says it is as shown on the site; night: the site says it is per night */
+  price?: { amount: number; text: string; night: boolean };
 }
 export interface StayWeb { results: WebResult[]; pending: boolean; source: WebSource; checkedAt?: number }
 type Row = { results: WebResult[]; source: WebSource; checkedAt: number; ttl: number };
@@ -69,6 +69,9 @@ const ABOUT_SOMETHING_ELSE = /\b(flights?|air ?fares?|airlines?|fares?|tickets?)
 /** Signs of a nightly room price: 'from', 'starting @', 'per night', 'onwards'. */
 const ROOM_BEFORE = /(\bfrom|\bstarting(?: at| from)?|\bstarts? (?:at|from)|@|\bjust|\bonly|\bprice|\btariff|\brates?)\s*[:-]?\s*$/i;
 const ROOM_AFTER = /^\s*(?:(?:\/|per\b|a\b)\s*(?:night|nt|room)\b|onwards\b)/i;
+/** The site itself says the price is per night ('₹1,500 per night', '/night', 'nightly from ₹900'). */
+const NIGHT_AFTER = /^\s*(?:\/|per\b|a\b|for\s+(?:a|one|1)\b)\s*(?:night|nt)\b/i;
+const NIGHT_BEFORE = /\b(?:per|a|one|1)\s+night\b[^.₹]*$|\bnightly\b[^.₹]*$/i;
 const MIN_PRICE = 200, MAX_PRICE = 50_000;
 
 /**
@@ -78,8 +81,13 @@ const MIN_PRICE = 200, MAX_PRICE = 50_000;
  * flights, fares or tickets.
  */
 export function parsePrice(text: string): number | undefined {
+  return priceOf(text)?.amount;
+}
+
+/** parsePrice with whether the site says the price is per night (only then the card says "/ night"). */
+export function priceOf(text: string): { amount: number; night: boolean } | undefined {
   const str = String(text ?? '');
-  let plain: number | undefined;
+  let plain: { amount: number; night: boolean } | undefined;
   for (const m of str.matchAll(RUPEE)) {
     const at = m.index ?? 0, end = at + m[0].length;
     const before = str.slice(Math.max(0, at - 24), at), after = str.slice(end, end + 24);
@@ -88,12 +96,13 @@ export function parsePrice(text: string): number | undefined {
     if (ABOUT_SOMETHING_ELSE.test(sentence)) continue;
     const n = Number(m[2].replace(/,/g, ''));
     if (!Number.isFinite(n) || n < MIN_PRICE || n > MAX_PRICE) continue;
-    if (ROOM_BEFORE.test(before) || ROOM_AFTER.test(after)) return n;
-    plain ??= n;
+    const p = { amount: n, night: NIGHT_AFTER.test(after) || NIGHT_BEFORE.test(before) };
+    if (ROOM_BEFORE.test(before) || ROOM_AFTER.test(after)) return p;
+    plain ??= p;
   }
   return plain;
 }
-export const priceText = (n: number) => `from ₹${n.toLocaleString('en-IN')} / night (as shown on the site)`;
+export const priceText = (n: number, night = true) => `from ₹${n.toLocaleString('en-IN')}${night ? ' / night' : ''} (as shown on the site)`;
 
 const host = (url: string) => { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
 const onDomain = (h: string, list: string[]) => list.some((d) => h === d || h.endsWith('.' + d));
@@ -154,9 +163,9 @@ export function shapeResults(raw: RawResult[]): WebResult[] {
     const title = cleanTitle(rawTitle, domain);
     if (!title) continue;
     seen.add(url);
-    const amount = parsePrice(rawTitle) ?? parsePrice(content);
+    const price = priceOf(rawTitle) ?? priceOf(content);
     const icon = typeof r.favicon === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(r.favicon) ? r.favicon : undefined;
-    groups[kind].push({ title, url, domain, ...(icon ? { iconUrl: icon } : {}), snippet: cleanSnippet(content), ...(amount ? { price: { amount, text: priceText(amount) } } : {}) });
+    groups[kind].push({ title, url, domain, ...(icon ? { iconUrl: icon } : {}), snippet: cleanSnippet(content), ...(price ? { price: { amount: price.amount, text: priceText(price.amount, price.night), night: price.night } } : {}) });
   }
   const listings = [...groups.booking, ...groups.listing];
   return (listings.length >= ENOUGH ? listings : [...listings, ...groups.blog]).slice(0, MAX_RESULTS);
