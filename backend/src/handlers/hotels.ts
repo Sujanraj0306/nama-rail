@@ -1,5 +1,5 @@
 /**
- * Hotels near change stations from OpenStreetMap (Overpass, free, no key). A lookup can take 30 s or more and the
+ * Hotels near change stations from OpenStreetMap: Photon search first (fast, reliable), then Overpass mirrors. A lookup can take 30 s or more and the
  * public servers are often busy, so this runs as its own function (every 2 minutes, 120 s timeout). Requests and the
  * tick only read the cache and queue stations (recovery.ts: hotelsCached, queueHotels).
  */
@@ -8,7 +8,34 @@ import { station } from '../rail';
 import { distM, RawHotel } from '../recovery';
 
 export const MIRRORS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+export const PHOTON = 'https://photon.komoot.io/api/';
+const RADIUS_M = 1500;
 const PER_REQUEST_MS = 40_000;
+
+const shape = (s: { lat: number; lon: number }, raw: { name?: string; lat?: number; lon?: number; kind?: string }[]): RawHotel[] =>
+  raw
+    .filter((h) => h.name && typeof h.lat === 'number' && typeof h.lon === 'number')
+    .map((h) => { const d = Math.round(distM(s, h as any)); return { name: h.name!, lat: h.lat!, lon: h.lon!, kind: h.kind ?? 'hotel', distM: d, walkMin: Math.max(2, Math.round(d / 75)) }; })
+    .filter((h) => h.distM <= RADIUS_M)
+    .sort((a, b) => a.distM - b.distM)
+    .slice(0, 6);
+
+/** Photon (komoot, OpenStreetMap data): hotels, guest houses and hostels near a point. undefined = lookup failed. */
+async function photon(code: string, s: { lat: number; lon: number }, left: number): Promise<RawHotel[] | undefined> {
+  const url = `${PHOTON}?q=hotel&lat=${s.lat}&lon=${s.lon}&osm_tag=tourism:hotel&osm_tag=tourism:guest_house&osm_tag=tourism:hostel&limit=20`;
+  try {
+    const r = await fetch(url, { headers: { 'user-agent': 'NamaRail/0.1 (hackathon)' }, signal: AbortSignal.timeout(Math.min(15_000, left)) });
+    if (!r.ok) { console.log(`hotels ${code} photon ${r.status} 0`); return undefined; }
+    let j: any;
+    try { j = JSON.parse(await r.text()); } catch { console.log(`hotels ${code} photon ${r.status ?? 200}/nojson 0`); return undefined; }
+    const list = shape(s, (j?.features ?? []).map((f: any) => ({ name: f.properties?.name, lon: f.geometry?.coordinates?.[0], lat: f.geometry?.coordinates?.[1], kind: f.properties?.osm_value })));
+    console.log(`hotels ${code} photon ${r.status ?? 200} ${list.length}`);
+    return list;
+  } catch (e: any) {
+    console.log(`hotels ${code} photon ${e?.name === 'TimeoutError' ? 'timeout' : 'error'} 0`);
+    return undefined;
+  }
+}
 const RUN_MS = 100_000; // under the 120 s timeout, and short enough that runs 2 minutes apart rarely overlap
 
 /** Look up queued stations, trying each mirror in order, until the deadline. One log line per attempt. */
@@ -17,7 +44,10 @@ export async function fetchQueuedHotels(deadline: number) {
     if (Date.now() > deadline) return;
     const s = station(row.sk);
     let list: RawHotel[] | undefined;
-    if (s) for (const url of MIRRORS) {
+    // Photon first; when it finds nothing nearby (or fails), ask Overpass, which has the complete map.
+    const fromPhoton = s ? await photon(row.sk, s, deadline - Date.now()) : undefined;
+    if (fromPhoton?.length) list = fromPhoton;
+    if (s && !list) for (const url of MIRRORS) {
       const left = deadline - Date.now();
       if (left < 5_000) break;
       const host = new URL(url).host;
@@ -30,18 +60,15 @@ export async function fetchQueuedHotels(deadline: number) {
         let j: any;
         try { j = JSON.parse(await r.text()); } catch { console.log(`hotels ${row.sk} ${host} ${r.status ?? 200}/nojson 0`); continue; }
         if (!j?.elements?.length && /error|timed out|out of memory/i.test(String(j?.remark ?? ''))) { console.log(`hotels ${row.sk} ${host} ${r.status ?? 200}/remark 0`); continue; }
-        list = (j.elements ?? [])
-          .map((e: any) => ({ name: e.tags?.name, lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, kind: e.tags?.tourism }))
-          .filter((h: any) => h.name && h.lat)
-          .map((h: any) => { const d = Math.round(distM(s, h)); return { ...h, distM: d, walkMin: Math.max(2, Math.round(d / 75)) }; })
-          .sort((a: RawHotel, b: RawHotel) => a.distM - b.distM)
-          .slice(0, 6);
+        list = shape(s, (j.elements ?? []).map((e: any) => ({ name: e.tags?.name, lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, kind: e.tags?.tourism })));
         console.log(`hotels ${row.sk} ${host} ${r.status ?? 200} ${list!.length}`);
         break;
       } catch (e: any) {
         console.log(`hotels ${row.sk} ${host} ${e?.name === 'TimeoutError' ? 'timeout' : 'error'} 0`); // try the next mirror
       }
     }
+    // Photon answered "none nearby" and every Overpass mirror failed: that answer is good enough to stop waiting.
+    if (!list && fromPhoton) list = fromPhoton;
     // An empty answer is cached for a day (so the app stops waiting); a failed lookup stays queued for the next run.
     if (list || !s) { await put({ pk: `HOTELS#${row.sk}`, sk: 'LIST', hotels: list ?? [], ttl: Math.floor(Date.now() / 1000) + (list?.length ? 7 : 1) * 86400 }); await del('HOTELQ', row.sk); }
   }

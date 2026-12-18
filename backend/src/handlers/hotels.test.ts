@@ -2,13 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../db', () => import('../testing/memdb'));
 import { store } from '../testing/memdb';
-import { handler, MIRRORS } from './hotels';
+import { handler, MIRRORS, PHOTON } from './hotels';
 import { queueHotels } from '../recovery';
 
 const ok = (body: unknown) => ({ ok: true, status: 200, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
 const hotel = { lat: 26.833, lon: 80.924, tags: { name: 'Hotel Test', tourism: 'hotel' } };
 
-describe('hotels function (OpenStreetMap Overpass)', () => {
+const isPhoton = (url: string) => url.startsWith(PHOTON);
+const photonNone = ok({ features: [] });
+const feature = (name: string, lat: number, lon: number) => ({ geometry: { coordinates: [lon, lat] }, properties: { name, osm_value: 'hotel' } });
+
+describe('hotels function (Photon first, then OpenStreetMap Overpass)', () => {
   const old = globalThis.fetch;
   let log: ReturnType<typeof vi.spyOn>;
   beforeEach(() => { store.clear(); log = vi.spyOn(console, 'log').mockImplementation(() => {}); });
@@ -18,11 +22,11 @@ describe('hotels function (OpenStreetMap Overpass)', () => {
     await queueHotels('LKO');
     const urls: string[] = [];
     const answers = [ok('<html>runtime error: open64: 2 No such file</html>'), ok({ elements: [], remark: 'runtime error: Query timed out in "query" at line 1' }), ok({ elements: [hotel] })];
-    globalThis.fetch = (async (url: string, init: any) => { urls.push(url); expect(decodeURIComponent(init.body)).toContain('[timeout:25]'); return answers[urls.length - 1]; }) as any;
+    globalThis.fetch = (async (url: string, init: any) => { if (isPhoton(url)) return photonNone; urls.push(url); expect(decodeURIComponent(init.body)).toContain('[timeout:25]'); return answers[urls.length - 1]; }) as any;
     await handler();
     expect(urls).toEqual(MIRRORS);
     expect(MIRRORS[0]).toContain('overpass.kumi.systems');
-    expect(log.mock.calls.map((c) => c[0])).toEqual(['hotels LKO overpass.kumi.systems 200/nojson 0', 'hotels LKO overpass-api.de 200/remark 0', 'hotels LKO overpass.private.coffee 200 1']);
+    expect(log.mock.calls.map((c) => c[0])).toEqual(['hotels LKO photon 200 0', 'hotels LKO overpass.kumi.systems 200/nojson 0', 'hotels LKO overpass-api.de 200/remark 0', 'hotels LKO overpass.private.coffee 200 1']);
     expect(store.get('HOTELS#LKO|LIST').hotels.map((h: any) => h.name)).toEqual(['Hotel Test']);
     expect(store.has('HOTELQ|LKO')).toBe(false);
   });
@@ -31,8 +35,27 @@ describe('hotels function (OpenStreetMap Overpass)', () => {
     await queueHotels('DBG');
     globalThis.fetch = (async () => ({ ok: false, status: 504, text: async () => '' })) as any;
     await handler();
-    expect(log.mock.calls.map((c) => c[0])).toEqual(MIRRORS.map((u) => `hotels DBG ${new URL(u).host} 504 0`));
+    expect(log.mock.calls.map((c) => c[0])).toEqual(['hotels DBG photon 504 0', ...MIRRORS.map((u) => `hotels DBG ${new URL(u).host} 504 0`)]);
     expect(store.has('HOTELQ|DBG')).toBe(true);
     expect(store.has('HOTELS#DBG|LIST')).toBe(false);
+  });
+
+  it('Photon finds hotels: nearest first, only within 1.5 km, Overpass not called', async () => {
+    await queueHotels('LKO');
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => { urls.push(url); return ok({ features: [feature('Far Hotel', 27.2, 80.9), feature('Near Hotel', 26.8312, 80.9258), feature('Mid Hotel', 26.836, 80.93), { geometry: { coordinates: [80.92, 26.83] }, properties: {} }] }); }) as any;
+    await handler();
+    expect(urls.length).toBe(1);
+    expect(isPhoton(urls[0])).toBe(true);
+    expect(store.get('HOTELS#LKO|LIST').hotels.map((h: any) => h.name)).toEqual(['Near Hotel', 'Mid Hotel']);
+    expect(store.has('HOTELQ|LKO')).toBe(false);
+  });
+
+  it('Photon says none nearby and all mirrors fail: cache the empty answer so the app stops waiting', async () => {
+    await queueHotels('DBG');
+    globalThis.fetch = (async (url: string) => (isPhoton(url) ? photonNone : { ok: false, status: 504, text: async () => '' })) as any;
+    await handler();
+    expect(store.get('HOTELS#DBG|LIST').hotels).toEqual([]);
+    expect(store.has('HOTELQ|DBG')).toBe(false);
   });
 });
