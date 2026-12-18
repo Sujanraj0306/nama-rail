@@ -58,6 +58,26 @@ export async function incr(pk: string, sk: string, opts: { by?: number; below?: 
     throw e;
   }
 }
+/**
+ * Put only while attribute `attr` still holds `was` (undefined: not set yet). With `mustExist` the item must already be
+ * there, so a write never brings back an item someone deleted. False when another writer got there first.
+ */
+export async function putIf(item: Item, attr: string, was: number | undefined, mustExist: boolean): Promise<boolean> {
+  if (mem) {
+    const cur = mem.get(item.pk + '\u0000' + item.sk);
+    if ((mustExist && !cur) || cur?.[attr] !== was) return false;
+    mem.set(item.pk + '\u0000' + item.sk, clone(item));
+    return true;
+  }
+  const cond = was !== undefined ? '#a = :was' : mustExist ? 'attribute_exists(pk) AND attribute_not_exists(#a)' : 'attribute_not_exists(#a)';
+  try {
+    await ddb.send(new PutCommand({ TableName: TABLE, Item: item, ConditionExpression: cond, ExpressionAttributeNames: { '#a': attr }, ...(was !== undefined ? { ExpressionAttributeValues: { ':was': was } } : {}) }));
+    return true;
+  } catch (e: any) {
+    if (e?.name === 'ConditionalCheckFailedException') return false;
+    throw e;
+  }
+}
 /** Active trips are listed under one partition so the tick can find them cheaply. */
 export const ACTIVE = 'ACTIVE';
 export const ttl = (days: number) => Math.floor(Date.now() / 1000) + days * 86400;

@@ -1,9 +1,9 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { maskPnr } from '@nama/engine';
 import { put, query, ttl } from '../db';
-import { learnAppUrl, notify, vapid } from '../notify';
+import { learnAppUrl, notifyOnce, vapid } from '../notify';
 import { buildRecovery, hotelsCached, queueHotels } from '../recovery';
-import { addLegs, createTrip, evaluate, load, mergeTrips, removeLeg, splitTrip, startTracking, TripMeta, UserError, view } from '../trips';
+import { addLegs, createTrip, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
 import { parseIncoming } from '../whatsapp';
 import { handleIncoming } from '../bot';
@@ -26,8 +26,10 @@ async function liveView(t: TripMeta) {
   const arrivals = t.demo ? stepArrivals(t, ev) : []; // "your station is coming"
   if (t.demo && (ev.alerts.length || arrivals.length)) {
     if (ev.alerts.length) t.state = ev.state;
-    for (const a of [...ev.alerts, ...arrivals]) { t.alerts.push(a); await notify(t.token, a, t.lang); }
-    await put(t as any);
+    // the tick may be evaluating this same copy right now: each alert is claimed once (notifyOnce), and the save keeps
+    // whatever landed meanwhile (saveEvaluated)
+    for (const a of [...ev.alerts, ...arrivals]) { t.alerts.push(a); await notifyOnce(t, a); }
+    await saveEvaluated(t);
   }
   return view(t, ev);
 }
@@ -40,6 +42,9 @@ function record(trainNo: string, rows: { delayMin: number }[]) {
   const sorted = [...delays].sort((a, b) => a - b);
   return { trainNo, runs: delays.length, typicalDelayMin: sorted[Math.floor(sorted.length / 2)], onTime: delays.filter((d) => d <= 15).length, last: delays.slice(-14), sample };
 }
+
+let warned = false;
+const warnNoSecret = () => { if (!warned) { warned = true; console.warn('whatsapp: webhook refused until WA_APP_SECRET is set (signatures cannot be checked)'); } };
 
 /** WhatsApp webhook: each message goes to the bot (sign-in codes first, see bot.ts). */
 async function whatsapp(body: any) {
@@ -64,8 +69,11 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       return q['hub.verify_token'] === process.env.WA_VERIFY ? { statusCode: 200, body: q['hub.challenge'] ?? '' } : json(403, { error: 'bad token' });
     }
     if (path === '/whatsapp' && method === 'POST') {
-      // With the Meta app secret set, only calls signed by Meta get in.
-      if (process.env.WA_APP_SECRET && !verifyWebhookSignature(rawBody(e), e.headers?.['x-hub-signature-256'])) return json(401, { error: 'bad signature' });
+      // Only calls signed by Meta get in. Without the app secret nobody can tell Meta from anyone else (a forged message
+      // could follow trips, stop alerts or spend RailKit calls), so the webhook stays shut; local runs and tests excepted.
+      if (!process.env.WA_APP_SECRET) {
+        if (!process.env.LOCAL_DB) { warnNoSecret(); return json(503, { error: 'WhatsApp is not set up' }); }
+      } else if (!verifyWebhookSignature(rawBody(e), e.headers?.['x-hub-signature-256'])) return json(401, { error: 'bad signature' });
       await whatsapp(body); return json(200, { ok: true });
     }
     if (seg[0] === 'auth') { const r = await authRoutes(method, seg, body, e); if (r) return json(r.status, r.body); }
@@ -75,9 +83,10 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     if (path === '/search' && method === 'GET') return json(200, await search(e.queryStringParameters ?? {}));
     if (path === '/stations' && method === 'GET') return json(200, { stations: await searchStationsAll(e.queryStringParameters?.q ?? '') });
     if (path === '/trips/merge' && method === 'POST') {
-      const r = await mergeTrips(body?.tokens);
+      const user = await userFromRequest(e);
+      const r = await mergeTrips(body?.tokens, user?.phone); // trips of an account: only that account may merge them
       // the merged trip shows in "My trips" of its owner and of whoever merged; the merged-away one drops out by itself
-      const user = await userFromRequest(e), owner = (await load(r.token))?.owner;
+      const owner = (await load(r.token))?.owner;
       for (const phone of new Set([owner, user?.phone].filter((x): x is string => !!x))) await linkTrips(phone, [r.token]);
       return json(200, r);
     }
@@ -89,17 +98,28 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       if (user) await linkTrips(user.phone, [r.token, ...(r.trips ?? []).map((x) => x.token)]);
       return json(201, r);
     }
-    if (seg[0] === 'trips' && seg[1]) {
-      const t = await load(seg[1]);
+    // family link: read-only, without the trip token or code (those can change the trip and follow it on WhatsApp)
+    if (seg[0] === 'f' && seg[1] && seg.length === 2 && method === 'GET') {
+      const t = await loadFamily(seg[1]);
       if (!t) return json(404, { error: 'Trip not found' });
-      if (seg.length === 2 && method === 'GET') return json(200, await liveView(t));
-      if (seg[2] === 'legs' && method === 'POST') return json(200, await addLegs(t.token, body));
-      if (seg[2] === 'legs' && seg[3] && method === 'DELETE') { await removeLeg(t.token, seg[3]); return json(200, { ok: true }); }
-      if (seg[2] === 'track' && method === 'POST') return json(200, await startTracking(t.token));
+      return json(200, familyView(await liveView(t)));
+    }
+    if (seg[0] === 'trips' && seg[1]) {
+      let t = await load(seg[1]);
+      if (!t) return json(404, { error: 'Trip not found' });
+      if (seg.length === 2 && method === 'GET') {
+        if (!t.family) { await familyToken(t); t = (await load(t.token)) ?? t; } // trips made before family links existed
+        return json(200, await liveView(t));
+      }
+      // changes: a trip that belongs to an account only for that account (trips.ts assertCanChange)
+      const by = async () => (await userFromRequest(e))?.phone;
+      if (seg[2] === 'legs' && method === 'POST') return json(200, await addLegs(t.token, body, await by()));
+      if (seg[2] === 'legs' && seg[3] && method === 'DELETE') { await removeLeg(t.token, seg[3], await by()); return json(200, { ok: true }); }
+      if (seg[2] === 'track' && method === 'POST') return json(200, await startTracking(t.token, await by()));
       if (seg[2] === 'split' && method === 'POST') {
-        const r = await splitTrip(t.token, body?.legId);
-        const user = await userFromRequest(e);
-        for (const phone of new Set([t.owner, user?.phone].filter((x): x is string => !!x))) await linkTrips(phone, [r.token]);
+        const user = await by();
+        const r = await splitTrip(t.token, body?.legId, user);
+        for (const phone of new Set([t.owner, user].filter((x): x is string => !!x))) await linkTrips(phone, [r.token]);
         return json(200, r);
       }
       if (seg[2] === 'recovery') {

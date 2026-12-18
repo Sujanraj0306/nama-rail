@@ -1,7 +1,7 @@
 import { AdminDeleteUserCommand, AdminUserGlobalSignOutCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { del, get, put, query } from './db';
 import { station } from './rail';
-import { load, type TripMeta } from './trips';
+import { dropOwner, load, type TripMeta } from './trips';
 
 /**
  * Accounts, one per phone number (E.164). Rows:
@@ -72,11 +72,14 @@ export async function tripsForPhone(phone: string): Promise<TripLink[]> {
   return rows.map((r) => strip(r)).sort((a, b) => a.firstDep - b.firstDep);
 }
 
-/** Link trips by token (trips created while signed in, or claimed from this device). Unknown tokens are skipped. */
+/**
+ * Link trips by token (trips created while signed in, or claimed from this device). Unknown tokens are skipped, and so
+ * are trips that belong to another account: holding a trip's link does not make it yours.
+ */
 export async function linkTrips(phone: string, tokens: unknown): Promise<number> {
   const list = [...new Set((Array.isArray(tokens) ? tokens : []).filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9]{8,40}$/.test(x)))].slice(0, 20);
   let n = 0;
-  for (const token of list) { const t = await load(token); if (t) { await linkTrip(phone, t); n++; } }
+  for (const token of list) { const t = await load(token); if (t && (!t.owner || t.owner === phone)) { await linkTrip(phone, t); n++; } }
   return n;
 }
 
@@ -112,10 +115,7 @@ export async function deleteUser(phone: string): Promise<void> {
   if (link?.token) tokens.add(link.token);
   for (const t of tokens) await del(`TRIP#${t}`, `WA#${wa}`);
   // the trips stay, but no longer name this number as their owner
-  for (const token of tokens) {
-    const t = await load(token);
-    if (t?.owner === phone) { delete t.owner; await put(t as any); }
-  }
+  for (const token of tokens) await dropOwner(token, phone);
   await del(`PHONE#${wa}`, 'META');
   for (const r of rows) {
     if (r.sk.startsWith('RT#')) await del(`AUTHRT#${r.sk.slice(3)}`, 'META');

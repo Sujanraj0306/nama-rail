@@ -6,7 +6,7 @@
  * sendArrivals, so alerts land with minute precision without extra feed calls.
  */
 import { Alert, arrivalAlert, arrivalStep, emptyArrivalState, nextArrivalDue, planArrivals } from '@nama/engine';
-import { notify } from './notify';
+import { notifyOnce } from './notify';
 import { station } from './rail';
 import { evaluate, type TripMeta } from './trips';
 
@@ -27,6 +27,6 @@ export function stepArrivals(t: TripMeta, ev: Ev): Alert[] {
 export async function sendArrivals(t: TripMeta, ev: Ev): Promise<{ alerts: number; sent: number }> {
   const alerts = stepArrivals(t, ev);
   let sent = 0;
-  for (const al of alerts) { t.alerts.push(al); sent += (await notify(t.token, al, t.lang)).length; }
+  for (const al of alerts) { t.alerts.push(al); sent += (await notifyOnce(t, al)).length; }
   return { alerts: alerts.length, sent };
 }

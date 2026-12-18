@@ -1,14 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const store = new Map<string, any>();
-vi.mock('./db', () => ({
-  ACTIVE: 'ACTIVE', ttl: () => 0,
-  put: async (i: any) => { store.set(i.pk + '|' + i.sk, structuredClone(i)); },
-  get: async (pk: string, sk: string) => structuredClone(store.get(pk + '|' + sk)),
-  del: async (pk: string, sk: string) => { store.delete(pk + '|' + sk); },
-  query: async (pk: string, prefix?: string) => [...store.values()].filter((i) => i.pk === pk && (!prefix || i.sk.startsWith(prefix))).sort((a, b) => (a.sk < b.sk ? -1 : 1)),
-  incr: async (pk: string, sk: string) => { const i = store.get(pk + '|' + sk) ?? { pk, sk, n: 0 }; i.n += 1; store.set(pk + '|' + sk, i); return i.n; },
-}));
+vi.mock('./db', () => import('./testing/memdb'));
+import { store } from './testing/memdb';
 const sent: any[] = [];
 vi.mock('./whatsapp', async (orig) => ({ ...(await orig<any>()), sendText: async (to: string, text: string) => { sent.push({ to, text }); return true; } }));
 process.env.LLM_PROVIDER = 'off';
@@ -53,6 +46,7 @@ describe('api', () => {
     expect((await call('POST', '/trips', { text: 'hello' })).status).toBe(400);
   });
   it('whatsapp: code links the phone, status reply has a link and no personal details', async () => {
+    process.env.LOCAL_DB = '1'; // the webhook takes unsigned messages only in local runs
     const c = await call('POST', '/trips', { demo: true });
     const msg = (from: string, text: string) => ({ entry: [{ changes: [{ value: { messages: [{ from, text: { body: text } }] } }] }] });
     await call('POST', '/whatsapp', msg('919900000000', c.body.code));
@@ -61,6 +55,7 @@ describe('api', () => {
     expect(sent.at(-1).text).not.toMatch(/\b\d{10}\b/);
     await call('POST', '/whatsapp', msg('911111111111', 'hi'));
     expect(sent.at(-1).text).toMatch(/trip code/);
+    delete process.env.LOCAL_DB;
   });
   it('track record and reviews', async () => {
     const c = await call('POST', '/trips', { demo: true });

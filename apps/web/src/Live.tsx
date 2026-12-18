@@ -31,7 +31,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
 
   async function load() {
     try {
-      const r = await api.trip(token);
+      const r = family ? await api.family(token) : await api.trip(token); // family: `token` is the read-only family token
       setView(r.view); setOffline(r.offline ? { savedAt: r.savedAt! } : null); setErr('');
       if (!family) { const s = tripSummary(r.view, pretty); rememberTrip(token, s.title, { firstDep: s.firstDep, lastArr: s.lastArr, demo: s.demo }); }
     } catch (e: any) { setErr(e.message); }
@@ -82,7 +82,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   }
   const focus = conns.find((c) => !c.dependsOnPlanB && c.level !== 'green') ?? conns[0];
   const junctions = conns.map((c) => ({ code: c.at, color: LEVEL_UI[c.level].color }));
-  const familyUrl = `${location.origin}/f/${token}`;
+  const familyUrl = view.family ? `${location.origin}/f/${view.family}` : ''; // read-only token, never the trip token
   const title = tripSummary(view, pretty).title.replace(/^Demo: /, '');
   const next = arrivals?.[0];
   const bannerShown = !family && !!dueStation(arrivals); // within 20 min the banner says it; the card covers 20 to 90 min
@@ -120,7 +120,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
               {focus && focus.level !== 'green' && <button className="primary wide" onClick={() => navigate(`/t/${token}/recovery`)}>{t.options}<Icon name="arrow" size={17} /></button>}
               <div className="tiles">
                 <PushButton token={token} t={t} />
-                <button className="tile" onClick={async () => { try { await (navigator.share ? navigator.share({ title: 'Nama Rail', url: familyUrl }) : navigator.clipboard.writeText(familyUrl)); setToast(t.copied); } catch {} }}><span className="ib"><Icon name="users" /></span>{t.share}</button>
+                {familyUrl && <button className="tile" onClick={async () => { try { await (navigator.share ? navigator.share({ title: 'Nama Rail', url: familyUrl }) : navigator.clipboard.writeText(familyUrl)); setToast(t.copied); } catch {} }}><span className="ib"><Icon name="users" /></span>{t.share}</button>}
                 <button className="tile" onClick={() => downloadIcs(view)}><span className="ib"><Icon name="calendar" /></span>{t.calendar}</button>
                 <WhatsAppButton code={view.code} t={t} />
               </div>

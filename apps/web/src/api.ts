@@ -10,7 +10,7 @@ export interface LegView {
   /** where the stop times came from, and when live data last answered for this train */
   scheduleSource?: ScheduleSource; checkedAt?: number;
 }
-export interface TripView { token: string; code: string; demo: boolean; speed: number; now: number; lang: 'en' | 'hi'; level: Level; legs: LegView[]; connections: ConnectionResult[]; alerts: { to: Level; at: string; reason: string; time: number; kind: string; key?: string; arrival?: { code: string; name: string; minutes: number; threshold: number; etaAt: number; final: boolean } }[];
+export interface TripView { token: string; code: string; /** read-only token for the family link /f/<family> */ family?: string; demo: boolean; speed: number; now: number; lang: 'en' | 'hi'; level: Level; legs: LegView[]; connections: ConnectionResult[]; alerts: { to: Level; at: string; reason: string; time: number; kind: string; key?: string; arrival?: { code: string; name: string; minutes: number; threshold: number; etaAt: number; final: boolean } }[];
   /** stations ahead where the passenger gets down ("your station is coming") */
   arrivals?: ArrivalView[];
   /** live checks start at `from` (2 h before the first train unless the user starts them) */
@@ -41,23 +41,28 @@ async function req<T>(method: string, path: string, body?: unknown, retried = fa
   return j as T;
 }
 
+/** A trip view, kept on the phone for when the network goes. */
+async function cachedView(path: string, key: string): Promise<{ view: TripView; offline: boolean; savedAt?: number }> {
+  try {
+    const view = await req<TripView>('GET', path);
+    await idbSet(key, { view, savedAt: Date.now() });
+    return { view, offline: false };
+  } catch (e) {
+    const cached = await idbGet<{ view: TripView; savedAt: number }>(key);
+    if (cached && !navigator.onLine) return { view: cached.view, offline: true, savedAt: cached.savedAt };
+    if (cached && e instanceof TypeError) return { view: cached.view, offline: true, savedAt: cached.savedAt };
+    throw e;
+  }
+}
+
 export const api = {
   config: () => req<{ vapidPublic: string; whatsapp: string }>('GET', '/config'),
   create: (b: { text?: string; demo?: boolean; lang?: string; pnrs?: string[]; trains?: TrainInput[]; image?: string }) => req<Created>('POST', '/trips', b),
   addLegs: (token: string, text: string) => req<{ warnings: string[] }>('POST', `/trips/${token}/legs`, { text }),
   removeLeg: (token: string, id: string) => req('DELETE', `/trips/${token}/legs/${id}`),
-  trip: async (token: string): Promise<{ view: TripView; offline: boolean; savedAt?: number }> => {
-    try {
-      const view = await req<TripView>('GET', `/trips/${token}`);
-      await idbSet(`trip:${token}`, { view, savedAt: Date.now() });
-      return { view, offline: false };
-    } catch (e) {
-      const cached = await idbGet<{ view: TripView; savedAt: number }>(`trip:${token}`);
-      if (cached && !navigator.onLine) return { view: cached.view, offline: true, savedAt: cached.savedAt };
-      if (cached && e instanceof TypeError) return { view: cached.view, offline: true, savedAt: cached.savedAt };
-      throw e;
-    }
-  },
+  trip: (token: string) => cachedView(`/trips/${token}`, `trip:${token}`),
+  /** the family's read-only view (no trip token, code or PNR in it) */
+  family: (fam: string) => cachedView(`/f/${fam}`, `fam:${fam}`),
   track: (token: string) => req<{ tracking: { from: number; started: boolean } }>('POST', `/trips/${token}/track`, {}),
   split: (token: string, legId: string) => req<{ token: string; code: string }>('POST', `/trips/${token}/split`, { legId }),
   merge: (a: string, b: string) => req<{ token: string; code: string; warnings: string[] }>('POST', '/trips/merge', { tokens: [a, b] }),

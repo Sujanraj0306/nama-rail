@@ -228,7 +228,11 @@ describe('whatsapp bot', () => {
     const [status] = await wa('any update');
     expect(textOf(status)).toMatch(/^🔴 Missed · change at Lucknow Jn\. Decide by .+\.\nTrain 12554 is between New Delhi and Kanpur Central, 1 h 35 min late \(checked .+\)\.\nhttps:\/\/app\.test\/t\//);
     const [fam] = await wa('send the link to my family');
-    expect(textOf(fam)).toBe(`Share this view-only link with your family: https://app.test/f/${token}`);
+    // the read-only family token, never the trip token (which can change the trip)
+    const family = (store.get(`TRIP#${token}|META`) as any).family;
+    expect(family).toMatch(/^[A-Za-z0-9]{16}$/);
+    expect(family).not.toBe(token);
+    expect(textOf(fam)).toBe(`Share this view-only link with your family: https://app.test/f/${family}`);
     const [tdr] = await wa('refund?');
     expect(textOf(tdr)).toBe(`If you miss the change at Lucknow Jn, file a TDR on IRCTC for train 15211 by ${istTime(T0 + 2 * H + 95 * M + 3 * H)} (3 h after you arrive).\nhttps://app.test/t/${token}/recovery`);
     const [rooms] = await wa('hotel near station');
@@ -296,22 +300,19 @@ describe('whatsapp bot', () => {
     expect(textOf(asText)).toBe('Send the 10-digit PNR as text, or paste the booking SMS.');
   });
 
-  it('without the Meta signature check (no WA_APP_SECRET, not local) chat trips have no owner and no account link', async () => {
+  it('without the Meta signature check (no WA_APP_SECRET, not local) the webhook refuses every message: nothing is followed or created', async () => {
     const c = (await call('POST', '/trips', { demo: true })).body;
     delete process.env.LOCAL_DB;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      await wa(c.code);
-      const dep = rail.istToEpoch('2026-12-24', '19:50');
-      vi.mocked(rail.pnrStatus).mockResolvedValue({ pnr: PNR, trainNo: '12554', from: 'NDLS', to: 'LJN', date: '2026-12-24', schedDep: dep });
-      vi.mocked(rail.schedule).mockResolvedValue({ source: 'railkit', runDate: '2026-12-24', stops: [stop('NDLS', 'NEW DELHI', 28.64, 77.22, undefined, dep), stop('LJN', 'LUCKNOW JN', 26.83, 80.92, dep + 8 * H, undefined)] });
-      await wa({ buttonId: 'menu:add', title: 'Add a PNR' });
-      const sent = await wa(`PNR ${PNR}`);
-      const token = /\/t\/([A-Za-z0-9]{16})/.exec(textOf(sent[1]))![1];
-      expect((await load(token))!.owner).toBeUndefined();
-      expect([...store.keys()].filter((k) => k.startsWith('USER#'))).toEqual([]);
-      expect(store.get(`PHONE#${FROM}|META`).token).toBe(token);
-      expect(store.has(`TRIP#${token}|WA#${FROM}`)).toBe(true);
-    } finally { process.env.LOCAL_DB = '1'; }
+      const r: any = await handler({ requestContext: { http: { method: 'POST' } }, headers: {}, rawPath: '/api/whatsapp', body: JSON.stringify(payload(FROM, c.code, 'forged-1')), queryStringParameters: {} } as any);
+      expect(r.statusCode).toBe(503);
+      const stop: any = await handler({ requestContext: { http: { method: 'POST' } }, headers: {}, rawPath: '/api/whatsapp', body: JSON.stringify(payload(FROM, 'STOP', 'forged-2')), queryStringParameters: {} } as any);
+      expect(stop.statusCode).toBe(503);
+      expect(store.has(`TRIP#${c.token}|WA#${FROM}`)).toBe(false);
+      expect(store.has(`PHONE#${FROM}|META`)).toBe(false);
+      expect(posts).toHaveLength(0);
+    } finally { warn.mockRestore(); process.env.LOCAL_DB = '1'; }
   });
 
   it('keyword fallback sorts common questions', () => {

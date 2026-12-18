@@ -16,6 +16,12 @@ export async function incr(pk: string, sk: string, opts: { by?: number; below?: 
   const cur = store.get(k(pk, sk));
   if (opts.below !== undefined && (cur?.n ?? 0) >= opts.below) return null;
   const n = (cur?.n ?? 0) + (opts.by ?? 1);
-  store.set(k(pk, sk), { ...cur, pk, sk, n });
+  store.set(k(pk, sk), { ...cur, pk, sk, n, ...(opts.ttl ? { ttl: opts.ttl } : {}) });
   return n;
+}
+export async function putIf(i: any, attr: string, was: number | undefined, mustExist: boolean) {
+  const cur = store.get(k(i.pk, i.sk));
+  if ((mustExist && !cur) || cur?.[attr] !== was) return false;
+  store.set(k(i.pk, i.sk), structuredClone(i));
+  return true;
 }

@@ -67,7 +67,9 @@ describe('trips and accounts', () => {
   it('split: the new trip is owned and listed too; merge keeps it in My trips; deleting the account clears the owner', async () => {
     const a = await signIn('9876543210');
     const t = (await call('POST', '/trips', { trains: [NDLS_LJN, { trainNo: '15211', date: D1, from: 'LJN', to: 'DBG' }] }, a)).body.token;
-    const s = await call('POST', `/trips/${t}/split`, { legId: 'L2' }); // even without the header: the trip has an owner
+    // a trip of an account changes only for that account: the link alone is not enough
+    expect((await call('POST', `/trips/${t}/split`, { legId: 'L2' })).status).toBe(403);
+    const s = await call('POST', `/trips/${t}/split`, { legId: 'L2' }, a);
     expect(s.status).toBe(200);
     expect((await load(s.body.token))!.owner).toBe('+919876543210');
     expect((await call('GET', '/me/trips', undefined, a)).body.trips.map((x: any) => x.token).sort()).toEqual([t, s.body.token].sort());

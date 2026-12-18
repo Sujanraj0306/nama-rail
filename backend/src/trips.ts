@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, ArrivalState, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
-import { ACTIVE, del, get, put, query, ttl } from './db';
+import { Alert, aggregate, ArrivalState, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, sameCity, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
+import { ACTIVE, del, get, put, putIf, query, ttl } from './db';
 import { DEMO_SPEED, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
 import { istToEpoch, istYmd, legFromPnr, liveFeed, PnrInfo, pnrStatus, schedule, ScheduleSource, station, TripLeg, within } from './rail';
@@ -24,6 +24,10 @@ export interface TripMeta {
   owner?: string;
   /** "your station is coming" alerts already sent, and the next ETA with one still due (see arrivals.ts) */
   arrival?: ArrivalState & { next?: number };
+  /** bumped on every write; a write is refused when the trip changed since it was loaded (see writeTrip) */
+  ver?: number;
+  /** read-only token for the family link /f/<family> (the trip token itself can change the trip) */
+  family?: string;
 }
 
 const B62 = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -34,15 +38,71 @@ export const OLD_TIMETABLE_NOTE = 'Old timetable (2016), check times';
 /** Days a trip is kept after its last arrival (stated on /privacy). */
 export const TRIP_KEEP_DAYS = 30;
 
-async function save(t: TripMeta) {
+/**
+ * Every write of a trip bumps `ver` and only lands if nobody wrote it since it was loaded, so a slow writer (the tick
+ * waiting on RailKit) can never undo a split, merge or added train. False on a conflict (t.ver is left as it was).
+ */
+async function writeTrip(t: TripMeta, isNew = false): Promise<boolean> {
+  const was = t.ver;
+  t.ver = (was ?? 0) + 1;
+  if (await putIf(t as any, 'ver', was, !isNew)) return true;
+  t.ver = was;
+  return false;
+}
+
+async function save(t: TripMeta, isNew = false): Promise<boolean> {
   const end = Math.max(...t.legs.map((l) => l.schedArr), t.createdAt) + 6 * 3_600_000;
   // Privacy page: a trip is kept until 30 days after the journey, then DynamoDB's TTL deletes it (web-account unit).
   (t as TripMeta & { ttl?: number }).ttl = Math.floor(end / 1000) + TRIP_KEEP_DAYS * 86400;
-  await put(t as any);
+  if (!(await writeTrip(t, isNew))) return false;
   await put({ pk: ACTIVE, sk: t.token, end, ttl: Math.floor(end / 1000) + 86400 });
+  if (t.family) await put({ pk: `FAMILY#${t.family}`, sk: 'META', token: t.token, ttl: (t as TripMeta & { ttl?: number }).ttl });
   for (const l of t.legs.slice(0, -1)) await queueHotels(l.to); // hotels near each change station, fetched by the hotels function
+  return true;
 }
 export const load = (token: string) => get<TripMeta>(`TRIP#${token}`, 'META');
+
+/** Load, change and save a trip; when another write landed in between, start again from the fresh copy. */
+async function mutate<R>(token: string, fn: (t: TripMeta) => R | Promise<R>): Promise<{ t: TripMeta; r: R }> {
+  for (let i = 0; i < 4; i++) {
+    const t = await load(token);
+    if (!t) throw new UserError('Trip not found', 404);
+    const r = await fn(t);
+    if (await save(t)) return { t, r };
+  }
+  throw new UserError('This trip is being updated. Try again in a moment.', 409);
+}
+
+const legKey = (t: TripMeta) => t.legs.map((l) => `${l.id}|${l.trainNo}|${l.from}|${l.to}|${l.schedDep}`).join(',');
+/**
+ * Save what an evaluation changed (the tick, or a demo page read): alert state, alerts, arrival marks, feed time and note,
+ * and per train the last live check and actual arrival. If the trip was written meanwhile and still has the same trains,
+ * these fields are copied onto the fresh copy; if its trains changed (split, merge, added or removed), nothing is saved
+ * and the next tick evaluates the new trains. False when nothing was saved.
+ */
+export async function saveEvaluated(t: TripMeta): Promise<boolean> {
+  if (await writeTrip(t)) return true;
+  const fresh = await load(t.token);
+  if (!fresh || legKey(fresh) !== legKey(t)) return false;
+  Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote });
+  fresh.legs.forEach((l, i) => { l.checkedAt = t.legs[i].checkedAt; l.arrivedAt = t.legs[i].arrivedAt; });
+  return writeTrip(fresh);
+}
+
+/** The read-only family token of a trip (trips made before it existed get one now). */
+export async function familyToken(t: TripMeta): Promise<string> {
+  if (t.family) return t.family;
+  const fam = rnd(16);
+  const { t: saved } = await mutate(t.token, (x) => { x.family ??= fam; });
+  return saved.family!;
+}
+/** The trip behind a family link, or undefined. */
+export async function loadFamily(fam: string): Promise<TripMeta | undefined> {
+  if (!/^[A-Za-z0-9]{8,40}$/.test(fam)) return undefined;
+  const row = await get<{ token: string }>(`FAMILY#${fam}`, 'META');
+  const t = row ? await load(row.token) : undefined;
+  return t?.family === fam ? t : undefined;
+}
 
 async function legsFromInput(text: string | undefined, pnrs: string[] | undefined, startIdx: number, started = Date.now()): Promise<TripLeg[]> {
   let list = pnrs?.filter((p) => /^\d{10}$/.test(p)) ?? [];
@@ -168,18 +228,33 @@ async function pnrsFromPicture(image: unknown): Promise<string[]> {
   return list;
 }
 
-export function sortAndCheck(legs: Leg[]): { legs: Leg[]; warnings: string[] } {
+/** Where a station is: the station list, else the legs' own stop lists. */
+const coordsIn = (legs: Leg[]) => (code: string) => station(code) ?? legs.flatMap((l) => l.stops ?? []).find((s) => s.code === code);
+
+/**
+ * Trains in time order, with a warning for each change between different stations. `broken` lists changes that
+ * cannot work: the next train starts far away from where the last one ends, or leaves before it arrives.
+ */
+export function sortAndCheck(legs: Leg[]): { legs: Leg[]; warnings: string[]; broken: string[] } {
   const sorted = [...legs].sort((a, b) => a.schedDep - b.schedDep);
-  const warnings: string[] = [];
+  const warnings: string[] = [], broken: string[] = [];
+  const at = coordsIn(sorted);
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i], b = sorted[i + 1];
+    if (a.schedArr > 0 && b.schedDep > 0 && b.schedDep < a.schedArr) broken.push(`Train ${b.trainNo} leaves before train ${a.trainNo} arrives.`);
     if (a.to !== b.from) {
-      const sa = station(a.to), sb = station(b.from);
-      const far = sa && sb ? Math.hypot(sa.lat - sb.lat, sa.lon - sb.lon) > 0.3 : true;
-      warnings.push(far ? `Train ${a.trainNo} ends at ${a.to} but train ${b.trainNo} starts at ${b.from}. Check the order.` : `You change stations in the same city (${a.to} → ${b.from}). We allow extra time to cross town.`);
+      const known = !!at(a.to) && !!at(b.from), near = sameCity(a.to, b.from, at);
+      if (known && !near) broken.push(`Train ${a.trainNo} ends at ${a.to} but train ${b.trainNo} starts at ${b.from}.`);
+      else warnings.push(near ? `You change stations in the same city (${a.to} → ${b.from}). We allow extra time to cross town.` : `Train ${a.trainNo} ends at ${a.to} but train ${b.trainNo} starts at ${b.from}. Check the order.`);
     }
   }
-  return { legs: sorted, warnings };
+  return { legs: sorted, warnings, broken };
+}
+const notConnected = (broken: string[]) => new UserError(`These trains do not connect: ${broken.join(' ')} Keep them as separate trips.`);
+
+/** A trip that belongs to an account changes only for that account: its link alone is not enough. */
+export function assertCanChange(t: TripMeta, phone: string | undefined) {
+  if (t.owner && t.owner !== phone) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403);
 }
 
 /** Tracking starts 2 h before the first train leaves. */
@@ -187,13 +262,14 @@ export const defaultTrackingFrom = (legs: Leg[]) => Math.min(...legs.map((l) => 
 export const trackingStarted = (t: TripMeta, now = Date.now()) => !!t.demo || now >= (t.trackingFrom ?? defaultTrackingFrom(t.legs));
 
 async function newTrip(legs: TripLeg[], opts: { lang?: 'en' | 'hi'; owner?: string; demo?: TripMeta['demo']; trackingFrom?: number }, token = rnd(16)): Promise<TripMeta> {
-  const code = 'NR-' + rnd(4).toUpperCase();
+  // 8 characters (about 10^12 codes): a trip code links a WhatsApp number to the trip, so it must not be guessable
+  const code = 'NR-' + rnd(8).toUpperCase();
   const now = Date.now();
   const t: TripMeta = {
     pk: `TRIP#${token}`, sk: 'META', token, code, createdAt: now, lang: opts.lang === 'hi' ? 'hi' : 'en', legs, state: emptyState(), demo: opts.demo, alerts: [],
-    trackingFrom: opts.trackingFrom ?? defaultTrackingFrom(legs), owner: opts.owner,
+    trackingFrom: opts.trackingFrom ?? defaultTrackingFrom(legs), owner: opts.owner, family: rnd(16),
   };
-  await save(t);
+  await save(t, true);
   await put({ pk: `CODE#${code}`, sk: 'META', token, ttl: ttl(30) });
   return t;
 }
@@ -219,7 +295,7 @@ export async function createTrip(input: CreateInput) {
   if (groups.length > 1) warnings.push(`These tickets do not connect, so they are saved as ${groups.length} separate trips.`);
   const trips: { token: string; code: string }[] = [];
   for (const g of groups) {
-    const { legs: sorted, warnings: w } = sortAndCheck(g);
+    const { legs: sorted, warnings: w } = sortAndCheck(g); // groups connect by construction (groupLegs)
     const t = await newTrip(renumber(sorted as TripLeg[]), { lang: input.lang, owner: input.owner });
     warnings.push(...w);
     trips.push({ token: t.token, code: t.code });
@@ -228,13 +304,10 @@ export async function createTrip(input: CreateInput) {
 }
 
 /** Start tracking now (otherwise it starts 2 h before the first train). */
-export async function startTracking(token: string) {
-  const t = await load(token);
-  if (!t) throw new UserError('Trip not found', 404);
+export async function startTracking(token: string, by?: string) {
   const now = Date.now();
-  t.trackingFrom = Math.min(t.trackingFrom ?? defaultTrackingFrom(t.legs), now);
-  await put(t as any);
-  return { tracking: { from: t.trackingFrom, started: true } };
+  const { t } = await mutate(token, (x) => { assertCanChange(x, by); x.trackingFrom = Math.min(x.trackingFrom ?? defaultTrackingFrom(x.legs), now); });
+  return { tracking: { from: t.trackingFrom!, started: true } };
 }
 
 /** Copy alert subscriptions (push, WhatsApp) from one trip to another. */
@@ -243,37 +316,47 @@ async function copySubscriptions(from: string, to: string) {
 }
 
 /** Legs from legId onward become a new trip. */
-export async function splitTrip(token: string, legId: unknown) {
-  const t = await load(token);
-  if (!t) throw new UserError('Trip not found', 404);
-  if (t.demo) throw new UserError('The demo trip cannot be changed.');
-  const i = t.legs.findIndex((l) => l.id === legId);
-  if (i < 0) throw new UserError('Unknown train. Pick a train from this trip.');
-  if (i === 0) throw new UserError('Pick a later train: the trip would be empty.');
-  const rest = renumber(t.legs.slice(i));
-  t.legs = t.legs.slice(0, i);
-  t.state = emptyState();
-  await save(t);
+export async function splitTrip(token: string, legId: unknown, by?: string) {
+  const { t, r: rest } = await mutate(token, (x) => {
+    assertCanChange(x, by);
+    if (x.demo) throw new UserError('The demo trip cannot be changed.');
+    const i = x.legs.findIndex((l) => l.id === legId);
+    if (i < 0) throw new UserError('Unknown train. Pick a train from this trip.');
+    if (i === 0) throw new UserError('Pick a later train: the trip would be empty.');
+    const rest = renumber(x.legs.slice(i));
+    x.legs = x.legs.slice(0, i);
+    x.state = emptyState();
+    return rest;
+  });
   const n = await newTrip(rest, { lang: t.lang, owner: t.owner });
   await copySubscriptions(t.token, n.token);
   return { token: n.token, code: n.code };
 }
 
-/** Merge trip b into trip a (b is removed). */
-export async function mergeTrips(tokens: unknown) {
+/**
+ * Merge trip b into trip a (b is removed). `by` is the signed-in caller: a trip that belongs to an account can only be
+ * merged by that account. Trains that cannot connect (far apart, or the next one leaves first) are refused.
+ */
+export async function mergeTrips(tokens: unknown, by?: string) {
   if (!Array.isArray(tokens) || tokens.length !== 2 || !tokens.every((x) => typeof x === 'string' && x)) throw new UserError('Send two trip links to merge.');
   if (tokens[0] === tokens[1]) throw new UserError('Pick two different trips.');
-  const [a, b] = await Promise.all(tokens.map((x) => load(x as string)));
-  if (!a || !b) throw new UserError('Trip not found', 404);
-  if (a.demo || b.demo) throw new UserError('The demo trip cannot be merged.');
-  if (a.owner && b.owner && a.owner !== b.owner) throw new UserError('These trips belong to different accounts.', 403);
-  if (a.legs.length + b.legs.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
-  const { legs, warnings } = sortAndCheck([...a.legs, ...b.legs]);
-  a.legs = renumber(legs as TripLeg[]);
-  a.state = emptyState();
-  a.owner = a.owner ?? b.owner;
-  a.trackingFrom = Math.min(a.trackingFrom ?? defaultTrackingFrom(a.legs), b.trackingFrom ?? defaultTrackingFrom(b.legs));
-  await save(a);
+  const b = await load(tokens[1] as string);
+  if (!b || !(await load(tokens[0] as string))) throw new UserError('Trip not found', 404);
+  let warnings: string[] = [];
+  const { t: a } = await mutate(tokens[0] as string, (a) => {
+    if (a.demo || b.demo) throw new UserError('The demo trip cannot be merged.');
+    if (a.owner && b.owner && a.owner !== b.owner) throw new UserError('These trips belong to different accounts.', 403);
+    assertCanChange(a, by); assertCanChange(b, by);
+    if (a.legs.length + b.legs.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
+    const c = sortAndCheck([...a.legs, ...b.legs]);
+    if (c.broken.length) throw notConnected(c.broken);
+    warnings = c.warnings;
+    const trackingFrom = Math.min(a.trackingFrom ?? defaultTrackingFrom(a.legs), b.trackingFrom ?? defaultTrackingFrom(b.legs));
+    a.legs = renumber(c.legs as TripLeg[]);
+    a.state = emptyState();
+    a.owner = a.owner ?? b.owner;
+    a.trackingFrom = trackingFrom;
+  });
   await copySubscriptions(b.token, a.token);
   for (const r of await query<{ phone: string }>(`TRIP#${b.token}`, 'WA#')) {
     const link = await get<{ token: string }>(`PHONE#${r.phone}`, 'META');
@@ -282,29 +365,51 @@ export async function mergeTrips(tokens: unknown) {
   for (const r of await query<any>(`TRIP#${b.token}`)) await del(r.pk, r.sk);
   await del(ACTIVE, b.token);
   await del(`CODE#${b.code}`, 'META');
+  if (b.family) await del(`FAMILY#${b.family}`, 'META');
   return { token: a.token, code: a.code, warnings };
 }
 
-export async function addLegs(token: string, input: { text?: string; pnrs?: string[] }) {
-  const t = await load(token);
-  if (!t) throw new UserError('Trip not found', 404);
-  if (t.demo) throw new UserError('Demo trips cannot take real PNRs. Start a new trip.');
-  if (t.legs.length >= MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
-  const more = await legsFromInput(input.text, input.pnrs, t.legs.length);
-  const known = new Set(t.legs.map((l) => l.pnr));
-  const { legs, warnings } = sortAndCheck([...t.legs, ...more.filter((l) => !known.has(l.pnr))]);
-  t.legs = legs.map((l, i) => ({ ...l, id: l.id ?? `L${i + 1}` }));
-  t.trackingFrom = Math.min(t.trackingFrom ?? Infinity, defaultTrackingFrom(t.legs)); // an earlier train moves the start
-  await save(t);
+export async function addLegs(token: string, input: { text?: string; pnrs?: string[] }, by?: string) {
+  const first = await load(token);
+  if (!first) throw new UserError('Trip not found', 404);
+  const check = (t: TripMeta) => {
+    assertCanChange(t, by);
+    if (t.demo) throw new UserError('Demo trips cannot take real PNRs. Start a new trip.');
+    if (t.legs.length >= MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
+  };
+  check(first);
+  const more = await legsFromInput(input.text, input.pnrs, first.legs.length); // slow (PNR lookups): before the write
+  const { r: warnings } = await mutate(token, (t) => {
+    check(t);
+    const known = new Set(t.legs.map((l) => l.pnr));
+    const add = more.filter((l) => !known.has(l.pnr));
+    if (t.legs.length + add.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
+    const c = sortAndCheck([...t.legs, ...add]);
+    if (c.broken.length) throw notConnected(c.broken);
+    const ids = new Set(t.legs.map((l) => l.id));
+    let n = t.legs.length;
+    const nextId = () => { while (ids.has(`L${++n}`)); ids.add(`L${n}`); return `L${n}`; };
+    t.legs = (c.legs as TripLeg[]).map((l) => (add.includes(l) ? { ...l, id: nextId() } : l));
+    t.trackingFrom = Math.min(t.trackingFrom ?? Infinity, defaultTrackingFrom(t.legs)); // an earlier train moves the start
+    return c.warnings;
+  });
   return { warnings };
 }
 
-export async function removeLeg(token: string, legId: string) {
-  const t = await load(token);
-  if (!t) throw new UserError('Trip not found', 404);
-  t.legs = t.legs.filter((l) => l.id !== legId);
-  t.state = emptyState();
-  await save(t);
+export async function removeLeg(token: string, legId: string, by?: string) {
+  await mutate(token, (t) => {
+    assertCanChange(t, by);
+    if (!t.legs.some((l) => l.id === legId)) throw new UserError('Unknown train. Pick a train from this trip.');
+    if (t.legs.length === 1) throw new UserError('This is the only train of the trip. Remove the trip instead.');
+    t.legs = t.legs.filter((l) => l.id !== legId);
+    t.state = emptyState();
+  });
+}
+
+/** Account deleted: its trips stay (shared by link) but no longer name the number as their owner. */
+export async function dropOwner(token: string, phone: string) {
+  if ((await load(token))?.owner !== phone) return;
+  await mutate(token, (t) => { if (t.owner === phone) delete t.owner; });
 }
 
 export const tripNow = (t: TripMeta, real = Date.now()) => (t.demo ? demoNow(t.demo.t0, t.demo.createdAt, real) : real);
@@ -387,7 +492,7 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
   return {
     tracking: { from: trackingFrom, started: trackingStarted(t) },
     dataNote: dataNote(t),
-    token: t.token, code: t.code, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
+    token: t.token, code: t.code, family: t.family, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
     legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined, trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
       scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt }; }),
     connections: ev.result.connections,
@@ -395,4 +500,9 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
     /** stations still ahead where the passenger gets down (none after a missed change) */
     arrivals: upcomingArrivals(arr.targets, arr.etas, ev.now),
   };
+}
+
+/** What the family link shows: the same live view, without anything that can change the trip or follow it on WhatsApp. */
+export function familyView(v: ReturnType<typeof view>) {
+  return { ...v, token: '', code: '', family: undefined, legs: v.legs.map((l) => ({ ...l, pnr: undefined })) };
 }

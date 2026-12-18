@@ -39,8 +39,12 @@ with sync_playwright() as pw:
         p.get_by_text(re.compile('No network')).wait_for(timeout=20000); shot('07-offline'); ctx.set_offline(False)
     step('offline keeps estimating', offline)
     def family():
-        tok = re.search(r'/t/([A-Za-z0-9]+)', p.url).group(1); p.goto(f'{BASE}/f/{tok}'); p.get_by_text(re.compile('view only')).wait_for()
+        tok = re.search(r'/t/([A-Za-z0-9]+)', p.url).group(1)
+        fam = p.evaluate("tok => fetch('/api/trips/' + tok).then(r => r.json()).then(j => j.family)", tok)  # the read-only token
+        if not fam or fam == tok: raise Exception('no separate family token')
+        p.goto(f'{BASE}/f/{fam}'); p.get_by_text(re.compile('view only')).wait_for()
         if p.get_by_role('button', name=re.compile('See my options|Start tracking')).count(): raise Exception('actions shown')
+        if tok in p.content(): raise Exception('family page shows the trip token')
         shot('08-family')
     step('family view is read-only', family)
 

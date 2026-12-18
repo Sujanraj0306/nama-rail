@@ -5,14 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 process.env.LOCAL_DB = '1';
 delete process.env.COGNITO_POOL_ID;
 delete process.env.WA_APP_SECRET;
-const store = new Map<string, any>();
-vi.mock('./db', () => ({
-  ACTIVE: 'ACTIVE', ttl: () => 0,
-  put: async (i: any) => { store.set(i.pk + '|' + i.sk, structuredClone(i)); },
-  get: async (pk: string, sk: string) => structuredClone(store.get(pk + '|' + sk)),
-  del: async (pk: string, sk: string) => { store.delete(pk + '|' + sk); },
-  query: async (pk: string, prefix?: string) => [...store.values()].filter((i) => i.pk === pk && (!prefix || i.sk.startsWith(prefix))).sort((a, b) => (a.sk < b.sk ? -1 : 1)).map((i) => structuredClone(i)),
-}));
+vi.mock('./db', () => import('./testing/memdb'));
+import { store } from './testing/memdb';
 const sent: { to: string; text: string }[] = [];
 const templates: { to: string; name: string; params: string[]; opts?: { lang?: string; copyCode?: string } }[] = [];
 vi.mock('./whatsapp', async (orig) => ({
@@ -258,15 +252,15 @@ describe('auth (local mode)', () => {
     expect((await call('GET', '/me/trips', undefined, auth(b.idToken))).body.trips).toHaveLength(1); // B untouched
   });
 
-  it('LOGIN message is refused outside local mode when WA_APP_SECRET is not set', async () => {
+  it('the webhook is shut outside local mode when WA_APP_SECRET is not set: a LOGIN message does nothing', async () => {
     const s = await call('POST', '/auth/start', { phone: A });
     delete process.env.LOCAL_DB;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      await call('POST', '/whatsapp', waMsg('919876543210', s.body.waText));
-      await call('POST', '/whatsapp', waMsg('919876543210', s.body.waText));
-      expect(sent.at(-1)!.text).toMatch(/not switched on yet/);
-      expect(warn.mock.calls.filter((c) => String(c[0]).includes('WA_APP_SECRET'))).toHaveLength(1); // warned once
+      expect((await call('POST', '/whatsapp', waMsg('919876543210', s.body.waText))).status).toBe(503);
+      expect((await call('POST', '/whatsapp', waMsg('919876543210', s.body.waText))).status).toBe(503);
+      expect(sent).toHaveLength(0); // nothing ran, not even a reply
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('WA_APP_SECRET')).length).toBeLessThanOrEqual(1); // warned once per process
     } finally { warn.mockRestore(); process.env.LOCAL_DB = '1'; }
     expect((await call('POST', '/auth/verify', { loginId: s.body.loginId })).status).toBe(202);
   });

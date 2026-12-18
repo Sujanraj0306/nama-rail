@@ -1,13 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const store = new Map<string, any>();
-vi.mock('./db', () => ({
-  ACTIVE: 'ACTIVE', ttl: () => 0,
-  put: async (i: any) => { store.set(i.pk + '|' + i.sk, structuredClone(i)); },
-  get: async (pk: string, sk: string) => structuredClone(store.get(pk + '|' + sk)),
-  del: async (pk: string, sk: string) => { store.delete(pk + '|' + sk); },
-  query: async (pk: string, prefix?: string) => [...store.values()].filter((i) => i.pk === pk && (!prefix || i.sk.startsWith(prefix))).sort((a, b) => (a.sk < b.sk ? -1 : 1)),
-}));
+vi.mock('./db', () => import('./testing/memdb'));
+import { store } from './testing/memdb';
 vi.mock('./rail', async (orig) => ({ ...(await orig<typeof import('./rail')>()), schedule: vi.fn(), pnrStatus: vi.fn(), liveFeed: vi.fn(), trainsBetween: vi.fn(async () => []) }));
 // The picture reader talks to the Anthropic API through fetch; it is faked below.
 process.env.LLM_PROVIDER = 'anthropic';

@@ -1,6 +1,6 @@
 import { ACTIVE, del, put, query } from '../db';
-import { notify } from '../notify';
-import { evaluate, load, refreshFeed, trackingStarted } from '../trips';
+import { notifyOnce } from '../notify';
+import { evaluate, load, refreshFeed, saveEvaluated, trackingStarted } from '../trips';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
 
@@ -29,11 +29,13 @@ export async function handler() {
       const ev = await evaluate(t);
       t.state = ev.state;
       for (const c of ev.result.connections) if (c.level !== 'green') await queueHotels(c.at); // ready before the user opens recovery
-      for (const al of ev.alerts) { t.alerts.push(al); sent += (await notify(t.token, al, t.lang)).length; }
+      // a page read of a demo trip may raise the same alert from the same copy: notifyOnce sends it once
+      for (const al of ev.alerts) { t.alerts.push(al); sent += (await notifyOnce(t, al)).length; }
       sent += (await sendArrivals(t, ev)).sent; // "your station is coming"
       t.alerts = t.alerts.slice(-30);
       if (t.demo && ev.now > t.legs[t.legs.length - 1].schedArr + 3_600_000) { await del(ACTIVE, t.token); }
-      await put(t as any);
+      // only the fields this run changed, and never over a split, merge or added train that landed while it waited
+      if (!(await saveEvaluated(t))) console.log('tick', t.token.slice(0, 4), 'trip changed meanwhile; next run');
     } catch (e) { console.error('tick', a.sk, e); }
   }
   return { trips: active.length, sent };

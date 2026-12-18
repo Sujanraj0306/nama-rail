@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import webpush from 'web-push';
 import { Alert, arrivalLine, scrub, statusLine } from '@nama/engine';
-import { del, query } from './db';
+import { del, incr, query } from './db';
 import { getUser } from './accounts';
 import { maskPhone } from './privacy';
 
@@ -32,6 +32,15 @@ export async function learnAppUrl(origin?: string) {
   const c = await get<any>('CONFIG', 'APP_URL');
   if (!c?.url) await put({ pk: 'CONFIG', sk: 'APP_URL', url: origin });
   appUrl = c?.url ?? origin;
+}
+
+/**
+ * Send an alert once per copy of the trip: the tick and a page read (demo) can evaluate the same stored copy (same ver)
+ * at the same moment and raise the same alert. The first to claim it sends; the other skips. A later copy has a new ver.
+ */
+export async function notifyOnce(t: { token: string; ver?: number; lang: 'en' | 'hi' }, a: Alert): Promise<string[]> {
+  const claim = await incr(`SENT#${t.token}`, `${t.ver ?? 0}#${a.key}#${a.kind}#${a.from}>${a.to}`, { below: 1, ttl: Math.floor(Date.now() / 1000) + 2 * 86400 });
+  return claim === null ? [] : notify(t.token, a, t.lang);
 }
 
 export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'en') {

@@ -5,14 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 process.env.LOCAL_DB = '1'; // in-memory table only; Cognito mode comes from COGNITO_POOL_ID
 process.env.COGNITO_POOL_ID = 'ap-south-1_test';
 process.env.COGNITO_CLIENT_ID = 'client123';
-const store = new Map<string, any>();
-vi.mock('./db', () => ({
-  ACTIVE: 'ACTIVE', ttl: () => 0,
-  put: async (i: any) => { store.set(i.pk + '|' + i.sk, structuredClone(i)); },
-  get: async (pk: string, sk: string) => structuredClone(store.get(pk + '|' + sk)),
-  del: async (pk: string, sk: string) => { store.delete(pk + '|' + sk); },
-  query: async (pk: string, prefix?: string) => [...store.values()].filter((i) => i.pk === pk && (!prefix || i.sk.startsWith(prefix))).map((i) => structuredClone(i)),
-}));
+vi.mock('./db', () => import('./testing/memdb'));
+import { store } from './testing/memdb';
 vi.mock('./whatsapp', async (orig) => ({ ...(await orig<any>()), sendText: async () => true, sendTemplate: async () => true }));
 
 const fake = vi.hoisted(() => ({ users: new Map<string, string>(), calls: [] as string[], revoked: new Set<string>(), trigger: null as null | ((e: any) => Promise<any>), stealNonce: false }));

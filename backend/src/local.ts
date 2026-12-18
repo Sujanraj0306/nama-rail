@@ -18,6 +18,7 @@ createServer(async (req, res) => {
   if (!existsSync(f) || !extname(f)) f = join(WEB, 'index.html');
   res.writeHead(200, { 'content-type': TYPES[extname(f)] ?? 'application/octet-stream' }); res.end(readFileSync(f));
 }).listen(Number(process.env.PORT ?? 3001), () => console.log('local on', process.env.PORT ?? 3001));
-setInterval(() => tick().catch((e) => console.error(e)), 2000);
+let ticking = false; // one tick at a time, like the Lambda schedule (a slow tick must not overlap the next)
+setInterval(() => { if (ticking) return; ticking = true; tick().catch((e) => console.error(e)).finally(() => { ticking = false; }); }, 2000);
 let hotelsBusy = false; // OpenStreetMap hotels, one run at a time (the Lambda version runs every 2 minutes)
 setInterval(() => { if (hotelsBusy) return; hotelsBusy = true; hotels().catch((e) => console.error(e)).finally(() => { hotelsBusy = false; }); }, 15000);

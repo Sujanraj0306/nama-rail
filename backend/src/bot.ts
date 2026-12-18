@@ -15,7 +15,7 @@
  */
 import { createHash } from 'node:crypto';
 import { ConnectionResult, extractPnrs, istTime, latest, Level, levelName, Observation, projectDelay, scrub, Stop } from '@nama/engine';
-import { get, put } from './db';
+import { get, incr, put } from './db';
 import { getUser, linkTrip, myTrips, tripSummary, upsertUser, type User } from './accounts';
 import { handleLoginMessage } from './auth';
 import { ask } from './llm';
@@ -23,7 +23,7 @@ import { getAppUrl } from './notify';
 import { maskPhone, normalisePhone } from './privacy';
 import { station, TripLeg, within } from './rail';
 import { buildRecovery, hotelsCached, queueHotels } from './recovery';
-import { createTrip, evaluate, load, TripMeta, tripNow, trackingStarted, UserError, view } from './trips';
+import { createTrip, evaluate, familyToken, load, TripMeta, tripNow, trackingStarted, UserError, view } from './trips';
 import { Incoming, sendButtons, sendList, sendText } from './whatsapp';
 
 const M = 60_000, H = 3_600_000, IST = 5.5 * H;
@@ -37,7 +37,10 @@ export type Intent = (typeof INTENTS)[number];
 const GREETING = /^\s*(hi+|hello+|hey+|hlo|helo|namaste|namaskar|namaskaar|नमस्ते|नमस्कार|menu|start over|good (morning|evening|afternoon|night))[\s!.,?🙏]*$/iu;
 const STOP = /^\s*(stop|unsubscribe|stop alerts)\s*[.!]*\s*$/i;
 const START = /^\s*(start|resume|start alerts)\s*[.!]*\s*$/i;
-const CODE = /\bNR-[A-Z0-9]{4}\b/i;
+// new codes have 8 characters; 4-character codes from older trips still work until those trips end
+const CODE = /\bNR-[A-Z0-9]{4}(?:[A-Z0-9]{4})?\b/i;
+/** Wrong trip codes allowed per number per day: a code must not be guessable by trying. */
+const MAX_WRONG_CODES = 5;
 const HELP = 'Ask me about your trip, for example:\n• How late is my train?\n• Where is my train?\n• Will I make my connection?\n• When do I reach Lucknow?\n• Next trains · Hotels · Refund · Family link\nSend STOP to stop alerts.';
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 24);
@@ -180,8 +183,10 @@ function statusLines(t: TripMeta, ev: Ev, v: View): string {
   return `${demo}${head}\nTrain ${cur.leg.trainNo} ${whereText(cur.leg, cur.o, now)}${delay}`;
 }
 
-const tripLink = (c: Ctx, t: TripMeta) => `${c.appUrl}/t/${t.token}`;
-const recoveryLink = (c: Ctx, t: TripMeta) => `${c.appUrl}/t/${t.token}/recovery`;
+/** A trip of another account (followed with its code) gets the read-only family link: the trip link can change it. */
+const theirs = (c: Ctx, t: TripMeta) => !!t.owner && t.owner !== c.phone && !!t.family;
+const tripLink = (c: Ctx, t: TripMeta) => (theirs(c, t) ? `${c.appUrl}/f/${t.family}` : `${c.appUrl}/t/${t.token}`);
+const recoveryLink = (c: Ctx, t: TripMeta) => (theirs(c, t) ? tripLink(c, t) : `${c.appUrl}/t/${t.token}/recovery`);
 
 /** Stations of a trip where a question may point: boarding, every stop, change stations, the end. */
 function tripStations(t: TripMeta): { code: string; name?: string; legIdx: number; stop?: Stop; getDown: boolean }[] {
@@ -289,8 +294,8 @@ async function answer(c: Ctx, intent: Intent, t: TripMeta, stationQ: string): Pr
       const next = t.legs[k.index + 1];
       return say(c, `${demo}If you miss the change at ${nm(k.at)}, file a TDR on IRCTC for train ${next.trainNo} by ${istTime(k.expectedArr + 3 * H)} (3 h after you arrive).\n${recoveryLink(c, t)}`);
     }
-    case 'family_link':
-      return say(c, `${demo}Share this view-only link with your family: ${c.appUrl}/f/${t.token}`);
+    case 'family_link': // the read-only token: the trip token itself can change the trip
+      return say(c, `${demo}Share this view-only link with your family: ${c.appUrl}/f/${await familyToken(t)}`);
     default:
       return say(c, `${statusLines(t, ev, v)}\n${link}`);
   }
@@ -350,19 +355,34 @@ async function optIn(c: Ctx) {
 const unknownNumber = (c: Ctx) =>
   say(c, `Log in with this number at ${c.appUrl}/login to see your trips here. Or send the trip code from the app (like NR-ABCD).`);
 
-/** A trip code links this number to the trip (and to the account, if there is one) and turns its alerts on. */
+/**
+ * A trip code links this number to the trip (and to the account, if there is one) and turns its alerts on.
+ * Wrong codes are counted per number and day; past MAX_WRONG_CODES, codes from that number are not looked up at all.
+ * A trip that belongs to another account is followed (alerts) but not added to this account, and the reply carries the
+ * read-only family link, not the trip link.
+ */
 async function linkCode(c: Ctx, code: string) {
+  const day = new Date(c.now + IST).toISOString().slice(0, 10);
+  const wrongKey = { pk: `WACODE#${hash(c.d)}`, sk: day };
+  if (((await get<{ n?: number }>(wrongKey.pk, wrongKey.sk))?.n ?? 0) >= MAX_WRONG_CODES) {
+    return say(c, `Too many wrong trip codes from this number today. Log in at ${c.appUrl}/login to see your trips.`);
+  }
   const row = await get<{ token: string }>(`CODE#${code}`, 'META');
   const t = row ? await load(row.token) : undefined;
-  if (!t) return say(c, `That trip code was not found. Check it in the app, or log in at ${c.appUrl}/login to see your trips.`);
+  if (!t) {
+    await incr(wrongKey.pk, wrongKey.sk, { ttl: Math.floor(c.now / 1000) + 2 * 86400 });
+    return say(c, `That trip code was not found. Check it in the app, or log in at ${c.appUrl}/login to see your trips.`);
+  }
   const exp = followTtl(t);
   c.link = { pk: `PHONE#${c.d}`, sk: 'META', token: t.token, waLastInbound: c.now, ttl: exp };
   await put(c.link as any);
   await put({ pk: `TRIP#${t.token}`, sk: `WA#${c.d}`, phone: c.d, ttl: exp });
-  if (c.user) { await linkTrip(c.phone, t); if (!c.user.waOptIn) c.user = await upsertUser(c.phone, { waOptIn: true }); }
+  const other = !!t.owner && t.owner !== c.phone;
+  if (c.user && !other) { await linkTrip(c.phone, t); if (!c.user.waOptIn) c.user = await upsertUser(c.phone, { waOptIn: true }); }
   await setConv(c, { focus: t.token });
   const ev = await evaluate(t);
-  return say(c, `You will get alerts for this trip here. Send STOP to stop them.\n${statusLines(t, ev, view(t, ev))}\n${tripLink(c, t)}`);
+  const link = other ? `${c.appUrl}/f/${await familyToken(t)}` : tripLink(c, t);
+  return say(c, `You will get alerts for this trip here. Send STOP to stop them.\n${statusLines(t, ev, view(t, ev))}\n${link}`);
 }
 
 async function greet(c: Ctx) {
