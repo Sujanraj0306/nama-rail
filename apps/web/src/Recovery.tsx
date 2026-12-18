@@ -38,11 +38,11 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
       {o.fares && <div className="fares">{Object.entries(o.fares).map(([k, v]) => <span key={k} className="fare">{k} ₹{String(v)}{o.seats?.[k] ? ` · ${o.seats[k]}` : ''}</span>)}</div>}
     </div>
   );
-  // honest source line: when the trains were checked, and any note (nothing found, source down)
+  // honest source line: any note (nothing found, source down), and when the listed trains were checked (not shown with no trains)
   const source = (
     <>
       {r.note && <div className="banner note"><Icon name="info" size={18} /><span>{r.note}</span></div>}
-      {r.checkedAt && !r.sample && <p className="src"><span className="dot" />{checkedText(r.checkedAt, Date.now(), time, lang)}</p>}
+      {r.checkedAt && !r.sample && (r.onward.length > 0 || r.back.length > 0) && <p className="src"><span className="dot" />{checkedText(r.checkedAt, Date.now(), time, lang)}</p>}
     </>
   );
   return (
