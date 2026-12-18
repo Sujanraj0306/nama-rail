@@ -54,7 +54,7 @@ export async function pnrStatus(pnr: string): Promise<PnrInfo | null> {
 }
 
 /** Schedule with stop times for a given journey date. */
-export async function schedule(trainNo: string, date: string): Promise<Stop[] | null> {
+export async function schedule(trainNo: string, date: string): Promise<{ stops: Stop[]; source: 'live' | 'railkit' } | null> {
   const d = await rapid('/api/v1/getTrainSchedule', { trainNo });
   const route: any[] = d?.route ?? d ?? [];
   if (!Array.isArray(route) || !route.length) return null;
@@ -68,7 +68,7 @@ export async function schedule(trainNo: string, date: string): Promise<Stop[] | 
     const t = (hhmm?: string) => (hhmm && /\d\d:\d\d/.test(hhmm) ? startDay + day * 86_400_000 + (Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))) * 60_000 : undefined);
     stops.push({ code, name: s.name, lat: s.lat, lon: s.lon, arr: t(arr), dep: t(dep) });
   }
-  return stops.length >= 2 ? stops : null;
+  return stops.length >= 2 ? { stops, source: 'railkit' } : null;
 }
 
 export async function liveStatus(trainNo: string, startDay = 0): Promise<Observation | null> {
