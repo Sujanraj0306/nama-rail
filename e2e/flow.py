@@ -112,6 +112,8 @@ with sync_playwright() as pw:
     # ---- account (web-account unit): privacy, station banner, sign-in
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import account_steps; account_steps.run(p, ctx, BASE, step, lambda n: shot('a' + n))
+    # ---- cross-unit wiring (integration): pop-up after the user's own trip, account trips in My trips, honest real-trip options
+    import integration_steps; integration_steps.run(b, BASE, step, OUT, errs, TOMORROW)
 
     # ---- laptop layout
     lap = b.new_context(viewport={'width': 1280, 'height': 800}, geolocation={'latitude': 27.3, 'longitude': 79.1}, permissions=['geolocation'])
