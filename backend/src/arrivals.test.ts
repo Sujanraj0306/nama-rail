@@ -34,7 +34,7 @@ describe('arrival alerts in the backend', () => {
     await call('POST', `/trips/${c.body.token}/push`, { subscription: { endpoint: 'https://push.test/1' } });
     const v1 = (await call('GET', `/trips/${c.body.token}`)).body;
     expect(v1.arrivals.map((a: any) => [a.code, a.name, a.final])).toEqual([['LKO', 'Lucknow', false], ['DBG', 'Darbhanga JN', true]]);
-    expect(v1.arrivals[0].minutesAway).toBe(450);
+    expect(v1.arrivals[0].minutesAway).toBe(330); // the demo opens at Aligarh, 120 trip minutes after New Delhi
     // poll every 5 real seconds (2.5 trip minutes at 30x) through the fog night and the late arrival at Lucknow
     let last: any;
     for (let s = 5; s <= 24 * 60; s += 5) { vi.setSystemTime(t0 + s * 1000); last = (await call('GET', `/trips/${c.body.token}`)).body; }

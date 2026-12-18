@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Alert, aggregate, ArrivalState, cityOf, cityRelation, currentCode, defaultTransfer, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, sameCity, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
 import { ACTIVE, del, get, put, putIf, query, ttl } from './db';
-import { DEMO_SPEED, demoNow, demoObservations, demoTrip } from './demo';
+import { DEMO_SPEED, demoClock, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
 import { istToEpoch, istYmd, legFromPnr, liveFeed, PnrInfo, pnrStatus, schedule, ScheduleSource, station, TripLeg, within } from './rail';
 import { pnrsFromImage, pnrsFromText } from './llm';
@@ -365,8 +365,8 @@ export interface CreateInput { text?: string; pnrs?: string[]; demo?: boolean; l
 /** New trip(s). Tickets that do not connect (different places or days) become separate trips; `token` is the first. */
 export async function createTrip(input: CreateInput) {
   if (input.demo) {
-    const token = rnd(16), now = Date.now();
-    const t = await newTrip(demoTrip(token, now).legs, { lang: input.lang, owner: input.owner, demo: { t0: now, createdAt: now }, trackingFrom: now }, token);
+    const token = rnd(16), now = Date.now(), clock = demoClock(now); // opens already rolling (demo.ts)
+    const t = await newTrip(demoTrip(token, clock.t0).legs, { lang: input.lang, owner: input.owner, demo: clock, trackingFrom: clock.t0 }, token);
     return { token: t.token, code: t.code, warnings: [] as string[], trips: [{ token: t.token, code: t.code }] };
   }
   const started = Date.now();

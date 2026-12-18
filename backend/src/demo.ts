@@ -26,6 +26,14 @@ export function demoDelay(trainNo: string, tripMin: number): number {
   return 160 + Math.round((tripMin - 330) * 0.1);
 }
 
+/**
+ * A demo opens already rolling: the first train left this many trip minutes ago and is at Aligarh, on time, as the fog
+ * begins. At 30x the level turns Tight after about 1 real minute, At risk after 2 ("See a 2-minute demo"), Missed after 5.
+ */
+export const DEMO_START_MIN = Number(process.env.DEMO_START_MIN ?? 120);
+/** t0 (the first departure, trip time) and createdAt (real ms) for a demo made at real time `now`: trip time = now then. */
+export const demoClock = (now: number) => ({ t0: now - DEMO_START_MIN * M, createdAt: now - (DEMO_START_MIN * M) / DEMO_SPEED });
+
 /** Virtual trip time for a demo created at `createdAt` (real ms). */
 export const demoNow = (t0: number, createdAt: number, real = Date.now()) => t0 + (real - createdAt) * DEMO_SPEED;
 

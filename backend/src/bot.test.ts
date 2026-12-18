@@ -152,7 +152,7 @@ describe('whatsapp bot', () => {
     const c = (await call('POST', '/trips', { demo: true }, a)).body;
     const [r] = await wa('नमस्ते');
     expect(buttons(r)).toEqual(MENU);
-    expect(textOf(r)).toMatch(new RegExp(`^Demo trip \\(sample data\\)\\. 🟢 On track · change at Lucknow\\.\\nTrain DEMO1 (is at New Delhi|is between New Delhi and Ghaziabad), on time \\(checked .+\\)\\.\\nhttps://app\\.test/t/${c.token}\\n\\nWhat would you like to do\\?\\nSend START to get alerts here\\.$`));
+    expect(textOf(r)).toMatch(new RegExp(`^Demo trip \\(sample data\\)\\. 🟢 On track · change at Lucknow\\.\\nTrain DEMO1 (is at Aligarh[^,]*|is between Aligarh[^,]+), on time \\(checked .+\\)\\.\\nhttps://app\\.test/t/${c.token}\\n\\nWhat would you like to do\\?\\nSend START to get alerts here\\.$`));
     // Track my trip with one trip goes straight to its status
     const [s] = await wa({ buttonId: 'menu:track', title: 'Track my trip' });
     expect(s.type).toBe('text');

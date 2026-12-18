@@ -28,6 +28,9 @@ describe('api', () => {
     const v1 = await call('GET', `/trips/${c.body.token}`);
     expect(v1.body.level).toBe('green');
     expect(v1.body.legs).toHaveLength(2);
+    // it opens at Aligarh, on time, as the fog begins: At risk within 2 real minutes at 30x
+    vi.setSystemTime(t0 + 125_000);
+    expect((await call('GET', `/trips/${c.body.token}`)).body.level).toBe('orange');
     vi.setSystemTime(t0 + 12 * 60_000); // 12 real min = 6 trip hours at 30x
     const v2 = await call('GET', `/trips/${c.body.token}`);
     expect(['orange', 'red']).toContain(v2.body.level);
