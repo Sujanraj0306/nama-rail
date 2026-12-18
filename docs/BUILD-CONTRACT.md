@@ -47,9 +47,25 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 - **Hotels**: OpenStreetMap Overpass, fetched only in the background (never inside a user request).
 
 ## HTTP API (all under /api; JSON). New or changed endpoints
-- `GET /stations?q=luck` → `{ stations: [{ code, name }] }` (local stations.json, max 8; prefix/substring match on name or code).
-- `GET /search?from=LKO&to=DBG&date=YYYY-MM-DD&pax=1..20&cls=SL|3A|2A|1A|CC` →
-  `{ checkedAt, source: 'live'|'timetable', note?, direct: Option[], oneChange: Route[] }`
+- `GET /stations?q=luck` → `{ stations: [{ code, name, city? }] }` (max 8; backward compatible: `city` is new).
+  Order: exact code (old codes too: `cstm` → CSMT); then, when the text is a city or one of its spellings (Madras, Bombay,
+  Calcutta, Bangalore, Trivandrum, Cochin, Poona, Baroda, Benares, Gurgaon, Mangalore, Hubli, Belgaum, Vizag, Pondicherry,
+  Gauhati, Trichy, Goa, ...), all its stations, main station first, then the busiest; then names (current or old: Habibganj →
+  RKMP) or codes starting with the text in any spelling; then names containing it. `name` is the current name
+  (`MGR Chennai Central (Chennai Central)`), `city` the city group's name (`Chennai`) when the station is in one. No separate
+  "all stations" entry: a search from any station of a city already covers the whole city. Fewer than 3 local matches →
+  RailKit `stationsByName` adds new stations.
+- `GET /search?from=LKO&to=DBG&date=YYYY-MM-DD&pax=1..20&cls=SL|3A|2A|1A|CC&changes=0|1&fares=0|1` →
+  `{ checkedAt, source: 'live'|'timetable', note?, direct: Option[], oneChange: Route[], meta }`
+  - Old codes work (`CSTM` = CSMT). A search covers every station of both cities: RailKit lists them itself (MDU→MAS has
+    trains to MS and TBM; each Option keeps its real `from`/`to` code and current name); the 2016 fallback asks each pair.
+  - `changes`: omitted = look for one-change routes only when fewer than 3 direct trains run that day; `1` = always (the UI's
+    "Show routes with one change"); `0` = never. `fares=0` skips fare and seat lookups (default 1). Anything else → 400.
+  - `meta = { railkitCalls, changesSearched, changePlaces, faresSearched }`: `railkitCalls` = RailKit SDK calls this search
+    made (cache hits not counted); `changePlaces` = main station of each change city asked about (best first, up to 4).
+  - One-change places come from the whole network by city (`rankCandidates` in timetable.ts). A change may arrive at one
+    station of a city and leave from another: `transferMin` is then the cross-town time and `changeName` reads
+    `Chennai Egmore → MGR Chennai Central (Chennai Central)`; `changeAt` stays the arrival station.
   - `Option = { trainNo, trainName, from, to, fromName, toName, dep, arr, durationMin, classes: string[], runsOnDate: boolean,
      fare?: { cls, perPerson, total }, seats?: string }` (dep/arr epoch ms, IST-correct)
   - `Route = { legs: [Option, Option], changeAt, changeName, changeMin, level: Level, totalFare?, perPerson? }`
@@ -81,6 +97,22 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - Auth header: `Authorization: Bearer <idToken>`. Local mode (no COGNITO_POOL_ID) signs its own HMAC tokens with the same API.
 - WhatsApp webhook `POST /whatsapp`: a message `LOGIN <6 digits>` completes a pending login for that WhatsApp number.
 
+## Stations, cities and change times (all India)
+- Codes are current codes (PNRs and RailKit use them). Old codes are aliases everywhere (search, trains, PNRs, 2016 timetable):
+  CSTM→CSMT, BCT→MMCT, ALD→PRYJ, ALY→PRRB, MGS→DDU, HBJ→RKMP, JHS→VGLB, FD→AYC, KCVL→TVCN, MUV→BSBS. Data:
+  `packages/engine/data/station-overrides.json` (aliases, current names, new stations; coordinates only from the old code or
+  a real RailKit answer). `currentCode()` in the engine; `station()` in rail.ts returns the current code and name.
+- City groups: `packages/engine/src/cities.ts` (`CITIES`, `cityOf`, `cityCodes`, `sameCity`, `cityRelation`). Stations not
+  in a group: two stations within 12 km are one city.
+- `defaultTransfer(at, nextFrom, coords?)` → minutes or `null`: same station 30 (big junction: junctions.json plus an
+  all-zone list) or 15; same city, other station: cross-town 75 (Mumbai 120, Kolkata 90, Delhi 90); different cities: `null`.
+  The engine then marks the connection `impossible: true`, level red, reason `Train X ends at A but train Y starts at B:
+  different cities. This change is not possible; check the tickets.` (finite numbers, no fake transfer time). Positions
+  unknown on both sides: 75 as before. Trip warnings use the same three cases.
+- `scripts/coverage-check.mjs`: 20 city pairs in every region through `/api/search` (date 3 days ahead), markdown table of
+  direct trains, one-change routes, fares, names resolved and `railkitCalls`; at most ~150 RailKit calls (fares for the first
+  5 pairs, changes=1 only where no direct train runs plus 3 pairs, stops past 140). `BASE=<app url> node scripts/coverage-check.mjs`.
+
 ## Backend modules (who owns what)
 | Unit | Owns (create/rewrite) | Small hook-ins allowed in |
 | --- | --- | --- |
@@ -95,4 +127,4 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports `maskPhone(e164)`, `normalisePhone(input)` → E.164 or null.
 
 ## Ports for local server + e2e per unit
-realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110.
+realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121.
