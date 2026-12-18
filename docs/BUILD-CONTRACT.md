@@ -49,6 +49,13 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   max `GOOGLE_PLACES_DAILY_CAP` (200) calls per IST day (`pk: 'GPLACES', sk: 'D#YYYY-MM-DD'`). Google's terms: only place IDs
   are stored (`GPLACES#<code>`), never names/ratings; Google items carry no coordinates and must not be drawn on our
   MapLibre map; show "Hotel data from Google Maps" when `attribution: 'google'`.
+- **Web search for rooms** (websearch.ts): with `SEARCH_API_KEY` (Tavily; `SEARCH_PROVIDER=serper` for Serper), the hotels
+  function searches "hotels near <station> railway station <city>": booking/hotel sites first (`include_domains`), one open
+  search when they give fewer than 3 cards. Never scrape search result pages. Background only (queued with `web` where hotels
+  are queued when a connection is no longer green, and by a stay request that finds no cached answer); cached 12 h
+  (`pk: 'WEB#<code>', sk: 'LIST'`); `SEARCH_DAILY_CAP` 30 per IST day and `SEARCH_MONTHLY_CAP` 900 per IST month
+  (`pk: 'WEBSEARCH', sk: 'D#…' / 'M#…'`), then empty with `source: 'none'`. Only the hotels function holds the key; the API
+  and tick get `WEB_SEARCH_ON=1`. Log `websearch <code> <provider> <status> <n>` (no key, no query).
 
 ## HTTP API (all under /api; JSON). New or changed endpoints
 - `GET /stations?q=luck` → `{ stations: [{ code, name }] }` (local stations.json, max 8; prefix/substring match on name or code).
@@ -77,6 +84,11 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   retiring room first. `Hotel = { name, source: 'google'|'osm', rating?, ratingCount?, priceLevel? (0-4), openNow?, phone?,
   distM, walkMin, lat?, lon?, kind? (OpenStreetMap only), mapsUrl, directionsUrl (walking, from the station), bookingUrl,
   mmtUrl, partnerId: null, commissionPct: null, bookUrl: null }` (partner slots for later; no payments code).
+  Both also carry `web: { results: WebResult[], pending: boolean, source: 'tavily'|'serper'|'none', checkedAt? }` with
+  `WebResult = { title, url, domain, iconUrl?, snippet, price?: { amount, text } }`: at most 8, booking sites first, no social
+  media or video, blogs only when fewer than 3 listings; `price` only when the result shows a rupee price (₹, Rs., INR;
+  200–50,000), `text` like "from ₹684 / night (as shown on the site)"; no price -> the app says "See price on site".
+  The app polls `GET /hotels/:code` while `pending` or `web.pending`.
 - Auth (phone number = identity; Cognito user pool, custom auth, tokens issued by the backend):
   - `POST /auth/start { phone }` (E.164 or 10-digit Indian) → `{ loginId, waLink, waText: 'LOGIN 482913', codeSent: boolean }`
   - `POST /auth/verify { loginId, code? }` → 200 `{ idToken, accessToken, refreshToken, expiresIn, phoneMasked }`,
