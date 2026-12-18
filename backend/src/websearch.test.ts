@@ -80,13 +80,33 @@ describe('web search for rooms near a station', () => {
     const few = shapeResults([blog(1), { title: 'Test Lodge - Booking.com', url: 'https://www.booking.com/hotel/in/t.html', content: '' }, blog(2)]);
     expect(few.map((x) => x.domain)).toEqual(['booking.com', 'example1.in', 'example2.in']);
     expect(few[0].title).toBe('Test Lodge');
-    const many = shapeResults(Array.from({ length: 12 }, (_, i) => ({ title: `Hotel ${i}`, url: `https://www.makemytrip.com/h/${i}`, content: '' })));
+    const many = shapeResults(Array.from({ length: 12 }, (_, i) => ({ title: `Hotel ${i}`, url: `https://www.site${i % 6}.in/h/${i}`, content: '' })));
     expect(many).toHaveLength(8);
     const odd = shapeResults([
       { title: 'A', url: 'javascript:alert(1)' }, { title: 'B', url: 'https://www.agoda.com/b', favicon: 'http://insecure.example/icon.ico' },
       { title: 'B again', url: 'https://www.agoda.com/b' }, { title: 'Reel', url: 'https://in.pinterest.com/pin/1' }, { title: 'Post', url: 'https://x.com/a/status/1' },
     ]);
     expect(odd).toEqual([{ title: 'B', url: 'https://www.agoda.com/b', domain: 'agoda.com', snippet: '' }]);
+  });
+
+  it('live review (19 Dec): at most 2 cards per site, no train-ticket pages, entities decoded, booking-page clutter gone', () => {
+    const oyo = (n: number, extra = '') => ({ title: `OYO ${n} Hotel near Lucknow Station`, url: `https://www.oyorooms.com/h/${n}`, content: extra });
+    const r = shapeResults([
+      oyo(1, 'Near me Wed, 16 Dec – Thu, 17 Dec 1 Room, 1 Guest Search en 0124-6201611 Call us to Book now Login / Signup india &gt; lucknow Hotels &gt; Hotels near Charbagh. Rooms from ₹999.'),
+      oyo(2, 'Sun, 20 Sep–Mon, 21 Sep 1 Room, 1 Guest Couple friendly rooms &amp; free Wi-Fi'), oyo(3), oyo(4), oyo(5),
+      { title: 'Kanpur Central to Lucknow Ne Trains | Check Train Time Table, Fare, Seat Availability', url: 'https://www.yatra.com/indian-railways/kanpur-central-cnb-to-lucknow-ne-ljn-train-tickets', content: '' },
+      { title: 'Lucknow to Kanpur train tickets', url: 'https://www.makemytrip.com/railways/lucknow-to-kanpur-train-tickets.html', content: '' },
+      { title: 'Hotels near Lucknow Railway Station', url: 'https://www.makemytrip.com/hotels/hotels-near-lucknow-railway-station.html', content: '' },
+      { title: 'Hotel Gomti &amp; Lodge', url: 'https://www.goibibo.com/hotels/gomti', content: '' },
+    ]);
+    expect(r.map((x) => x.domain)).toEqual(['oyorooms.com', 'oyorooms.com', 'makemytrip.com', 'goibibo.com']);
+    expect(r.some((x) => /yatra|train-tickets/.test(x.url))).toBe(false);
+    expect(r[3].title).toBe('Hotel Gomti & Lodge');
+    expect(r[0].snippet).toBe('india lucknow Hotels Hotels near Charbagh. Rooms from ₹999.');
+    expect(r[1].snippet).toBe('Couple friendly rooms & free Wi-Fi');
+    expect(r[0].price?.amount).toBe(999);
+    // only one site answered: its third card comes back so the list still has 3
+    expect(shapeResults([oyo(1), oyo(2), oyo(3), oyo(4)]).map((x) => x.url)).toEqual(['https://www.oyorooms.com/h/1', 'https://www.oyorooms.com/h/2', 'https://www.oyorooms.com/h/3']);
   });
 
   it('rupee prices only, as shown: ₹, Rs., INR; not R$, $, €, taxes, discounts, or amounts outside 200..50,000', () => {

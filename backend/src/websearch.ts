@@ -113,7 +113,10 @@ export function brandOf(domain: string) {
   return labels[labels.length - 1].replace(/[^a-z0-9]/g, '');
 }
 const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-const text = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+/** HTML entities some providers leave in titles and snippets ('india &gt; lucknow'): decoded, &amp; last. */
+const ENTITIES: [RegExp, string][] = [[/&lt;/gi, '<'], [/&gt;/gi, '>'], [/&quot;/gi, '"'], [/&#0*39;|&#x0*27;|&apos;/gi, "'"], [/&nbsp;|&#0*160;/gi, ' '], [/&amp;/gi, '&']];
+export const decodeEntities = (s: string) => ENTITIES.reduce((x, [re, to]) => x.replace(re, to), s);
+const text = (s: unknown) => decodeEntities(String(s ?? '')).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 const cap = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, '') + '…');
 
 /** 'Hotel X - Booking.com' -> 'Hotel X', 'Hotels near Y | MakeMyTrip' -> 'Hotels near Y': drops a trailing site name. */
@@ -130,9 +133,21 @@ export function cleanTitle(title: string, domain: string): string {
 
 /** Prices in other currencies (R$ 132 /night, US$ 30, € 25): left out of the snippet, as the cards show rupees only. */
 const FOREIGN_PRICE = /(?:R\$|US\$|A\$|C\$|\$|€|£|¥)\s?\d[\d,.]*(?:\s*\/\s*(?:night|nt))?/gi;
-/** Search snippet as plain text: no markdown headings, footnote marks, line breaks or non-rupee prices. */
+/**
+ * Booking-page clutter a search engine copies into snippets: the site's own search box (dates of someone else's search,
+ * 'Wed, 16 Dec – Thu, 17 Dec', '1 Room, 1 Guest'), 'Login / Signup', call-centre numbers, 'Near me'.
+ */
+const DAY = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)';
+const CLUTTER = [
+  new RegExp(`\\b${DAY},?\\s+\\d{1,2}\\s+[A-Z][a-z]{2}\\s*[–—-]\\s*${DAY},?\\s+\\d{1,2}\\s+[A-Z][a-z]{2}\\b`, 'g'),
+  /\b\d+\s+Rooms?,?\s+\d+\s+(?:Guests?|Adults?)\b/gi, /\bLog ?in\s*\/\s*Sign ?up\b/gi, /\bCall us to Book now\b/gi, /\bNear me\b/gi, /\bSearch\s+en\b/g,
+  /(?:\+91[\s-]?)?\b0?\d{3,4}[\s-]\d{6,8}\b/g,
+];
+/** Search snippet as plain text: no markdown headings, footnote marks, line breaks, non-rupee prices or page clutter. */
 export function cleanSnippet(s: string) {
-  return cap(text(String(s ?? '').replace(/^#+\s*/gm, '').replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰]/g, '').replace(/[*_`>]+/g, ' ').replace(FOREIGN_PRICE, ' ')), 220);
+  let t = decodeEntities(String(s ?? '')).replace(/^#+\s*/gm, '').replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰]/g, '').replace(/[*_`>]+/g, ' ').replace(FOREIGN_PRICE, ' ');
+  for (const re of CLUTTER) t = t.replace(re, ' ');
+  return cap(text(t).replace(/^[\s,.;:|·–—-]+/, ''), 220);
 }
 
 export type RawResult = { title?: string; url?: string; content?: string; favicon?: string };
@@ -145,11 +160,20 @@ function kindOf(url: string, h: string): Kind | 'social' {
   return onDomain(h, BOOKING_DOMAINS) || onDomain(h, MORE_BOOKING) ? 'booking' : 'listing';
 }
 
+/** Pages about train, flight or bus tickets (a booking site's 'Kanpur to Lucknow trains' page) are not rooms. */
+const NOT_ROOMS = /(^|\/)(indian-railways|trains?|flights?|bus(es)?)(\/|-|$)|\b(trains?|time ?table|pnr|flights?|bus tickets?)\b/i;
+const ROOMS = /\b(hotels?|rooms?|stays?|lodges?|guest ?houses?|hostels?|inns?|resorts?|oyo|homestays?)\b/i;
+/** Cards per site: one site cannot fill the list (7 of 8 from one site buried the walkable hotels). */
+const PER_DOMAIN = 2;
+
 /**
  * Results for the cards: booking sites first, then other hotel listings, then blogs (only while fewer than 3 listings);
- * no social media or video; one card per link; at most 8. Keeps the provider's order inside each group.
+ * no social media or video, no pages about train, flight or bus tickets; one card per link, at most 2 per site (more
+ * only to reach 3 cards); at most 8. Keeps the provider's order inside each group.
  */
-export function shapeResults(raw: RawResult[]): WebResult[] {
+export function shapeResults(raw: RawResult[]): WebResult[] { return shape(raw, true); }
+
+function shape(raw: RawResult[], fill: boolean): WebResult[] {
   const seen = new Set<string>();
   const groups: Record<Kind, WebResult[]> = { booking: [], listing: [], blog: [] };
   for (const r of raw) {
@@ -162,13 +186,25 @@ export function shapeResults(raw: RawResult[]): WebResult[] {
     const rawTitle = text(r.title), content = String(r.content ?? '');
     const title = cleanTitle(rawTitle, domain);
     if (!title) continue;
+    let path = '';
+    try { path = decodeURIComponent(new URL(url).pathname); } catch { /* keep '' */ }
+    if (NOT_ROOMS.test(`${path} ${rawTitle}`) && !ROOMS.test(rawTitle)) continue;
     seen.add(url);
     const price = priceOf(rawTitle) ?? priceOf(content);
     const icon = typeof r.favicon === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(r.favicon) ? r.favicon : undefined;
     groups[kind].push({ title, url, domain, ...(icon ? { iconUrl: icon } : {}), snippet: cleanSnippet(content), ...(price ? { price: { amount: price.amount, text: priceText(price.amount, price.night), night: price.night } } : {}) });
   }
   const listings = [...groups.booking, ...groups.listing];
-  return (listings.length >= ENOUGH ? listings : [...listings, ...groups.blog]).slice(0, MAX_RESULTS);
+  const all = listings.length >= ENOUGH ? listings : [...listings, ...groups.blog];
+  const per = new Map<string, number>(), kept: WebResult[] = [], extra: WebResult[] = [];
+  for (const r of all) {
+    const n = per.get(r.domain) ?? 0;
+    per.set(r.domain, n + 1);
+    (n < PER_DOMAIN ? kept : extra).push(r);
+  }
+  // a site's third card only when the list would otherwise be shorter than 3 (in the provider's order)
+  if (fill && kept.length < ENOUGH) kept.push(...extra.slice(0, ENOUGH - kept.length));
+  return all.filter((r) => kept.includes(r)).slice(0, MAX_RESULTS);
 }
 
 // ---------- providers ----------
@@ -234,7 +270,7 @@ export async function searchRooms(s: StationInfo, deadline = Date.now() + 2 * CA
     if (!r.list) break;
     answered = true;
     raw.push(...r.list);
-    if (shapeResults(raw).length >= ENOUGH) break;
+    if (shape(raw, false).length >= ENOUGH) break; // 3 cards from at least 2 sites, else the open search too
   }
   return answered ? { results: shapeResults(raw), source: provider, status: 'ok' } : { results: [], source: 'none', status };
 }

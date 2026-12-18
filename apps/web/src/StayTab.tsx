@@ -7,6 +7,7 @@ import { RouteMap } from './RouteMap';
 import { attributionOf, distText, hotelLinks, letterAvatar, mapPins, priceLine, stationLinks, webResults } from './stay';
 
 const NEW_TAB = { target: '_blank', rel: 'noopener noreferrer' } as const;
+const ROOMS_FIRST = 3;
 
 /**
  * "Stay the night" at the station where the passenger is stuck, any station in India:
@@ -25,6 +26,9 @@ export function StayTab({ stay, at, atName, slow, t, lang }: { stay: Stay | unde
   const attribution = attributionOf(s);
   const web = s.web;
   const results = webResults(web);
+  // three room cards first, the rest on a tap: on a phone the hotels near the station (with walks) stay close
+  const [allRooms, setAllRooms] = useState(false);
+  const shown = allRooms ? results : results.slice(0, ROOMS_FIRST);
 
   return (
     <div className="stay">
@@ -46,7 +50,8 @@ export function StayTab({ stay, at, atName, slow, t, lang }: { stay: Stay | unde
           </div>
           {results.length ? <>
             <p className="small muted">{t.roomsOnlineSub}</p>
-            <div className="stay-grid">{results.map((r) => <WebCard key={r.url} r={r} t={t} lang={lang} />)}</div>
+            <div className="stay-grid">{shown.map((r) => <WebCard key={r.url} r={r} t={t} lang={lang} />)}</div>
+            {results.length > shown.length && <button className="link" onClick={() => setAllRooms(true)}>{t.showAll(results.length)}<Icon name="down" size={16} /></button>}
           </> : web.pending && !slow
             ? <p className="quiet small" role="status"><span className="spin" aria-hidden="true" />{t.findingRooms}</p>
             : <p className="small muted">{web.source === 'none' ? t.roomsOff : t.roomsNone}</p>}
