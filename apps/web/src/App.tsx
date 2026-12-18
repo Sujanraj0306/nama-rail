@@ -5,6 +5,10 @@ import { dayTime, dict, Lang, LEVEL_UI, mins, time } from './i18n';
 import { localArrivals, localEvaluate } from './offline';
 import { RouteMap, StopList } from './RouteMap';
 import { Icon } from './Icon';
+// web-account unit: sign-in, menu, WhatsApp pop-up, privacy, station banner
+import { Login } from './Login';
+import { AccountMenu } from './Menu';
+import { Onboarding } from './Onboarding';
 
 // ---------- tiny router
 export function navigate(to: string) { history.pushState({}, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }
@@ -20,12 +24,17 @@ export default function App() {
     <div className="shell">
       <header className="top"><div className="top-in">
         <a className="logo" href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}><span className="mark"><Icon name="train" size={17} /></span><span>Nama <b>Rail</b></span></a>
-        <button className="lang" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}>{lang === 'en' ? 'हिंदी' : 'English'}</button>
+        <div className="top-actions">
+          <button className="lang" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}>{lang === 'en' ? 'हिंदी' : 'English'}</button>
+          <AccountMenu lang={lang} />
+        </div>
       </div></header>
-      {!m && <Home t={t} lang={lang} />}
+      {path === '/login' && <Login lang={lang} />}
+      {!m && path !== '/login' && <Home t={t} lang={lang} />}
       {m && m[1] === 't' && !m[3] && <Live token={m[2]} t={t} lang={lang} />}
       {m && m[1] === 't' && m[3] && <Recovery token={m[2]} t={t} lang={lang} />}
       {m && m[1] === 'f' && <Live token={m[2]} t={t} lang={lang} family />}
+      <Onboarding lang={lang} />
     </div>
   );
 }
@@ -41,6 +50,7 @@ function Home({ t, lang }: { t: ReturnType<typeof dict>; lang: Lang }) {
     try {
       const r = await api.create(demo ? { demo: true, lang } : { text, lang });
       rememberTrip(r.token, demo ? 'Demo: Delhi → Darbhanga' : text.slice(0, 40));
+      if (!demo) window.dispatchEvent(new Event('nama:ticket-added')); // WhatsApp pop-up after the first ticket (signed in)
       navigate(`/t/${r.token}${demo ? '' : '?new=1'}`);
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }

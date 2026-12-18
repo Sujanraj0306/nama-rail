@@ -1,0 +1,94 @@
+/* Sign-in, menu, WhatsApp pop-up, privacy page, station banner (web-account unit). Uses the tokens in styles.css. */
+
+/* Header: language pill + menu button */
+.top-in{position:relative}
+.top-actions{display:flex;align-items:center;gap:8px}
+.acct{position:relative}
+.menu-btn{position:relative;width:40px;min-width:40px;height:40px;min-height:40px;padding:0;border-radius:999px;background:var(--surface);color:var(--ink2);border:1px solid var(--line)}
+.menu-btn:hover{background:var(--blue-50)}
+.menu-btn.in{color:var(--blue-d);border-color:var(--blue-100);background:var(--blue-50)}
+.on-dot{position:absolute;top:3px;right:3px;width:9px;height:9px;border-radius:50%;background:#22A861;border:2px solid #fff}
+.menu-panel{position:absolute;right:0;top:calc(100% + 10px);width:min(320px,calc(100vw - 24px));background:var(--surface);border:1px solid var(--line);border-radius:18px;box-shadow:0 1px 2px rgba(10,26,51,.06),0 24px 48px -20px rgba(10,26,51,.35);padding:12px;display:flex;flex-direction:column;gap:4px;z-index:40;animation:pop .14s ease-out}
+@keyframes pop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.menu-panel>p.small.muted{padding:4px 6px 8px}
+.menu-panel .primary{margin-bottom:6px}
+.who{display:flex;gap:12px;align-items:center;padding:6px 6px 12px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.who small{display:block;font-size:12px;color:var(--mute);font-weight:600}
+.who b{font-size:16px;letter-spacing:.02em}
+.avatar{width:38px;height:38px;border-radius:12px;background:var(--blue-50);color:var(--blue);display:grid;place-items:center;flex:none}
+.item{width:100%;justify-content:flex-start;gap:12px;background:none;color:var(--ink);font-weight:600;min-height:46px;padding:10px 8px;border-radius:12px}
+.item:hover{background:#F3F7FC}
+.item .ic{color:var(--mute)}
+.item.danger,.item.danger .ic{color:#B42318}
+.confirm{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:#FEF3F2;border:1px solid #FECDCA;margin:4px 0}
+.confirm b{color:#912018}
+.danger-btn{background:#D92D20;color:#fff;box-shadow:0 8px 18px -12px rgba(217,45,32,.9)}
+.danger-btn:hover{background:#B42318}.danger-btn:disabled{background:#F4A9A3;box-shadow:none}
+.ok{display:flex;align-items:center;gap:6px}
+
+/* Sign-in screen */
+.shell main.account{max-width:560px}
+.login{gap:14px}
+.login h1{font-size:clamp(24px,6.4vw,30px);font-weight:750;letter-spacing:-.03em}
+.wa-badge{width:48px;height:48px;border-radius:14px;background:#E7F8EE;color:#128C4B;display:grid;place-items:center}
+.wa-badge.big{width:56px;height:56px;border-radius:16px}
+.wa-badge.blue{background:var(--blue-50);color:var(--blue)}
+.stack{display:flex;flex-direction:column;gap:8px}
+.label{font-size:14px;font-weight:650;color:var(--ink2)}
+.phone{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:12px;background:#F8FBFF;overflow:hidden;transition:border-color .15s,box-shadow .15s}
+.phone:focus-within{border-color:var(--blue);box-shadow:0 0 0 4px var(--blue-50);background:#fff}
+.phone.bad{border-color:#F04438}
+.phone span{display:flex;align-items:center;padding:0 12px 0 14px;font-weight:650;color:var(--ink2);border-right:1px solid var(--line);font-size:16px}
+.phone input,.code{flex:1;min-width:0;border:0;background:transparent;font:inherit;font-size:18px;letter-spacing:.04em;padding:13px 14px;color:var(--ink);outline:none}
+.code{border:1px solid var(--line);border-radius:12px;background:#F8FBFF;letter-spacing:.3em;text-align:center;max-width:180px}
+.code:focus{border-color:var(--blue);box-shadow:0 0 0 4px var(--blue-50)}
+.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:14px}
+.steps li{display:grid;grid-template-columns:26px 1fr;gap:12px;align-items:start;color:var(--ink2);font-weight:550;line-height:1.4}
+.steps li>div{padding-top:3px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.steps .n{width:26px;height:26px;border-radius:50%;background:var(--blue-50);color:var(--blue-d);font-weight:700;font-size:13px;display:grid;place-items:center}
+.wa-text{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:17px;font-weight:700;color:var(--ink);background:#F1F5FA;border:1px dashed #C9D6E6;border-radius:10px;padding:6px 12px;letter-spacing:.06em}
+.waiting{display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;font-weight:600;color:var(--ink2);font-variant-numeric:tabular-nums}
+.pulse{width:10px;height:10px;border-radius:50%;background:#22A861;box-shadow:0 0 0 0 rgba(34,168,97,.5);animation:pulse 1.6s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 10px rgba(34,168,97,0)}100%{box-shadow:0 0 0 0 rgba(34,168,97,0)}}
+.account .link{align-self:flex-start}
+
+/* WhatsApp pop-up: bottom sheet on phones, centred card on wider screens */
+dialog.sheet{border:0;padding:0;margin:auto auto 0;width:100%;max-width:520px;max-height:92vh;overflow:auto;background:transparent;color:var(--ink)}
+dialog.sheet::backdrop{background:rgba(10,26,51,.45);backdrop-filter:blur(2px)}
+.sheet-in{position:relative;background:var(--surface);border-radius:24px 24px 0 0;padding:26px 20px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;box-shadow:0 -18px 40px -24px rgba(10,26,51,.5);animation:up .2s ease-out}
+@keyframes up{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
+.sheet-in h2{font-size:22px;font-weight:750;padding-right:36px}
+.sheet-x{position:absolute;top:12px;right:12px;width:40px;min-width:40px;height:40px;min-height:40px;padding:0;border-radius:999px;background:#F3F7FC;color:var(--ink2)}
+.ob-actions{display:grid;gap:10px}
+.skip{align-self:center;justify-content:center!important;color:var(--mute)!important}
+.skeleton.thin{height:48px;border-radius:12px}
+@media (min-width:600px){dialog.sheet{margin:auto}.sheet-in{border-radius:24px;padding:28px}.ob-actions{grid-template-columns:1fr 1fr}}
+
+/* Privacy */
+.privacy-head{display:flex;flex-direction:column;gap:8px;padding:4px 2px}
+.privacy-head h1{font-size:clamp(30px,8vw,40px);font-weight:760;letter-spacing:-.035em}
+.privacy-head .lede{font-size:16px}
+.facts{margin:0;display:flex;flex-direction:column}
+.facts div{padding:12px 0;border-top:1px solid var(--line)}
+.facts div:first-child{border-top:0;padding-top:2px}
+.facts dt{font-weight:680;color:var(--ink)}
+.facts dd{margin:4px 0 0;color:var(--ink2);font-size:14px;line-height:1.5}
+.facts.two div{display:grid;grid-template-columns:minmax(110px,38%) 1fr;gap:10px;align-items:baseline}
+.facts.two dd{margin:0}
+.never{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.never li{display:flex;gap:10px;align-items:center;color:var(--ink2);font-weight:550;font-size:14px}
+.never .ic{color:#B42318;flex:none}
+
+/* Footer */
+.foot{max-width:1120px;margin:0 auto;padding:4px 16px calc(28px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;font-size:13px;color:var(--mute)}
+.foot a{color:var(--ink2);font-weight:600}
+
+/* "Your station is coming" */
+.arrive-banner{display:flex;align-items:center;gap:14px;padding:16px;border-radius:20px;color:#fff;background:linear-gradient(135deg,#1667F2,#0B3FA8);box-shadow:0 16px 32px -18px rgba(15,82,200,.9);animation:up .25s ease-out}
+.arrive-ic{width:44px;height:44px;border-radius:14px;background:rgba(255,255,255,.18);display:grid;place-items:center;flex:none;animation:bob 1.8s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-3px)}}
+.arrive-txt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.arrive-txt small{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.85}
+.arrive-txt strong{font-size:19px;line-height:1.25;letter-spacing:-.01em}
+.arrive-txt span{font-size:14px;opacity:.92}
+.arrive-x{width:36px;min-width:36px;height:36px;min-height:36px;padding:0;border-radius:999px;background:rgba(255,255,255,.16);color:#fff;align-self:flex-start}
