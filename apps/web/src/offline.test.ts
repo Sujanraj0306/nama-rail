@@ -22,6 +22,27 @@ const fixAt = (min: number, at: number, speedKmh?: number) => {
   return { lat: stops[1].lat + (stops[2].lat - stops[1].lat) * f, lon: stops[1].lon + (stops[2].lon - stops[1].lon) * f, at, speedKmh };
 };
 
+describe('offline estimate', () => {
+  it('starts from the server\'s projected delay: the time to change matches the level it confirmed', async () => {
+    const { evaluateTrip } = await import('@nama/engine');
+    const v = cached();
+    // online: train 1 is 46 min late and still losing time; the server projects 151 min at Lucknow (arrive after train 2 leaves)
+    const obsOnline = [0, 30, 60, 90].map((m) => ({ trainNo: '12554', at: T0 + (210 + m) * M, delayMin: Math.round(m / 2), source: 'feed' as const }));
+    obsOnline.push({ trainNo: '12554', at: T0 + 300 * M, delayMin: 46, source: 'feed' });
+    const online = evaluateTrip({ id: 'tok', legs: v.legs }, obsOnline, T0 + 300 * M);
+    const server = { ...online.connections[0], projectedDelayMin: 151, marginMin: -1, level: 'orange' as const, expectedArr: T0 + (450 + 151) * M };
+    const view = { ...v, connections: [server], level: 'orange' as const, legs: v.legs.map((l, i) => (i ? l : { ...l, delayMin: 46 })) };
+    const r = localEvaluate(view, T0 + 300 * M + 10_000, T0 + 300 * M, null);
+    const c = r.result.connections[0];
+    expect(r.source).toBe('estimate');
+    expect(c.level).toBe('orange');
+    expect(c.marginMin).toBe(server.marginMin); // not "59 min to change"
+    expect(c.expectedArr).toBe(server.expectedArr);
+    expect(c.reason).toMatch(/estimate/);
+    expect(r.progress).toBeGreaterThan(0); // the marker follows the last real reading
+  });
+});
+
 describe('offline arrival alerts on the phone', () => {
   it('GPS ETA fires "Lucknow in about 20 min" once, then the 10 min alert', () => {
     const v = cached();

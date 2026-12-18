@@ -28,10 +28,19 @@ export function localEvaluate(v: TripView, realNow: number, savedAt: number, fix
     }
   }
   const r = tick(trip, obs, now, state);
-  // Without live data, never show a better level than the last one the server confirmed.
+  // Without live data, never show a better picture than the last one the server confirmed. One saved reading has no
+  // trend (the server saw the train still losing time), so where the estimate looks better, the server's connection
+  // stays: its level, projected arrival, time to change and decide-by, with the clock and the map marker moving on.
   if (source === 'estimate') r.result.connections.forEach((c, i) => {
     const prev = v.connections[i];
-    if (prev && rank(prev.level) > rank(c.level)) { c.level = prev.level; c.alertLevel = prev.alertLevel; }
+    if (!prev || (rank(prev.level) <= rank(c.level) && prev.marginMin >= c.marginMin)) return;
+    const level = rank(prev.level) >= rank(c.level) ? prev.level : c.level;
+    const note = c.uncertain && !/estimate/i.test(prev.reason) ? ' No live data: this is an estimate from the last update.' : '';
+    Object.assign(c, {
+      level, alertLevel: rank(prev.alertLevel) >= rank(c.alertLevel) ? prev.alertLevel : c.alertLevel,
+      marginMin: prev.marginMin, expectedArr: prev.expectedArr, expectedDep: prev.expectedDep, projectedDelayMin: prev.projectedDelayMin,
+      nextDelayMin: prev.nextDelayMin, decideBy: prev.decideBy === undefined ? c.decideBy : Math.max(now, prev.decideBy), reason: prev.reason + note,
+    });
   });
   r.result.level = r.result.connections.reduce((l, c) => (c.dependsOnPlanB || rank(c.level) <= rank(l) ? l : c.level), 'green' as Level);
   return { now, source, progress, runningLegId: running?.id, obs, ...r };
