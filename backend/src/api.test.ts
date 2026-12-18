@@ -7,10 +7,12 @@ vi.mock('./db', () => ({
   get: async (pk: string, sk: string) => structuredClone(store.get(pk + '|' + sk)),
   del: async (pk: string, sk: string) => { store.delete(pk + '|' + sk); },
   query: async (pk: string, prefix?: string) => [...store.values()].filter((i) => i.pk === pk && (!prefix || i.sk.startsWith(prefix))).sort((a, b) => (a.sk < b.sk ? -1 : 1)),
+  incr: async (pk: string, sk: string) => { const i = store.get(pk + '|' + sk) ?? { pk, sk, n: 0 }; i.n += 1; store.set(pk + '|' + sk, i); return i.n; },
 }));
 const sent: any[] = [];
 vi.mock('./whatsapp', async (orig) => ({ ...(await orig<any>()), sendText: async (to: string, text: string) => { sent.push({ to, text }); return true; } }));
 process.env.LLM_PROVIDER = 'off';
+delete process.env.RAPIDAPI_KEY; // never call the real train API from tests
 globalThis.fetch = (async () => { throw new Error('offline in tests'); }) as any;
 
 const { handler } = await import('./handlers/api');
