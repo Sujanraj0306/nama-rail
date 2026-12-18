@@ -74,8 +74,26 @@ export interface Scenario {
     arrivalWithinMin?: number;
     /** at least one phone arrival alert came from the GPS ETA while offline */
     arrivalFromGps?: boolean;
+    /** the first connection is impossible (different cities): flagged, red, plain reason, finite numbers */
+    impossible?: boolean;
   };
 }
+
+/** Stations used by the scenarios outside the north (coordinates from packages/engine/data/stations.json). */
+const st = (code: string, name: string, lat: number, lon: number) => (arrMin?: number, depMin?: number): Stop =>
+  ({ code, name, lat, lon, arr: arrMin === undefined ? undefined : T0 + arrMin * M, dep: depMin === undefined ? undefined : T0 + depMin * M });
+const S = {
+  MDU: st('MDU', 'Madurai Jn', 9.9199, 78.1103), DG: st('DG', 'Dindigul Jn', 10.3538, 77.9855), TPJ: st('TPJ', 'Tiruchirappalli Jn', 10.7941, 78.6854),
+  VM: st('VM', 'Villupuram Jn', 11.943, 79.5001), CGL: st('CGL', 'Chengalpattu', 12.6929, 79.9815), TBM: st('TBM', 'Tambaram', 12.926, 80.1192),
+  MAS: st('MAS', 'MGR Chennai Central', 13.0848, 80.2749), MS: st('MS', 'Chennai Egmore', 13.0777, 80.2602), KPD: st('KPD', 'Katpadi Jn', 12.9727, 79.1353),
+  JTJ: st('JTJ', 'Jolarpettai', 12.5609, 78.5778), SBC: st('SBC', 'KSR Bengaluru', 12.9776, 77.5681), MYS: st('MYS', 'Mysuru Jn', 12.3189, 76.646),
+  CSMT: st('CSMT', 'Mumbai CSMT', 18.9445, 72.8369), PNVL: st('PNVL', 'Panvel', 18.9909, 73.1218), ROHA: st('ROHA', 'Roha', 18.4465, 73.1236),
+  RN: st('RN', 'Ratnagiri', 17.0028, 73.3569), KUDL: st('KUDL', 'Kudal', 16.0177, 73.6781), THVM: st('THVM', 'Thivim', 15.6296, 73.8761),
+  KRMI: st('KRMI', 'Karmali', 15.4902, 73.9247), MAO: st('MAO', 'Madgaon Jn', 15.2679, 73.9707),
+  GHY: st('GHY', 'Guwahati', 26.1826, 91.7519), NBQ: st('NBQ', 'New Bongaigaon', 26.4758, 90.5368), NOQ: st('NOQ', 'New Alipurduar', 26.4857, 89.5414),
+  NJP: st('NJP', 'New Jalpaiguri', 26.683, 88.4434), KIR: st('KIR', 'Katihar Jn', 25.5489, 87.5664), MLDT: st('MLDT', 'Malda Town', 25.0157, 88.1303),
+  BWN: st('BWN', 'Barddhaman Jn', 23.2497, 87.8703), HWH: st('HWH', 'Howrah Jn', 22.5841, 88.341),
+};
 
 const constant = (d: number) => () => d;
 
@@ -132,7 +150,72 @@ export const SCENARIOS: Scenario[] = [
     feed: [...feed('11111', 0, 450, constant(0), 5), ...feed('22222', 400, 1060, constant(0), 5)], startMin: 443, endMin: 1070,
     expect: { arrivals: ['LKO:10', 'DBG:20', 'DBG:10'], arrivalWithinMin: 1 },
   },
+  // ---- All India: routes outside the north (stations and coordinates from the bundled station list; sample trains)
+  {
+    id: 20, name: 'South: Madurai -> Chennai Central -> Bengaluru, fog after Villupuram, change at Chennai missed', trip: southTrip(),
+    feed: [...feed('41001', 0, 700, southFog, 5), ...feed('41002', 560, 700, constant(0))], endMin: 700,
+    expect: { alerts: ['amber', 'orange', 'red'], final: 'red', finalTransfer: 30, decideByBeforeArr: true },
+  },
+  {
+    id: 21, name: 'West: Mumbai CSMT -> Madgaon (Konkan) on time, arrival alerts at Madgaon', trip: { id: 'konkan', legs: [konkanLeg()] },
+    feed: feed('42001', 0, 700, constant(0), 5), endMin: 700,
+    expect: { alerts: [], final: 'green', arrivals: ['MAO:20', 'MAO:10'], arrivalWithinMin: 1 },
+  },
+  {
+    id: 22, name: 'North-east: Guwahati -> New Jalpaiguri -> Howrah, tight 50 min change, train 2 also late eases it', trip: northEastTrip(),
+    feed: [...feed('43001', 0, 480, (m) => (m < 300 ? 0 : 10)), ...feed('43002', 360, 540, (m) => (m < 420 ? 0 : 15))], endMin: 480,
+    expect: { alerts: ['amber', 'orange', 'amber'], final: 'amber', finalTransfer: 30 },
+  },
+  {
+    id: 23, name: 'Chennai Egmore -> Chennai Central: change across town needs 75 min, train 1 runs 40 min late', trip: chennaiCrossTown(),
+    feed: feed('44001', 0, 450, constant(40)), endMin: 450,
+    expect: { alerts: ['amber'], final: 'amber', finalTransfer: 75 },
+  },
+  {
+    id: 24, name: 'Tickets that do not connect: Chennai Egmore, then a train from KSR Bengaluru', trip: { id: 'apart', legs: [chennaiCrossTown().legs[0], { ...chennaiCrossTown().legs[1], from: 'SBC', to: 'MYS', stops: [S.SBC(615), S.MYS(760)] }] },
+    feed: feed('44001', 0, 450, constant(0)), endMin: 450,
+    expect: { alerts: ['red'], final: 'red', impossible: true },
+  },
 ];
+
+/** Madurai 22:45 -> Chennai Central 07:55 (2 h to change, big station: 30 min), then Chennai Central 09:55 -> KSR Bengaluru. */
+function southTrip(): Trip {
+  const a: Leg = { id: 'a', trainNo: '41001', trainName: 'Sample Express (Madurai -> Chennai)', from: 'MDU', to: 'MAS', schedDep: T0 + 15 * M, schedArr: T0 + 565 * M,
+    stops: [S.MDU(undefined, 15), S.DG(90, 92), S.TPJ(180, 185), S.VM(345, 347), S.CGL(450, 452), S.TBM(480, 482), S.MAS(565)] };
+  const b: Leg = { id: 'b', trainNo: '41002', trainName: 'Sample Shatabdi (Chennai -> Bengaluru)', from: 'MAS', to: 'SBC', schedDep: T0 + 685 * M, schedArr: T0 + 960 * M,
+    stops: [S.MAS(undefined, 685), S.KPD(775, 777), S.JTJ(850, 852), S.SBC(960)] };
+  return { id: 'south', legs: [a, b] };
+}
+/** On time to Villupuram, then fog: 150 min late by Chennai. */
+function southFog(min: number): number {
+  if (min < 345) return 0;
+  if (min < 555) return Math.round(((min - 345) / 210) * 150);
+  return 150 + Math.round((min - 555) * 0.1);
+}
+
+/** Mumbai CSMT 23:02 -> Madgaon 09:42 along the Konkan line. */
+function konkanLeg(): Leg {
+  return { id: 'k', trainNo: '42001', trainName: 'Sample Konkan Express', from: 'CSMT', to: 'MAO', schedDep: T0 + 32 * M, schedArr: T0 + 672 * M,
+    stops: [S.CSMT(undefined, 32), S.PNVL(95, 100), S.ROHA(185, 187), S.RN(400, 405), S.KUDL(540, 542), S.THVM(600, 602), S.KRMI(630, 632), S.MAO(672)] };
+}
+
+/** Guwahati 22:30 -> New Jalpaiguri 06:30, then New Jalpaiguri 07:20 -> Howrah: 50 min to change at a big station (30 min). */
+function northEastTrip(): Trip {
+  const a: Leg = { id: 'a', trainNo: '43001', trainName: 'Sample Express (Guwahati -> NJP)', from: 'GHY', to: 'NJP', schedDep: T0, schedArr: T0 + 480 * M,
+    stops: [S.GHY(undefined, 0), S.NBQ(150, 155), S.NOQ(300, 305), S.NJP(480)] };
+  const b: Leg = { id: 'b', trainNo: '43002', trainName: 'Sample Mail (NJP -> Howrah)', from: 'NJP', to: 'HWH', schedDep: T0 + 530 * M, schedArr: T0 + 1130 * M,
+    stops: [S.NJP(undefined, 530), S.KIR(700, 710), S.MLDT(780, 790), S.BWN(1040, 1045), S.HWH(1130)] };
+  return { id: 'ne', legs: [a, b] };
+}
+
+/** Madurai 22:30 -> Chennai Egmore 06:00, then Chennai Central 08:45 -> KSR Bengaluru: 165 min, 75 of them to cross town. */
+function chennaiCrossTown(): Trip {
+  const a: Leg = { id: 'a', trainNo: '44001', trainName: 'Sample Express (Madurai -> Chennai Egmore)', from: 'MDU', to: 'MS', schedDep: T0, schedArr: T0 + 450 * M,
+    stops: [S.MDU(undefined, 0), S.TPJ(150, 155), S.VM(300, 302), S.TBM(410, 412), S.MS(450)] };
+  const b: Leg = { id: 'b', trainNo: '44002', trainName: 'Sample Express (Chennai Central -> Bengaluru)', from: 'MAS', to: 'SBC', schedDep: T0 + 615 * M, schedArr: T0 + 900 * M,
+    stops: [S.MAS(undefined, 615), S.KPD(705, 707), S.SBC(900)] };
+  return { id: 'chennai', legs: [a, b] };
+}
 
 /** About 60 min late by Kanpur, then the feed flips between 57 and 63 every reading. */
 function jitteryFog(min: number): number {

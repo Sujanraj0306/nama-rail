@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, ArrivalState, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
+import { Alert, aggregate, ArrivalState, cityOf, cityRelation, currentCode, defaultTransfer, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
 import { ACTIVE, del, get, put, query, ttl } from './db';
 import { DEMO_SPEED, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
@@ -130,7 +130,7 @@ async function legsFromTrains(trains: unknown): Promise<TripLeg[]> {
   const today = istDate(Date.now());
   const inputs = (trains as Partial<TrainInput>[]).map((x) => {
     const trainNo = String(x?.trainNo ?? '').trim(), date = String(x?.date ?? '').trim();
-    const from = String(x?.from ?? '').trim().toUpperCase(), to = String(x?.to ?? '').trim().toUpperCase();
+    const from = currentCode(String(x?.from ?? '')), to = currentCode(String(x?.to ?? '')); // old codes (CSTM) work too
     if (!/^\d{4,5}$/.test(trainNo)) throw new UserError('Train number must be 5 digits, like 12554.');
     if (!validYmd(date)) throw new UserError('Date must look like 2026-12-24.');
     if (date < addDays(today, -2) || date > addDays(today, 120)) throw new UserError('Pick a date from 2 days ago up to 120 days ahead.');
@@ -164,16 +164,19 @@ async function pnrsFromPicture(image: unknown): Promise<string[]> {
   return list;
 }
 
+const stationName = (code: string) => station(code)?.name ?? code;
+
 export function sortAndCheck(legs: Leg[]): { legs: Leg[]; warnings: string[] } {
   const sorted = [...legs].sort((a, b) => a.schedDep - b.schedDep);
   const warnings: string[] = [];
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i], b = sorted[i + 1];
-    if (a.to !== b.from) {
-      const sa = station(a.to), sb = station(b.from);
-      const far = sa && sb ? Math.hypot(sa.lat - sb.lat, sa.lon - sb.lon) > 0.3 : true;
-      warnings.push(far ? `Train ${a.trainNo} ends at ${a.to} but train ${b.trainNo} starts at ${b.from}. Check the order.` : `You change stations in the same city (${a.to} → ${b.from}). We allow extra time to cross town.`);
-    }
+    const rel = cityRelation(a.to, b.from, station);
+    if (rel === 'same-station') continue;
+    const at = stationName(a.to), next = stationName(b.from);
+    if (rel === 'same-city') warnings.push(`You change stations in ${cityOf(a.to)?.name ?? 'the same city'} (${at} → ${next}). We allow ${defaultTransfer(a.to, b.from, station)} min to cross town.`);
+    else if (rel === 'different') warnings.push(`Train ${a.trainNo} ends at ${at} but train ${b.trainNo} starts at ${next}: different cities. This change is not possible; check the tickets.`);
+    else warnings.push(`Train ${a.trainNo} ends at ${a.to} but train ${b.trainNo} starts at ${b.from}. Check the order.`);
   }
   return { legs: sorted, warnings };
 }
@@ -349,7 +352,8 @@ export async function evaluate(t: TripMeta, realNow = Date.now()) {
     const agg = aggregate(l.stops, pts.map((p) => p.pt), now);
     if (agg) obs.push({ trainNo: l.trainNo, at: now, delayMin: crowdDelay(l, agg.progressKm, now), source: 'crowd' });
   }
-  return { now, obs, ...tick(trip, obs, now, t.state) };
+  // station positions and names for the change rules (same city, or impossible between two cities)
+  return { now, obs, ...tick(trip, obs, now, t.state, { coords: station, stationName: (c) => station(c)?.name }) };
 }
 
 function crowdDelay(l: Leg, progressKm: number, now: number): number {

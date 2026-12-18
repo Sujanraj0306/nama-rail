@@ -49,8 +49,12 @@ export interface Observation {
 }
 
 export interface Options {
-  /** minutes needed to change trains at a station */
-  transferMin?: (station: string, nextFrom: string) => number;
+  /** minutes needed to change trains at a station; null = the change is impossible (different cities) */
+  transferMin?: (station: string, nextFrom: string) => number | null;
+  /** station positions for the same-city test (default: the legs' own stop lists) */
+  coords?: (code: string) => { lat: number; lon: number } | undefined;
+  /** station names for reasons (default: the legs' own stop lists, then the code) */
+  stationName?: (code: string) => string | undefined;
   staleAfterMin?: number; // default 45
   maxGrowthPerHour?: number; // cap on delay growth projection, default 45 min/h
 }
@@ -71,4 +75,6 @@ export interface ConnectionResult {
   dependsOnPlanB: boolean;
   /** level used for alerts (excludes the uncertainty bump) */
   alertLevel: Level;
+  /** train 1 ends in a different city from where train 2 starts: this change cannot be made (level red) */
+  impossible?: boolean;
 }
