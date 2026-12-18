@@ -146,7 +146,7 @@ async function legsFromTrains(trains: unknown): Promise<TripLeg[]> {
     if (!got) { got = sliceTrip(oldSchedule(trainNo, date), from, to, date); source = 'timetable2016'; }
     if (!got) throw new UserError(`Could not find train ${trainNo} going from ${from} to ${to}. Check the train number and stations.`);
     const { stops, runDate } = got;
-    const name = typeof trainName === 'string' && trainName.trim() ? trainName.trim().slice(0, 80) : oldTrainName(trainNo);
+    const name = typeof trainName === 'string' && trainName.trim() ? trainName.trim().slice(0, 80) : (live?.trainName ?? oldTrainName(trainNo));
     const leg: TripLeg = { id: `L${n + 1}`, trainNo, trainName: name, from, to, schedDep: stops[0].dep!, schedArr: stops[stops.length - 1].arr!, stops, runDate, scheduleSource: source };
     if (cls) leg.cls = cls;
     return leg;

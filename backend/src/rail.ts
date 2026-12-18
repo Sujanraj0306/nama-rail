@@ -28,7 +28,7 @@ export interface TrainOption {
   dep: number; arr: number; durationMin?: number; classes: string[]; runsOnDate?: boolean;
   fares?: Record<string, number>; seats?: Record<string, string>;
 }
-export interface Schedule { stops: Stop[]; source: 'railkit'; runDate: string }
+export interface Schedule { stops: Stop[]; source: 'railkit'; runDate: string; trainName?: string }
 
 /** "24-12-2026" or "2026-12-24" + "22:30" in IST -> epoch ms */
 export function istToEpoch(date: string, time: string): number {
@@ -124,7 +124,8 @@ export function parseSchedule(d: any, dateYmd: string, at?: string): Schedule | 
     if (!code || lat === undefined || lon === undefined) continue;
     stops.push({ code, name: s?.name ?? String(r?.stnName ?? code), lat, lon, arr: arr === undefined ? undefined : start + arr * M, dep: dep === undefined ? undefined : start + dep * M });
   }
-  return stops.length >= 2 ? { stops, source: 'railkit', runDate: istYmd(start) } : null;
+  const trainName = String(d?.trainInfo?.train_name ?? '').trim() || undefined;
+  return stops.length >= 2 ? { stops, source: 'railkit', runDate: istYmd(start), ...(trainName ? { trainName } : {}) } : null;
 }
 
 export async function schedule(trainNo: string, dateYmd: string, at?: string): Promise<Schedule | null> {

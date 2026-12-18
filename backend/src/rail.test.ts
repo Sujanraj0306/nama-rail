@@ -49,6 +49,7 @@ describe('timetable (real getTrainInfo 12554)', () => {
     const s = parseSchedule(data, '2026-12-17')!;
     expect(s.source).toBe('railkit');
     expect(s.runDate).toBe('2026-12-17');
+    expect(s.trainName).toBe('VAISHALI EXP');
     expect(s.stops.map((x) => x.code)).toEqual(['NDLS', 'GZB', 'ALJN', 'TDL']);
     expect(s.stops[0]).toMatchObject({ name: 'NEW DELHI', arr: undefined, dep: IST('2026-12-17T20:40:00') });
     expect(s.stops[1]).toMatchObject({ arr: IST('2026-12-17T21:23:00'), dep: IST('2026-12-17T21:25:00') });

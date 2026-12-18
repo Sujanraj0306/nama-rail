@@ -31,7 +31,7 @@ const D = istDate(Date.now() + 3 * 86_400_000), D1 = addDays(D, 1), D9 = addDays
 const stop = (code: string, name: string, lat: number, lon: number, date: string, arr?: string, dep?: string) =>
   ({ code, name, lat, lon, arr: arr ? istToEpoch(date, arr) : undefined, dep: dep ? istToEpoch(date, dep) : undefined });
 /** Live schedule of the Vaishali Express, anchored on the start date. */
-const vaishali = (date: string) => ({ source: 'railkit' as const, runDate: date, stops: [
+const vaishali = (date: string) => ({ source: 'railkit' as const, runDate: date, trainName: 'VAISHALI EXP', stops: [
   stop('NDLS', 'New Delhi', 28.64, 77.22, date, undefined, '19:50'),
   stop('LJN', 'Lucknow Jn', 26.83, 80.92, addDays(date, 1), '03:45', '04:05'),
   stop('DBG', 'Darbhanga', 26.16, 85.91, addDays(date, 1), '14:00', undefined),
@@ -57,6 +57,7 @@ describe('trips from trains (no PNR)', () => {
     expect(v.legs.map((l: any) => [l.id, l.trainNo, l.from, l.to, l.scheduleSource])).toEqual([['L1', '12554', 'NDLS', 'LJN', 'railkit'], ['L2', '15211', 'LJN', 'DBG', 'timetable2016']]);
     expect(v.legs[0].schedDep).toBe(istToEpoch(D, '19:50'));
     expect(v.legs[0].schedArr).toBe(istToEpoch(D1, '03:45'));
+    expect(v.legs[0].trainName).toBe('VAISHALI EXP'); // the current timetable's name when the client sends none
     expect(v.legs[1].trainName).toBe('Jan Nayak Express');
     expect(v.legs[1].schedDep).toBe(istToEpoch(D1, '10:00'));
     expect(v.legs[1].stops.map((s: any) => s.code)).toEqual(['LJN', 'GKP', 'DBG']);
