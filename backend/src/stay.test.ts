@@ -11,7 +11,7 @@ import { queueHotels, stayFor } from './stay';
 import { NEARBY_URL } from './places';
 import { station } from './rail';
 
-const KEY = 'test-key-AIzaSyNeverShown456';
+const KEY = 'fake-places-key-never-shown-2';
 const NIGHT = Date.UTC(2026, 11, 18, 15, 0); // 20:30 IST, 18 Dec 2026
 const place = (id: string, name: string, lat: number, lon: number, extra: Record<string, unknown> = {}) =>
   ({ id, displayName: { text: name }, location: { latitude: lat, longitude: lon }, ...extra });

@@ -5,7 +5,7 @@ import { store } from './testing/memdb';
 import { LIVE_BUDGET_MS, LIVE_FIELDS, NEARBY_URL, placesNow, prefetchPlaceIds, TEXT_URL, toHits } from './places';
 
 // Made-up places in the documented Places API (New) response shape (no key in CI, so no recorded responses).
-const KEY = 'test-key-AIzaSyDoNotLeak123';
+const KEY = 'fake-places-key-never-logged-1';
 const MAS = { code: 'MAS', name: 'CHENNAI CENTRAL', lat: 13.0848, lon: 80.2749 };
 const place = (id: string, name: string, lat: number, lon: number, extra: Record<string, unknown> = {}) =>
   ({ id, displayName: { text: name, languageCode: 'en' }, location: { latitude: lat, longitude: lon }, ...extra });
