@@ -57,7 +57,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   }, [fix, share, view, offline]);
 
   if (err && !view) return (
-    <main><p className="error">{err}</p>
+    <main><p className="error">{/not found/i.test(err) ? t.notFound : err}</p>
       <button className="secondary" onClick={() => { if (/not found/i.test(err)) forgetTrip(token); navigate('/'); }}><Icon name="back" size={16} />{lang === 'hi' ? 'होम' : 'Home'}</button></main>
   );
   if (!view) return <main><div className="skeleton" /></main>;
@@ -184,7 +184,8 @@ function RiskLines({ conns, legs, token, t, lang, family }: { conns: ConnectionR
             {isOpen && (
               <div className="risk-body">
                 <p>{c.reason}</p>
-                <p className="strong">{lang === 'hi' ? LEVEL_UI[c.level].hiLine : LEVEL_UI[c.level].enLine}</p>
+                {/* 'You will make your connection' only when there is a reading (or a later level) behind it */}
+                {(c.level !== 'green' || legs[c.index]?.delayMin !== undefined) && <p className="strong">{lang === 'hi' ? LEVEL_UI[c.level].hiLine : LEVEL_UI[c.level].enLine}</p>}
                 <div className="metric"><b>{mins(Math.abs(c.marginMin))}</b>{c.marginMin >= 0 ? t.spare : t.short}</div>
                 {!family && conns.length > 1 && c.level !== 'green' && <button className="link" onClick={() => navigate(`/t/${token}/recovery?i=${i}`)}>{t.optionsAt(name)}<Icon name="arrow" size={16} /></button>}
               </div>
@@ -244,7 +245,8 @@ function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: Connection
           <div key={l.id} className="leg">
             <div className="row">
               <div><div className="name">{l.trainName ?? l.trainNo}</div><div className="muted small">{l.trainNo}{l.pnr ? ` · PNR ${l.pnr}` : ''}</div></div>
-              <div className={`delay ${l.cancelled ? 'bad' : (l.delayMin ?? 0) > 15 ? 'late' : 'ok'}`}>{l.cancelled ? 'Cancelled' : l.delayMin === undefined ? '—' : l.delayMin <= 0 ? (lang === 'hi' ? 'समय पर' : 'on time') : '+' + mins(l.delayMin)}</div>
+              {/* no reading is not "on time": a grey pill that says so */}
+              <div className={`delay ${l.cancelled ? 'bad' : l.delayMin === undefined ? 'unknown' : l.delayMin > 15 ? 'late' : 'ok'}`}>{l.cancelled ? t.cancelled : l.delayMin === undefined ? t.noLive : l.delayMin <= 0 ? (lang === 'hi' ? 'समय पर' : 'on time') : '+' + mins(l.delayMin)}</div>
             </div>
             <div className="when"><span>{pretty(l.fromName, l.from)}</span><span>{dayTime(l.schedDep)}</span><span>{pretty(l.toName, l.to)}</span><span>{dayTime(l.schedArr)}</span></div>
             {(l.scheduleSource || l.checkedAt) && (

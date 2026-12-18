@@ -88,7 +88,7 @@ button:active,.btn:active{transform:translateY(1px)}
 .leg .name{font-weight:650;font-size:16px;letter-spacing:-.01em}
 .leg .when{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin-top:8px;font-size:14px;color:var(--ink2)}.leg .when span:nth-child(odd){font-weight:600;color:var(--ink)}
 .delay{font-weight:650;font-size:13px;white-space:nowrap;padding:4px 10px;border-radius:999px}
-.delay.ok{color:#0E7A3C;background:#EAF8EF}.delay.late{color:#9A5200;background:#FFF5E0}.delay.bad{color:#B42318;background:#FEECEC}
+.delay.ok{color:#0E7A3C;background:#EAF8EF}.delay.unknown{color:#475569;background:#F1F5F9}.delay.late{color:#9A5200;background:#FFF5E0}.delay.bad{color:#B42318;background:#FEECEC}
 .chip{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:7px 12px;font-weight:650;font-size:13px;margin-top:12px}
 .record{margin-top:10px;color:var(--ink2)}.dots{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}.dots span{width:10px;height:10px;border-radius:3px}
 .actions{display:flex;flex-direction:column;gap:10px}

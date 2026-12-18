@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { accountTrips, onAccountChange } from './accountBridge';
 import { api, ApiError, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
-import { changeGap, countdown, dur, orderTrips, pretty, TripItem } from './flow';
+import { changeGap, countdown, dur, orderTrips, pretty, TripItem, tripsConnect as connects } from './flow';
 import { dayTime, Dict, Lang, LEVEL_UI } from './i18n';
 import { Icon } from './Icon';
 import { linkTo } from './nav';
@@ -61,7 +61,7 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
   if (!items) return page ? <section className="mytrips"><div className="skeleton short" /></section> : null;
   if (!items.length) return page ? <section className="mytrips"><h2>{t.myTrips}</h2><p className="card slim muted">{t.noTrips}</p></section> : null;
   const { current, past } = orderTrips(items, Date.now());
-  const canJoin = (a: Item, b: Item) => !!a.view && !!b.view && !a.demo && !b.demo && a.view.legs.length + b.view.legs.length <= MAX_LEGS;
+  const canJoin = (a: Item, b: Item) => !!a.view && !!b.view && !a.demo && !b.demo && a.view.legs.length + b.view.legs.length <= MAX_LEGS && connects(a.view, b.view);
   const card = (x: Item) => <TripCard key={x.token} x={x} t={t} lang={lang} busy={busy} onSplit={split} onTrack={track} onRemove={() => { forgetTrip(x.token); load(); }} />;
   return (
     <section className="mytrips" aria-busy={!!busy}>
@@ -112,7 +112,8 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
                   <li className="tl-change">
                     {c && ui ? (
                       <span className="change-chip" style={{ color: ui.ink, background: ui.tint }}><span className="dot" style={{ background: ui.color }} />
-                        {lang === 'hi' ? `${pretty(l.toName, l.to)} पर बदलें` : `Change at ${pretty(l.toName, l.to)}`} · {changeGap(c) >= 0 ? `${dur(changeGap(c), lang)} ${t.changeTime}` : ui[lang]}</span>
+                        {/* the level word always, not only the colour: a red chip must say Missed */}
+                        {lang === 'hi' ? `${pretty(l.toName, l.to)} पर बदलें` : `Change at ${pretty(l.toName, l.to)}`} · <b>{ui[lang]}</b>{changeGap(c) >= 0 ? ` · ${dur(changeGap(c), lang)} ${t.changeTime}` : ''}</span>
                     ) : <span />}
                     {!v.demo && <button className="link small" disabled={!!busy} onClick={() => onSplit(x, v.legs[i + 1].id)}><Icon name="split" size={15} />{t.splitHere}</button>}
                   </li>

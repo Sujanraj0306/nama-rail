@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionResult } from '@nama/engine';
-import { addDays, changeGap, checkedText, countdown, dayDiff, dur, fitWithin, istYmd, orderTrips, pretty, riskLine, rupees, trainsFor } from './flow';
+import { addDays, changeGap, checkedText, countdown, dayDiff, dur, fitWithin, istYmd, orderTrips, pretty, riskLine, rupees, trainsFor, tripsConnect } from './flow';
 import { dict } from './i18n';
 
 const M = 60_000, H = 3_600_000, DAY = 86_400_000;
@@ -29,6 +29,17 @@ describe('countdown', () => {
   });
 });
 
+describe('join with the next trip', () => {
+  const leg = (from: string, to: string, dep: number, arr: number, pts: [string, number, number][]) => ({ from, to, schedDep: dep, schedArr: arr, stops: pts.map(([code, lat, lon]) => ({ code, lat, lon })) });
+  const a = { legs: [leg('LKO', 'SPJ', T0, T0 + 10 * H, [['LKO', 26.83, 80.92], ['SPJ', 25.86, 85.78]])] };
+  it('only when the next trip starts where (or in the same city as) the first ends, after it arrives', () => {
+    expect(tripsConnect(a, { legs: [leg('SPJ', 'DBG', T0 + 11 * H, T0 + 13 * H, [['SPJ', 25.86, 85.78], ['DBG', 26.16, 85.91]])] })).toBe(true);
+    expect(tripsConnect(a, { legs: [leg('NDLS', 'LJN', T0 + 11 * H, T0 + 19 * H, [['NDLS', 28.64, 77.22], ['LJN', 26.86, 80.94]])] })).toBe(false); // 1000 km away
+    expect(tripsConnect(a, { legs: [leg('SPJ', 'DBG', T0 + 9 * H, T0 + 12 * H, [['SPJ', 25.86, 85.78], ['DBG', 26.16, 85.91]])] })).toBe(false); // leaves before a arrives
+    expect(tripsConnect({ legs: [leg('NDLS', 'LKO', T0, T0 + 8 * H, [['NDLS', 28.64, 77.22], ['LKO', 26.83, 80.92]])] }, { legs: [leg('LJN', 'DBG', T0 + 10 * H, T0 + 20 * H, [['LJN', 26.86, 80.94], ['DBG', 26.16, 85.91]])] })).toBe(true); // same city
+  });
+});
+
 describe('risk line per change', () => {
   it('reads like "Change at Lucknow: Tight — 25 min to change, decide by …"', () => {
     const l = riskLine(conn({ decideBy: T0 - 60 * M, marginMin: 25 }), 'Lucknow', 'Tight', hhmm);
@@ -40,10 +51,10 @@ describe('risk line per change', () => {
     expect(l.detail).toBe('you arrive 1 h 10 min after the next train leaves, depends on plan B');
     expect(changeGap(conn({ expectedArr: T0 + 70 * M, expectedDep: T0 }))).toBe(-70);
   });
-  it('says how long the change needs when the time is short', () => {
+  it('says how long the change needs, so the time to change and the time to spare add up', () => {
     // 29 min between the trains, a big junction needs 30: one minute short
     expect(riskLine(conn({ expectedDep: T0 + 29 * M, marginMin: -1, level: 'orange' }), 'Lucknow', 'At risk', hhmm).detail).toBe('29 min to change (about 30 min needed)');
-    expect(riskLine(conn({ expectedDep: T0 + 2 * H, marginMin: 90, level: 'green' }), 'Lucknow', 'On track', hhmm).detail).toBe('2 h to change');
+    expect(riskLine(conn({ expectedDep: T0 + 2 * H, marginMin: 90, level: 'green' }), 'Lucknow', 'On track', hhmm).detail).toBe('2 h to change (about 30 min needed)');
   });
   it('has a Hindi line', () => {
     expect(riskLine(conn({ marginMin: 25 }), 'लखनऊ', 'कम समय', hhmm, 'hi').text).toBe('लखनऊ पर ट्रेन बदलें: कम समय — बदलने के लिए 25 मिनट');

@@ -3,7 +3,7 @@
  * The risk level itself always comes from the engine (arithmetic); these only word it.
  */
 import type { ConnectionResult } from '@nama/engine';
-import { prettyStation } from '@nama/engine';
+import { prettyStation, sameCity } from '@nama/engine';
 import type { Lang } from './i18n';
 
 const M = 60_000, H = 3_600_000, DAY = 86_400_000, IST = 5.5 * H;
@@ -56,7 +56,8 @@ export function riskLine(c: ConnectionResult, stationName: string, levelName: st
   const gap = changeGap(c);
   // the time a change needs here (platform change, or crossing town) is the gap minus the engine's margin
   const need = gap - c.marginMin;
-  const tight = gap >= 0 && c.marginMin < 20 && need > 0 ? (hi ? ` (लगभग ${dur(need, 'hi')} चाहिए)` : ` (about ${dur(need)} needed)`) : '';
+  // always said, so '2 h 48 min to change (about 30 min needed)' matches the '2 h 18 min to spare' below it
+  const tight = gap >= 0 && need > 0 ? (hi ? ` (लगभग ${dur(need, 'hi')} चाहिए)` : ` (about ${dur(need)} needed)`) : '';
   const parts = [gap >= 0 ? (hi ? `बदलने के लिए ${dur(gap, 'hi')}${tight}` : `${dur(gap)} to change${tight}`) : (hi ? `अगली ट्रेन जाने के ${dur(-gap, 'hi')} बाद पहुँचेंगे` : `you arrive ${dur(-gap)} after the next train leaves`)];
   if (c.decideBy) parts.push(hi ? `${time(c.decideBy)} तक फ़ैसला करें` : `decide by ${time(c.decideBy)}`);
   if (c.dependsOnPlanB) parts.push(hi ? 'प्लान B पर निर्भर' : 'depends on plan B');
@@ -82,6 +83,15 @@ export function orderTrips<T extends TripItem>(items: T[], now: number, keepMs =
   const current = items.filter((x) => !done(x)).sort((a, b) => key(a) - key(b));
   const past = items.filter(done).sort((a, b) => (b.lastArr ?? 0) - (a.lastArr ?? 0));
   return { current, past };
+}
+
+type LegLike = { from: string; to: string; schedDep: number; schedArr: number; stops?: { code: string; lat: number; lon: number }[] };
+/** "Join with the next trip" only when trip b can follow trip a: b leaves after a arrives, from the same station or city. */
+export function tripsConnect(a: { legs: LegLike[] }, b: { legs: LegLike[] }): boolean {
+  const x = a.legs[a.legs.length - 1], y = b.legs[0];
+  if (!x || !y || !(y.schedDep > x.schedArr)) return false;
+  const at = (code: string) => [...a.legs, ...b.legs].flatMap((l) => l.stops ?? []).find((s) => s.code === code);
+  return sameCity(x.to, y.from, at);
 }
 
 /** Scale a picture to fit within `max` px on its longer side (never enlarged). */

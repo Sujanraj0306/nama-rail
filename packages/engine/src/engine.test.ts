@@ -30,6 +30,21 @@ describe('connection', () => {
     expect(r.result.level).toBe('green');
     expect(r.alerts).toHaveLength(0);
   });
+  it('no reading yet is not "on time": the reason says the times are from the timetable', () => {
+    const r = tick(trip(), [], T0 - 60 * M, emptyState());
+    expect(r.result.connections[0].reason).toBe('No live report for train 11111 yet; times are from the timetable.');
+    expect(tick(trip(), [ob('11111', 10, 0)], T0 + 10 * M, emptyState()).result.connections[0].reason).toBe('Train 11111 is on time.');
+  });
+  it('trains that end and start far apart do not connect: red, whatever the times', () => {
+    const t = trip();
+    t.legs[0].stops = [{ code: 'LKO', name: 'Lucknow', lat: 26.83, lon: 80.92 }];
+    t.legs[1] = { ...t.legs[1], from: 'NDLS', stops: [{ code: 'NDLS', name: 'New Delhi', lat: 28.64, lon: 77.22 }] };
+    const c = tick(t, [ob('11111', 10, 0)], T0 + 10 * M, emptyState()).result.connections[0];
+    expect(c.level).toBe('red');
+    expect(c.reason).toMatch(/do not connect/);
+    t.legs[1] = { ...t.legs[1], from: 'LJN', stops: [{ code: 'LJN', name: 'Lucknow Jn', lat: 26.86, lon: 80.94 }] }; // same city: the cross-town time applies
+    expect(tick(t, [ob('11111', 10, 0)], T0 + 10 * M, emptyState()).result.connections[0].level).toBe('green');
+  });
   it('late second train eases the level', () => {
     const o = [ob('11111', 300, 110), ob('22222', 300, 0)];
     expect(tick(trip(), o, T0 + 300 * M, emptyState()).result.level).toBe('orange');

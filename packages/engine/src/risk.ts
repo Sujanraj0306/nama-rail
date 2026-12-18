@@ -84,21 +84,29 @@ export function evaluateConnection(trip: Trip, i: number, obs: Observation[], no
   const running = now >= a.schedDep && !oa?.arrivedAt && now <= expectedArr + 30 * MIN;
   const uncertain = running && (dataAge > stale || oa?.source === 'estimate');
 
-  if (cancelled) {
+  // Two different stations far apart (more than ~30 km, from the legs' own stop lists): no transfer time makes this work.
+  const pa = a.stops?.find((s) => s.code === a.to), pb = b.stops?.find((s) => s.code === b.from);
+  const apart = a.to !== b.from && !!pa && !!pb && Math.hypot(pa.lat - pb.lat, pa.lon - pb.lon) > 0.3;
+
+  if (apart) {
+    level = 'red';
+    reason = `Train ${a.trainNo} ends at ${a.to} but train ${b.trainNo} starts at ${b.from}: these trains do not connect.`;
+  } else if (cancelled) {
     level = 'red';
     reason = `${a.cancelled || oa?.cancelled ? `Train ${a.trainNo}` : `Train ${b.trainNo}`} is cancelled.`;
   } else if (ob?.departedAt && (!oa?.arrivedAt || ob.departedAt < oa.arrivedAt + transfer * MIN)) {
     level = 'red';
     reason = `Train ${b.trainNo} has left ${b.from}.`;
   } else {
-    reason = `Train ${a.trainNo} is ${fmtDelay(Math.max(0, oa?.delayMin ?? 0))}`;
+    // no reading yet is not "on time": say where the times come from
+    reason = oa ? `Train ${a.trainNo} is ${fmtDelay(Math.max(0, oa.delayMin))}` : `No live report for train ${a.trainNo} yet; times are from the timetable`;
     if (projected > (oa?.delayMin ?? 0) + 5) reason += ' and still losing time';
     reason += '.';
     if (nextDelay > 0) reason += ` Train ${b.trainNo} is also ${fmtDelay(nextDelay)}.`;
   }
   const alertLevel: Level = level; // uncertainty alone does not trigger an alert
   if (uncertain && rank(level) < rank('amber')) level = 'amber';
-  if (uncertain) reason += oa?.source === 'estimate' ? ' No live data: estimated from the saved timetable.' : ` Last update ${dataAge === Infinity ? 'not received' : dataAge + ' min ago'}; this is an estimate.`;
+  if (uncertain) reason += oa?.source === 'estimate' ? ' No live data: estimated from the saved timetable.' : !oa ? ' This is an estimate.' : ` Last update ${dataAge} min ago; this is an estimate.`;
 
   // Decide-by: 60 min before the projected arrival, but never in the past.
   const decideBy = rank(level) >= rank('orange') ? Math.max(now, expectedArr - 60 * MIN) : undefined;

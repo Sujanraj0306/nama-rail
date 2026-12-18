@@ -40,6 +40,7 @@ const D = {
     details: 'Details', hideDetails: 'Hide details', optionsAt: (n: string) => `Options at ${n}`, gettingDown: 'Getting down',
     sample: 'sample', removeHere: 'Remove from this phone', notFound: 'This trip is no longer available.', checkTimes: 'Check times',
     noOnward: 'No trains found from the live source. Check IRCTC directly.', noBack: 'No return trains found from the live source.',
+    noLive: 'No live data yet', cancelled: 'Cancelled',
   },
   hi: {
     tagline: 'आपकी पूरी रेल यात्रा, हमारी नज़र में।',
@@ -78,6 +79,7 @@ const D = {
     details: 'विवरण', hideDetails: 'विवरण छिपाएँ', optionsAt: (n: string) => `${n} पर विकल्प`, gettingDown: 'उतरना है',
     sample: 'नमूना', removeHere: 'इस फ़ोन से हटाएँ', notFound: 'यह यात्रा अब उपलब्ध नहीं है।', checkTimes: 'समय जाँच लें',
     noOnward: 'लाइव स्रोत से कोई ट्रेन नहीं मिली। सीधे IRCTC पर देखें।', noBack: 'लाइव स्रोत से वापसी की कोई ट्रेन नहीं मिली।',
+    noLive: 'लाइव जानकारी अभी नहीं', cancelled: 'रद्द',
   },
 };
 export type Dict = typeof D.en;
