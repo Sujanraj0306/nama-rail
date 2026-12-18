@@ -33,11 +33,14 @@ export async function getAppUrl(): Promise<string> {
 }
 
 /**
- * Send an alert once per copy of the trip: the tick and a page read (demo) can evaluate the same stored copy (same ver)
- * at the same moment and raise the same alert. The first to claim it sends; the other skips. A later copy has a new ver.
+ * Send an alert once: the tick and a page read (demo) can evaluate the same stored trip at the same moment and raise the
+ * same alert. Call it after pushing the alert onto t.alerts. The alert is claimed by its transition and how many alerts
+ * with its key the trip has (itself included): the first to claim sends, the other skips. If a save is lost and the
+ * alert comes up again, it has the same count and is not sent twice; the same change happening again later is new.
  */
-export async function notifyOnce(t: { token: string; ver?: number; lang: 'en' | 'hi' }, a: Alert): Promise<string[]> {
-  const claim = await incr(`SENT#${t.token}`, `${t.ver ?? 0}#${a.key}#${a.kind}#${a.from}>${a.to}`, { below: 1, ttl: Math.floor(Date.now() / 1000) + 2 * 86400 });
+export async function notifyOnce(t: { token: string; alerts: Alert[]; lang: 'en' | 'hi' }, a: Alert): Promise<string[]> {
+  const n = t.alerts.filter((x) => x.key === a.key).length;
+  const claim = await incr(`SENT#${t.token}`, `${a.key}#${a.kind}#${a.from}>${a.to}#${n}`, { below: 1, ttl: Math.floor(Date.now() / 1000) + 3 * 86400 });
   return claim === null ? [] : notify(t.token, a, t.lang);
 }
 

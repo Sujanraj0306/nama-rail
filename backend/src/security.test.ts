@@ -150,12 +150,16 @@ describe('writers that overlap', () => {
     const c = (await call('POST', '/trips', { demo: true })).body;
     store.set(`TRIP#${c.token}|WA#919000000005`, { pk: `TRIP#${c.token}`, sk: 'WA#919000000005', phone: '919000000005' });
     store.set('PHONE#919000000005|META', { pk: 'PHONE#919000000005', sk: 'META', token: c.token, waLastInbound: Date.now() });
-    const t = (await load(c.token))!;
     const alert = { key: 'c0', at: 'LKO', from: 'green' as const, to: 'amber' as const, kind: 'worse' as const, reason: 'Train DEMO1 is 40 min late.', time: Date.now() };
+    const copy = async () => { const t = (await load(c.token))!; t.alerts.push(alert); return t; }; // what the tick and a page read each do
     sent.length = 0;
-    await Promise.all([notifyOnce(t, alert), notifyOnce(t, alert)]);
+    const [a, b] = await Promise.all([copy(), copy()]);
+    await Promise.all([notifyOnce(a, alert), notifyOnce(b, alert)]);
     expect(sent.filter((x) => x.to === '919000000005')).toHaveLength(1);
-    await notifyOnce({ ...t, ver: (t.ver ?? 0) + 1 }, alert); // a later copy may raise it again: claimed anew
+    await notifyOnce(await copy(), alert); // the save was lost and it comes up again: not sent twice
+    expect([...store.keys()].filter((k) => k.startsWith(`SENT#${c.token}|`))).toHaveLength(1);
+    const later = await copy(); later.alerts.unshift(alert, alert); // the same change again, later in the trip: new
+    await notifyOnce(later, alert);
     expect([...store.keys()].filter((k) => k.startsWith(`SENT#${c.token}|`))).toHaveLength(2);
   });
 });
