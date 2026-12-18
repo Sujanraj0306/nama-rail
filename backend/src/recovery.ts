@@ -78,9 +78,11 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
   const days = [istYmd(c.expectedArr), istYmd(c.expectedArr + DAY)];
   const search = (to: string) => (to === c.at ? Promise.resolve([]) : Promise.all(days.map((d) => trainsBetweenResult(c.at, to, d))));
   const [on, bk] = await Promise.all([search(finalTo), search(home)]);
-  // 20 min to change platforms; a same-city station (e.g. GTNR for LKO) needs the cross-town allowance
+  // 20 min to change platforms; a same-city station (e.g. GTNR for LKO) needs the cross-town allowance; a train from
+  // another city (the live search also lists nearby towns) is not an option from here
+  const gap = (o: TrainOption) => (o.from === c.at ? 20 : defaultTransfer(c.at, o.from, station));
   const usable = (rs: Awaited<ReturnType<typeof trainsBetweenResult>>[]) => rs.flatMap((r) => r.list)
-    .filter((o) => o.runsOnDate && o.dep > c.expectedArr + (o.from === c.at ? 20 : defaultTransfer(c.at, o.from)) * M)
+    .filter((o) => { const g = gap(o); return o.runsOnDate && g !== null && o.dep > c.expectedArr + g * M; })
     .sort((a, b) => a.dep - b.dep);
   const cls = legs[c.index + 1]?.cls ?? legs[c.index]?.cls;
   const classes = cls ? [cls] : ['SL', '3A'];

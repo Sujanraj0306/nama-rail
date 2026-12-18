@@ -90,8 +90,8 @@ export function pairRoutes(first: Option[], second: Option[]): Route[] {
   for (const a of first.filter(usable)) for (const b of second.filter(usable)) {
     if (a.trainNo === b.trainNo || !sameCity(a.to, b.from, station)) continue;
     const changeMin = Math.round((b.dep - a.arr) / M);
-    const transferMin = defaultTransfer(a.to, b.from);
-    if (changeMin < transferMin || changeMin > MAX_CHANGE_MIN) continue;
+    const transferMin = defaultTransfer(a.to, b.from, station);
+    if (transferMin === null || changeMin < transferMin || changeMin > MAX_CHANGE_MIN) continue;
     out.push({ legs: [a, b], changeAt: a.to, changeName: a.toName, changeMin, transferMin, level: levelForMargin(changeMin - transferMin) });
   }
   return out;
