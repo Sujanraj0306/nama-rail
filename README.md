@@ -63,3 +63,6 @@ python3 e2e/flow.py   # 11-step UI test (Playwright for Python)
 ## Credits
 
 OpenStreetMap contributors, OpenFreeMap, MapLibre, datameet/railways (CC0), Workbox, web-push. AI tools used: Claude (product design, code, tests).
+
+Old timetable: `backend/data/timetable2016.json` is built by `scripts/build-timetable.mjs` from the datameet/railways
+schedules (CC0, 2016). It is only used to suggest change stations and as a last-resort schedule, labelled "Old timetable (2016), check times".
