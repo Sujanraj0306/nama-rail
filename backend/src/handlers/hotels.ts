@@ -4,7 +4,7 @@
  * tick only read the cache and queue stations (recovery.ts: hotelsCached, queueHotels).
  */
 import { del, put, query } from '../db';
-import { station } from '../rail';
+import { stationAsync } from '../rail';
 import { distM, RawHotel } from '../recovery';
 
 export const MIRRORS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
@@ -42,7 +42,7 @@ const RUN_MS = 100_000; // under the 120 s timeout, and short enough that runs 2
 export async function fetchQueuedHotels(deadline: number) {
   for (const row of await query<{ sk: string }>('HOTELQ')) {
     if (Date.now() > deadline) return;
-    const s = station(row.sk);
+    const s = await stationAsync(row.sk);
     let list: RawHotel[] | undefined;
     // Photon first; when it finds nothing nearby (or fails), ask Overpass, which has the complete map.
     const fromPhoton = s ? await photon(row.sk, s, deadline - Date.now()) : undefined;

@@ -6,7 +6,7 @@
 import stations from '../../packages/engine/data/stations.json';
 import { defaultTransfer, Level, levelForMargin, rank, sameCity } from '@nama/engine';
 import { UserError } from './errors';
-import { availability, fare, station, TrainOption, trainsBetween, within } from './rail';
+import { availability, fare, station, stationAsync, stationsByNameLive, TrainOption, trainsBetween, within } from './rail';
 import { changeCandidates, oldTrainsBetween, trainsAt } from './timetable';
 
 const M = 60_000, DAY = 86_400_000, IST = 5.5 * 3_600_000;
@@ -124,6 +124,8 @@ async function price(o: Option, cls: string, pax: number) {
 }
 
 export async function search(raw: Record<string, string | undefined>, now = Date.now()): Promise<SearchResult> {
+  // Stations newer than the bundled list (anywhere in India) are looked up once so parseSearch knows them.
+  await Promise.all([raw.from, raw.to].map((c) => stationAsync(String(c ?? '')).catch(() => undefined)));
   const q = parseSearch(raw, now);
   const started = Date.now();
   const next = addDays(q.date, 1);
@@ -171,4 +173,13 @@ export function searchStations(q: string, max = 8): { code: string; name: string
   }
   hits.sort((a, b) => a.score - b.score || b.trains - a.trains || a.name.length - b.name.length);
   return hits.slice(0, Math.max(1, Math.min(max, 8))).map(({ code, name }) => ({ code, name }));
+}
+
+/** Picker across all of India: the bundled list first; when it has few matches, RailKit's station search (new stations). */
+export async function searchStationsAll(q: string, max = 8): Promise<{ code: string; name: string }[]> {
+  const local = searchStations(q, max);
+  if (local.length >= 3) return local;
+  const live = await stationsByNameLive(String(q ?? '').slice(0, 40)).catch(() => []);
+  const seen = new Set(local.map((s) => s.code));
+  return [...local, ...live.filter((s) => !seen.has(s.code) && seen.add(s.code))].slice(0, max);
 }

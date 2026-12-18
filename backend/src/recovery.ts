@@ -1,5 +1,5 @@
 import { ConnectionResult, defaultTransfer, Trip } from '@nama/engine';
-import { availability, fare, istYmd, station, TrainOption, trainsBetweenResult, TripLeg, within } from './rail';
+import { availability, fare, istYmd, station, stationAsync, TrainOption, trainsBetweenResult, TripLeg, within } from './rail';
 import { summarise } from './llm';
 import { get, put } from './db';
 
@@ -30,7 +30,7 @@ export type RawHotel = { name: string; lat: number; lon: number; kind: string; d
  */
 export async function hotelsCached(code: string, night: number): Promise<Hotel[] | undefined> {
   const ck = await get<{ hotels: RawHotel[] }>(`HOTELS#${code}`, 'LIST');
-  const s = station(code);
+  const s = await stationAsync(code);
   if (!ck || !s) return s ? undefined : [];
   const ci = istYmd(night), co = istYmd(night + DAY);
   return ck.hotels.map((h) => {
@@ -41,7 +41,7 @@ export async function hotelsCached(code: string, night: number): Promise<Hotel[]
 
 /** Ask the hotels function to look up hotels for this station, unless we already have them. */
 export async function queueHotels(code: string) {
-  if (!station(code) || (await get(`HOTELS#${code}`, 'LIST'))) return;
+  if (!(await stationAsync(code)) || (await get(`HOTELS#${code}`, 'LIST'))) return;
   await put({ pk: 'HOTELQ', sk: code, ttl: Math.floor(Date.now() / 1000) + 86400 });
 }
 
@@ -97,7 +97,7 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
 
 export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean): Promise<Recovery> {
   const legs = trip.legs as TripLeg[];
-  const st = station(c.at);
+  const st = await stationAsync(c.at);
   const day = c.expectedArr;
   const live = sample
     ? { onward: sampleTrains(c.at, legs[legs.length - 1].to, c.expectedArr), back: sampleTrains(c.at, legs[0].from, c.expectedArr + 2 * 60 * M).slice(0, 2), note: undefined, checkedAt: Date.now() }

@@ -4,7 +4,7 @@ import { get, put, query, ttl } from '../db';
 import { getAppUrl, learnAppUrl, notify, vapid } from '../notify';
 import { buildRecovery, hotelsCached, queueHotels } from '../recovery';
 import { addLegs, createTrip, evaluate, load, mergeTrips, removeLeg, splitTrip, startTracking, TripMeta, UserError, view } from '../trips';
-import { search, searchStations } from '../search';
+import { search, searchStationsAll } from '../search';
 import { parseIncoming, sendText } from '../whatsapp';
 import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
@@ -91,7 +91,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
 
     // trips unit: search, stations, track, split, merge
     if (path === '/search' && method === 'GET') return json(200, await search(e.queryStringParameters ?? {}));
-    if (path === '/stations' && method === 'GET') return json(200, { stations: searchStations(e.queryStringParameters?.q ?? '') });
+    if (path === '/stations' && method === 'GET') return json(200, { stations: await searchStationsAll(e.queryStringParameters?.q ?? '') });
     if (path === '/trips/merge' && method === 'POST') {
       const r = await mergeTrips(body?.tokens);
       // the merged trip shows in "My trips" of its owner and of whoever merged; the merged-away one drops out by itself

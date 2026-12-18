@@ -6,14 +6,62 @@
 import stations from '../../packages/engine/data/stations.json';
 import { Leg, Observation, Stop } from '@nama/engine';
 import { call, RkFail } from './railkit';
+import { get, put } from './db';
 
 const IST = 5.5 * 3_600_000, DAY = 86_400_000, M = 60_000;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-const ALIAS: Record<string, string> = { PRYJ: 'ALD', PRRB: 'ALD' };
-export function station(code: string): { code: string; lat: number; lon: number; name: string } | undefined {
-  const s = (stations as unknown as Record<string, [number, number, string]>)[code] ?? (stations as any)[ALIAS[code]];
-  return s ? { code, lat: s[0], lon: s[1], name: s[2] } : undefined;
+export type StationInfo = { code: string; lat: number; lon: number; name: string };
+/** Stations renamed since the 2016 station list: current code -> [old code (same place), current name]. */
+const RENAMED: Record<string, [string, string]> = {
+  PRYJ: ['ALD', 'PRAYAGRAJ JN'], PRRB: ['ALD', 'PRAYAGRAJ RAMBAGH'], DDU: ['MGS', 'PT DEEN DAYAL UPADHYAYA JN'], CSMT: ['CSTM', 'MUMBAI CSMT'],
+  MMCT: ['BCT', 'MUMBAI CENTRAL'], RKMP: ['HBJ', 'RANI KAMLAPATI'], VGLB: ['JHS', 'VIRANGANA LAKSHMIBAI JHANSI'], AYC: ['FD', 'AYODHYA CANTT'],
+};
+/** Stations learned at run time (RailKit timetables and station lookups), so new stations anywhere in India work too. */
+const learned = new Map<string, StationInfo>();
+const LOCAL = stations as unknown as Record<string, [number, number, string]>;
+
+export function station(code: string): StationInfo | undefined {
+  const s = LOCAL[code];
+  if (s) return { code, lat: s[0], lon: s[1], name: s[2] };
+  const r = RENAMED[code], old = r && LOCAL[r[0]];
+  if (old) return { code, lat: old[0], lon: old[1], name: r[1] };
+  return learned.get(code);
+}
+
+/** Remember a station seen in RailKit data (in memory now, in DynamoDB for the other functions). Never throws. */
+export function rememberStation(s: StationInfo) {
+  if (!/^[A-Z0-9]{1,8}$/.test(s.code) || !Number.isFinite(s.lat) || !Number.isFinite(s.lon) || station(s.code)) return;
+  learned.set(s.code, s);
+  put({ pk: `STATION#${s.code}`, sk: 'META', ...s }).catch(() => {});
+}
+
+const toInfo = (x: any): StationInfo | undefined => {
+  const code = String(x?.code ?? x?.stationCode ?? x?.stnCode ?? '').toUpperCase(), name = String(x?.name ?? x?.stationName ?? x?.stnName ?? '').trim();
+  const lat = num(x?.lat ?? x?.latitude ?? x?.coordinates?.latitude), lon = num(x?.lon ?? x?.lng ?? x?.longitude ?? x?.coordinates?.longitude);
+  return code && name && lat !== undefined && lon !== undefined ? { code, name, lat, lon } : undefined;
+};
+
+/** Any station code in India: the bundled list, renamed codes, stations learned before, then one RailKit lookup (90 days). */
+export async function stationAsync(code: string): Promise<StationInfo | undefined> {
+  code = String(code ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{1,8}$/.test(code)) return undefined;
+  const known = station(code);
+  if (known) return known;
+  const saved = await get<StationInfo>(`STATION#${code}`, 'META').catch(() => undefined);
+  if (saved?.lat !== undefined) { learned.set(code, { code, name: saved.name, lat: saved.lat, lon: saved.lon }); return learned.get(code); }
+  const r = await call('stationByCode', [code], 90 * 86400);
+  const s = r?.ok ? toInfo(r.data?.station ?? r.data) : undefined;
+  if (s && s.code === code) { rememberStation(s); return s; }
+  return undefined;
+}
+
+/** Station names from RailKit for the picker, when the bundled list has few matches (new stations). Cached 30 days. */
+export async function stationsByNameLive(q: string): Promise<{ code: string; name: string }[]> {
+  if (q.trim().length < 3) return [];
+  const r = await call('stationsByName', [q.trim().toLowerCase()], 30 * 86400);
+  const list: any[] = r?.ok ? (r.data?.stations ?? []) : [];
+  return list.map(toInfo).filter((s): s is StationInfo => !!s).map((s) => { rememberStation(s); return { code: s.code, name: s.name }; });
 }
 
 export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
@@ -122,6 +170,7 @@ export function parseSchedule(d: any, dateYmd: string, at?: string): Schedule | 
     const s = station(code);
     const lat = s?.lat ?? num(r?.coordinates?.latitude), lon = s?.lon ?? num(r?.coordinates?.longitude);
     if (!code || lat === undefined || lon === undefined) continue;
+    if (!s) rememberStation({ code, name: String(r?.stnName ?? code), lat, lon });
     stops.push({ code, name: s?.name ?? String(r?.stnName ?? code), lat, lon, arr: arr === undefined ? undefined : start + arr * M, dep: dep === undefined ? undefined : start + dep * M });
   }
   const trainName = String(d?.trainInfo?.train_name ?? '').trim() || undefined;

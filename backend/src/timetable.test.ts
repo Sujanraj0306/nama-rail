@@ -41,18 +41,18 @@ describe('changeCandidates ranking', () => {
       // via Gorakhpur (big junction): one train each way
       '20001': ['A', 'SL', [['LKO', -1, 600], ['GKP', 900, -1]]],
       '20002': ['B', 'SL', [['GKP', -1, 960], ['DBG', 1300, -1]]],
-      // via Basti (not big): two trains each way
-      '20003': ['C', 'SL', [['LKO', -1, 500], ['BST', 700, -1]]],
-      '20004': ['D', 'SL', [['LKO', -1, 520], ['BST', 720, -1]]],
-      '20005': ['E', 'SL', [['BST', -1, 800], ['DBG', 1300, -1]]],
-      '20006': ['F', 'SL', [['BST', -1, 820], ['DBG', 1320, -1]]],
+      // via Khalilabad (not big): two trains each way
+      '20003': ['C', 'SL', [['LKO', -1, 500], ['KLD', 700, -1]]],
+      '20004': ['D', 'SL', [['LKO', -1, 520], ['KLD', 720, -1]]],
+      '20005': ['E', 'SL', [['KLD', -1, 800], ['DBG', 1300, -1]]],
+      '20006': ['F', 'SL', [['KLD', -1, 820], ['DBG', 1320, -1]]],
       // one direct train through Siwan: not a change station
       '20007': ['G', 'SL', [['LKO', -1, 400], ['SV', 900, 905], ['DBG', 1200, -1]]],
       // far detour via Howrah
       '20008': ['H', 'SL', [['LKO', -1, 400], ['HWH', 1500, -1]]],
       '20009': ['I', 'SL', [['HWH', -1, 1600], ['DBG', 2400, -1]]],
     } });
-    expect(changeCandidates('LKO', 'DBG', 5)).toEqual(['GKP', 'BST']);
+    expect(changeCandidates('LKO', 'DBG', 5)).toEqual(['GKP', 'KLD']);
     expect(oldTrainsBetween('LKO', 'DBG', '2026-12-24').map((t) => t.trainNo)).toEqual(['20007']);
     expect(oldTrainsBetween('LKO', 'DBG', '2026-12-24')[0].arr - oldTrainsBetween('LKO', 'DBG', '2026-12-24')[0].dep).toBe(800 * M);
   });

@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { get, put } from './db';
 import { monthlyCap, takeCall } from './budget';
 
-export type RkFn = 'checkPNRStatus' | 'getTrainInfo' | 'trackTrainV2' | 'searchTrainBetweenStations' | 'fareLookup' | 'getAvailability';
+export type RkFn = 'checkPNRStatus' | 'getTrainInfo' | 'trackTrainV2' | 'searchTrainBetweenStations' | 'fareLookup' | 'getAvailability' | 'stationByCode' | 'stationsByName';
 export type RkFail = 'budget' | 'timeout' | 'error' | 'api';
 export type RkResult =
   | { ok: true; data: any; at: number; cached: boolean }

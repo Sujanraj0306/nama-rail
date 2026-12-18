@@ -1,10 +1,12 @@
 import { ConnectionResult, Leg, Level, Observation, Options, Trip, rank, worst } from './types';
 
+import junctions from '../data/junctions.json';
+
 const MIN = 60_000;
 const HOUR = 3_600_000;
 
-/** Large junctions need more time to change platforms. Starting values, tune later. */
-export const BIG_JUNCTIONS = new Set(['NDLS', 'DLI', 'ANVT', 'NZM', 'LKO', 'LJN', 'CNB', 'PRYJ', 'DDU', 'MFP', 'PNBE', 'GKP', 'BSB', 'HWH', 'MGS', 'ALD']);
+/** Busy stations across India (60+ express trains stop there; scripts/build-junctions.mjs) need more time to change platforms. */
+export const BIG_JUNCTIONS = new Set<string>(junctions.codes);
 
 export function defaultTransfer(at: string, nextFrom: string): number {
   if (at !== nextFrom) return 75; // different station in same city: travel across town
