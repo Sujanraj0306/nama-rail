@@ -1,5 +1,5 @@
 name: Feasibility
-on: { workflow_dispatch: {}, push: { paths: [scripts/feasibility.mjs, scripts/railkit-probe.mjs, .github/workflows/feasibility.yml] } }
+on: { workflow_dispatch: {}, push: { paths: [scripts/feasibility.mjs, scripts/railkit-probe.mjs, scripts/search-probe.mjs, .github/workflows/feasibility.yml] } }
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -12,7 +12,11 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-1
-      - run: npm i --no-save --no-package-lock railkit@6 && node scripts/railkit-probe.mjs
+      - run: node scripts/search-probe.mjs
+        env:
+          SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+      - if: false
+        run: npm i --no-save --no-package-lock railkit@6 && node scripts/railkit-probe.mjs
         env:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
       - run: node scripts/feasibility.mjs | tee -a $GITHUB_STEP_SUMMARY
