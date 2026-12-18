@@ -234,6 +234,9 @@ describe('whatsapp bot', () => {
     const [rooms] = await wa('hotel near station');
     expect(textOf(rooms)).toMatch(/^Stay near Lucknow Jn: the station retiring room first \(needs a confirmed or RAC ticket\), then hotels nearby \(the list is loading\)\.\n.+\/recovery$/);
     expect(store.has('HOTELQ|LJN')).toBe(true);
+    store.set('HOTELS#LJN|LIST', { pk: 'HOTELS#LJN', sk: 'LIST', hotels: [{ name: 'Hotel A', lat: 26.83, lon: 80.92, kind: 'hotel', distM: 400, walkMin: 5 }, { name: 'Hotel B', lat: 26.84, lon: 80.93, kind: 'hotel', distM: 1340, walkMin: 17 }] });
+    const [rooms2] = await wa('any rooms?');
+    expect(textOf(rooms2)).toMatch(/then 2 hotels within 1\.4 km\.\n/);
     const [next] = await wa('next trains?');
     expect(textOf(next)).toMatch(/^Live train search is not available right now\..*\n.+\/recovery$/); // no train API key in tests: honest note, never samples
     const [unknown] = await wa('when do I reach Patna?');

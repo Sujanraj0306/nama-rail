@@ -279,7 +279,8 @@ async function answer(c: Ctx, intent: Intent, t: TripMeta, stationQ: string): Pr
       const code = k?.at ?? t.legs[t.legs.length - 1].to;
       const h = await hotelsCached(code, k?.expectedArr ?? now);
       if (!h) await queueHotels(code);
-      const list = h ? (h.length ? `${h.length} hotel${h.length === 1 ? '' : 's'} within 1.2 km` : 'no hotels listed nearby') : 'hotels nearby (the list is loading)';
+      const km = h?.length ? (Math.ceil(Math.max(...h.map((x) => x.distM)) / 100) / 10).toFixed(1) : ''; // from the list itself
+      const list = h ? (h.length ? `${h.length} hotel${h.length === 1 ? '' : 's'} within ${km} km` : 'no hotels listed nearby') : 'hotels nearby (the list is loading)';
       return say(c, `${demo}Stay near ${nm(code)}: the station retiring room first (needs a confirmed or RAC ticket), then ${list}.\n${k ? recoveryLink(c, t) : link}`);
     }
     case 'refund': {
