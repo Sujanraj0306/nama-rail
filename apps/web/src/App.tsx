@@ -10,6 +10,7 @@ import { Login } from './Login';
 import { AccountMenu } from './Menu';
 import { Onboarding } from './Onboarding';
 import { Privacy } from './Privacy';
+import { StationBanner } from './StationBanner';
 import { acct } from './i18n-account';
 
 // ---------- tiny router
@@ -142,6 +143,7 @@ function Live({ token, t, lang, family }: { token: string; t: ReturnType<typeof 
   let conns: ConnectionResult[] = view.connections;
   let level = view.level;
   let now = view.now, progress: number | undefined, runningLegId: string | undefined, srcLabel = '';
+  let arrivals = view.arrivals; // "your station is coming" banner: the server's view, or offline the phone's GPS estimate
   const running = view.legs.find((l) => now >= l.schedDep && now <= l.schedArr + (l.delayMin ?? 0) * 60_000 + 3_600_000);
   runningLegId = running?.id;
   if (offline) {
@@ -150,7 +152,7 @@ function Live({ token, t, lang, family }: { token: string; t: ReturnType<typeof 
     srcLabel = r.source === 'gps' ? t.source.gps : t.source.estimate;
     for (const a of r.alerts) navigator.serviceWorker?.ready.then((reg) => reg.showNotification(`Nama Rail · ${LEVEL_UI[a.to][lang]}`, { body: a.reason, tag: 'nama-local', icon: '/icon-192.png' })).catch(() => {});
     // "your station is coming", from GPS; same tag as the server's push for that station, so never shown twice
-    const ar = localArrivals(view, r, fix, localArr.current); localArr.current = ar.state;
+    const ar = localArrivals(view, r, fix, localArr.current); localArr.current = ar.state; arrivals = ar.arrivals;
     for (const a of ar.alerts) navigator.serviceWorker?.ready.then((reg) => reg.showNotification(`🚉 ${a.name} · ${a.minutes} ${lang === 'hi' ? 'मिनट' : 'min'}`, { body: arrivalText(a, lang), tag: `nama-/t/${token}?arrive=${a.code}`, icon: '/icon-192.png' })).catch(() => {});
   } else if (running) {
     const age = running.dataAt ? Math.round((Date.now() - running.dataAt) / 60000) : undefined;
@@ -168,6 +170,7 @@ function Live({ token, t, lang, family }: { token: string; t: ReturnType<typeof 
       {view.demo && <div className="badge">{t.demoBadge}</div>}
       {family && <div className="badge soft"><Icon name="eye" size={14} />{t.familyTitle}</div>}
       {offline && <div className="banner"><Icon name="wifiOff" size={18} /><span>{t.offline}</span></div>}
+      {!family && <StationBanner token={token} arrivals={arrivals} lang={lang} />}
       {isNew && !family && <AddMore token={token} t={t} onDone={() => { setIsNew(false); history.replaceState({}, '', `/t/${token}`); load(); }} />}
 
       <div className="live-grid">
