@@ -201,7 +201,7 @@ describe('whatsapp bot', () => {
     const token = /\/t\/([A-Za-z0-9]{16})/.exec(done)![1];
     expect((await load(token))!.owner).toBe(PHONE);
     expect(store.has(`TRIP#${token}|WA#${FROM}`)).toBe(true);
-    expect(rail.pnrStatus).toHaveBeenCalledWith(PNR);
+    expect(rail.pnrStatus).toHaveBeenCalledWith(PNR, expect.objectContaining({ timeoutMs: expect.any(Number) }));
     // the wait is over: the next message is a question, not a PNR
     const [after] = await wa('where is my train?');
     expect(textOf(after)).toContain(`/t/${token}`);

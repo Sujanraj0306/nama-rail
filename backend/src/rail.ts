@@ -147,8 +147,9 @@ export function parsePnr(pnr: string, d: any): PnrInfo | null {
   };
 }
 
-export async function pnrStatus(pnr: string): Promise<PnrInfo | null> {
-  const r = await call('checkPNRStatus', [pnr], 600, { trim: trimPnr });
+/** `timeoutMs`: what is left of the request's time (a PNR lookup alone can take 25 s). */
+export async function pnrStatus(pnr: string, opts: { timeoutMs?: number } = {}): Promise<PnrInfo | null> {
+  const r = await call('checkPNRStatus', [pnr], 600, { trim: trimPnr, timeoutMs: opts.timeoutMs });
   return r?.ok ? parsePnr(pnr, r.data) : null;
 }
 

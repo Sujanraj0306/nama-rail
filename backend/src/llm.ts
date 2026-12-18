@@ -7,7 +7,12 @@ import { ConnectionResult, istTime } from '@nama/engine';
 
 const PROVIDER = process.env.LLM_PROVIDER ?? 'anthropic'; // 'anthropic' | 'bedrock' | 'off'
 const MODEL = process.env.LLM_MODEL ?? 'claude-haiku-4-5';
-const BEDROCK_MODEL = process.env.BEDROCK_MODEL ?? 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
+// A cross-region inference profile only works from its own geography: 'us.' from US regions, 'apac.' from Mumbai or
+// Sydney. Without BEDROCK_MODEL (template parameter BedrockModel) the prefix follows the function's region.
+const REGION = process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION ?? '';
+const BEDROCK_MODEL = process.env.BEDROCK_MODEL || `${REGION.startsWith('us-') ? 'us' : REGION.startsWith('eu-') ? 'eu' : 'apac'}.anthropic.claude-haiku-4-5-20251001-v1:0`;
+/** Every model call ends within this (an API request has 29 s in all). */
+const LLM_TIMEOUT_MS = 12_000;
 const cache = new Map<string, string>();
 
 type Block = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
@@ -18,13 +23,13 @@ export async function ask(system: string, user: string | Block[], maxTokens = 20
   try {
     if (PROVIDER === 'bedrock') {
       const c = new BedrockRuntimeClient({});
-      const r = await c.send(new InvokeModelCommand({ modelId: BEDROCK_MODEL, contentType: 'application/json', body: JSON.stringify({ anthropic_version: 'bedrock-2023-05-31', ...body }) }));
+      const r = await c.send(new InvokeModelCommand({ modelId: BEDROCK_MODEL, contentType: 'application/json', body: JSON.stringify({ anthropic_version: 'bedrock-2023-05-31', ...body }) }), { abortSignal: AbortSignal.timeout(LLM_TIMEOUT_MS) });
       const j = JSON.parse(new TextDecoder().decode(r.body));
       return j.content?.[0]?.text ?? null;
     }
     const key = process.env.ANTHROPIC_API_KEY;
     if (!key) return null;
-    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model: MODEL, ...body }), signal: AbortSignal.timeout(12000) });
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model: MODEL, ...body }), signal: AbortSignal.timeout(LLM_TIMEOUT_MS) });
     if (!r.ok) { console.warn('llm', r.status); return null; }
     const j: any = await r.json();
     return j.content?.[0]?.text ?? null;

@@ -95,7 +95,8 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
   return { onward, back, note, checkedAt: ats.length ? Math.min(...ats) : Date.now() };
 }
 
-export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean): Promise<Recovery> {
+/** Plan B for one change. `deadline`: when the answer must be ready (API Gateway gives a request 29 s). */
+export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean, deadline = Date.now() + 26_000): Promise<Recovery> {
   const legs = trip.legs as TripLeg[];
   const st = await stationAsync(c.at);
   const day = c.expectedArr;
@@ -112,6 +113,8 @@ export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boo
     stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: hotels ?? [], hotelsPending: !hotels, night: day, note: 'Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel list from OpenStreetMap; prices on the booking site.' },
     refund: { deadline: c.expectedArr + 3 * 60 * M, linkedNeeded: true, url: 'https://www.irctc.co.in/nget/txn/tdr', steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${legs[c.index + 1].trainNo}`, 'Reason: “Missing the connecting train due to late running of first train”'] },
   };
-  rec.summary = await summarise(c, rec);
+  // the two-sentence plan B only in the time that is left; without it the screen still has every option
+  const left = deadline - Date.now();
+  if (left > 3_000) rec.summary = await within(summarise(c, rec), left - 500);
   return rec;
 }

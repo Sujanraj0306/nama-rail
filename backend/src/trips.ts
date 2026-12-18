@@ -121,7 +121,8 @@ async function legsFromPnrs(list: string[], startIdx: number, started = Date.now
   // in parallel, and the timetable only while time is left: a PNR lookup alone can take 10-25 s.
   // Without a current timetable the 2016 timetable fills in (labelled); without either the leg keeps the ticket's own times.
   return Promise.all(list.map(async (p, i) => {
-    const info = await pnrStatus(p);
+    // the lookup gets what is left of the request's time, at least 5 s (the AI helper may have used some already)
+    const info = await pnrStatus(p, { timeoutMs: Math.max(5_000, started + REQUEST_BUDGET - 2_000 - Date.now()) });
     if (!info) throw new UserError(`Could not look up PNR ${maskPnr(p)} right now. Try again in a minute, or use the demo trip.`, 502);
     const live = await within(schedule(info.trainNo, info.date, info.from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
     // checkedAt stays unset until a live reading arrives (refreshFeed): it is the time of the last live check
