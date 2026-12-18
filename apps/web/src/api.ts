@@ -122,7 +122,8 @@ export const api = {
     return req<SearchResult>('GET', `/search?${new URLSearchParams({ ...rest, pax: String(q.pax), ...(changes ? { changes: '1' } : {}) })}`);
   },
   stations: (q: string) => req<{ stations: Station[] }>('GET', `/stations?q=${encodeURIComponent(q)}`),
-  recovery: (token: string, i?: number) => req<any>('GET', `/trips/${token}/recovery${i !== undefined ? `?i=${i}` : ''}`),
+  /** lang: the plan B text comes in the app's language */
+  recovery: (token: string, i?: number, lang?: string) => req<any>('GET', `/trips/${token}/recovery?${new URLSearchParams({ ...(i !== undefined ? { i: String(i) } : {}), ...(lang ? { lang } : {}) })}`),
   /** `google: false` (polls): the server answers from OpenStreetMap and the cache, never a new Google call */
   hotels: (code: string, night: number, opts: { google?: boolean } = {}) => req<HotelsResponse>('GET', `/hotels/${encodeURIComponent(code)}?night=${night}${opts.google === false ? '&google=0' : ''}`),
   record: (trainNo: string) => req<any>('GET', `/trains/${trainNo}/record`),

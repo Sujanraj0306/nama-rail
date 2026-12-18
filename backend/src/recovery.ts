@@ -1,4 +1,4 @@
-import { ConnectionResult, defaultTransfer, Trip } from '@nama/engine';
+import { ConnectionResult, defaultTransfer, prettyStation, Trip } from '@nama/engine';
 import { availability, fare, istYmd, station, stationAsync, TrainOption, trainsBetweenResult, TripLeg, within } from './rail';
 import { summarise } from './llm';
 import { Hotel, HotelSource, StayOpts, stayFor } from './stay';
@@ -78,7 +78,7 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
  * Plan B for one change. `deadline`: when the answer must be ready (API Gateway gives a request 29 s). `stayOpts`: the
  * caller's shares of paid sources (api.ts passes `mayGoogle`, so reopening the screen cannot spend Google's daily cap).
  */
-export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean, deadline = Date.now() + 26_000, stayOpts: StayOpts = {}): Promise<Recovery> {
+export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean, deadline = Date.now() + 26_000, stayOpts: StayOpts = {}, lang: 'en' | 'hi' = 'en'): Promise<Recovery> {
   const legs = trip.legs as TripLeg[];
   const st = await stationAsync(c.at);
   const day = c.expectedArr;
@@ -97,6 +97,8 @@ export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boo
   };
   // the two-sentence plan B only in the time that is left; without it the screen still has every option
   const left = deadline - Date.now();
-  if (left > 3_000) rec.summary = await within(summarise(c, rec), left - 500);
+  // the facts name both trains and the station as the status card does; the text comes in the app's language
+  const plan = { from: legs[c.index], next: legs[c.index + 1], stationName: prettyStation(rec.atName), lang };
+  if (left > 3_000) rec.summary = await within(summarise(c, rec, plan), left - 500);
   return rec;
 }

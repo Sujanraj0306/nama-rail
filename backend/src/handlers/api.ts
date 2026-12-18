@@ -170,7 +170,9 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
         const i = Number(e.queryStringParameters?.i ?? ev.result.connections.findIndex((c) => c.level !== 'green'));
         const c = ev.result.connections[Math.max(0, i)];
         if (!c) return json(200, { none: true });
-        return json(200, { ...(await buildRecovery({ id: t.token, legs: t.legs }, c, !!t.demo, undefined, { mayGoogle })), now: ev.now, speed: t.demo ? DEMO_SPEED : 1 });
+        // the plan B text in the language the app shows (?lang=hi), else the trip's
+        const ql = e.queryStringParameters?.lang, lang = ql === 'hi' || ql === 'en' ? ql : t.lang;
+        return json(200, { ...(await buildRecovery({ id: t.token, legs: t.legs }, c, !!t.demo, undefined, { mayGoogle }, lang)), now: ev.now, speed: t.demo ? DEMO_SPEED : 1 });
       }
       if (seg[2] === 'push' && method === 'POST') {
         if (!body?.subscription?.endpoint) throw new UserError('Missing subscription');

@@ -17,10 +17,10 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
   const [, force] = useState(0);
   useEffect(() => {
     const i = new URLSearchParams(location.search).get('i');
-    api.recovery(token, i !== null && /^\d+$/.test(i) ? Number(i) : undefined).then((x) => setR({ ...x, fetchedAt: Date.now() })).catch((e) => setErr(e.message));
+    api.recovery(token, i !== null && /^\d+$/.test(i) ? Number(i) : undefined, lang).then((x) => setR({ ...x, fetchedAt: Date.now() })).catch((e) => setErr(e.message));
     const h = setInterval(() => force((x) => x + 1), 1000);
     return () => clearInterval(h);
-  }, [token]);
+  }, [token, lang]); // a language switch asks again: the plan B text comes in that language
   // Hotels and rooms online for a new station are looked up in the background (up to a minute or two): while the stay
   // tab is open, ask again until both arrive, for up to 3 minutes; then the tab says it is taking long and points to
   // the station buttons. Polls never ask Google (google=0): it was asked once, when this screen opened.

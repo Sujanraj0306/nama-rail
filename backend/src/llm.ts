@@ -36,11 +36,53 @@ export async function ask(system: string, user: string | Block[], maxTokens = 20
   } catch (e) { console.warn('llm fail', String(e)); return null; }
 }
 
-export async function summarise(c: ConnectionResult, rec: { onward: { trainName: string; dep: number }[]; stay: { hotels: unknown[] } }): Promise<string | undefined> {
-  const k = `${c.at}|${c.level}|${Math.round(c.marginMin / 10)}|${rec.onward[0]?.dep}`;
+/** What the passenger is told the level means (the same words as the status card). */
+const MEANING: Record<ConnectionResult['level'], string> = {
+  green: 'On track: you will make this change',
+  amber: 'Tight: you should still make this change, but the time to change is shrinking',
+  orange: 'At risk: you may still make this change, but it is close; have a plan B ready now',
+  red: 'Missed: this change can no longer be made',
+};
+type TrainRef = { trainNo: string; trainName?: string };
+export interface PlanContext { from?: TrainRef; next?: TrainRef; stationName?: string; lang?: 'en' | 'hi' }
+const named = (t?: TrainRef) => (t ? (t.trainName ? `${t.trainName} (${t.trainNo})` : `train ${t.trainNo}`) : 'your next train');
+
+/**
+ * The facts the plan B text may use, in words and digits, matching the status card: the level and what it means, both
+ * trains by name, the expected arrival and the connecting train's departure, the minutes to change and the minutes
+ * needed, the decide-by time, and only when the change is at risk or missed, the next train onward from here.
+ */
+export function planFacts(c: ConnectionResult, rec: { onward: { trainName: string; dep: number; arr?: number }[]; stay: { hotels: unknown[] } }, ctx: PlanContext = {}): string {
+  const at = ctx.stationName ?? c.at;
+  const gap = Math.round((c.expectedDep - c.expectedArr) / 60_000), need = gap - c.marginMin;
+  const lines = [
+    `Status: ${c.impossible ? 'Not possible: the two trains are in different cities; check the tickets' : MEANING[c.level]}.`,
+    `Change at: ${at}.`,
+    `Your train now: ${named(ctx.from)}, expected at ${at} at ${istTime(c.expectedArr)}${c.projectedDelayMin > 0 ? `, about ${c.projectedDelayMin} min late` : ', on time'}.`,
+    `Your connecting train: ${named(ctx.next)}, leaves ${at} at ${istTime(c.expectedDep)}${c.nextDelayMin > 0 ? ` (${c.nextDelayMin} min late)` : ''}.`,
+    gap >= 0 ? `Time to change: ${gap} min; about ${need} min needed.` : `You arrive ${-gap} min after the connecting train leaves.`,
+  ];
+  if (c.decideBy) lines.push(`Decide by: ${istTime(c.decideBy)}.`);
+  if (c.level === 'orange' || c.level === 'red') {
+    const o = rec.onward[0];
+    lines.push(o ? `If you miss it, the next train onward from ${at}: ${o.trainName} at ${istTime(o.dep)}.` : `No other train onward from ${at} was found.`);
+    lines.push(`Hotels near the station: ${rec.stay.hotels.length}.`);
+  }
+  return lines.join('\n');
+}
+
+const PLAN_SYSTEM = 'You help an Indian rail passenger who is changing trains. Speak to them as "you". Using only the facts given, '
+  + 'write two short plain sentences: what is happening, and the single best next step. Write every number and time as digits, '
+  + 'exactly as in the facts. Use the status words as given: never say the change is missed or cannot be made unless the status '
+  + 'says Missed or Not possible. Call each train by the name in the facts. No greetings, no emoji, nothing that is not in the facts.';
+
+/** Two sentences of plan B, in the app's language (lang 'hi': Hindi in Devanagari). Cached per connection state and language. */
+export async function summarise(c: ConnectionResult, rec: { onward: { trainName: string; dep: number }[]; stay: { hotels: unknown[] } }, ctx: PlanContext = {}): Promise<string | undefined> {
+  const lang = ctx.lang === 'hi' ? 'hi' : 'en';
+  const k = `${c.at}|${c.level}|${Math.round(c.marginMin / 10)}|${ctx.next?.trainNo ?? ''}|${rec.onward[0]?.dep}|${lang}`;
   if (cache.has(k)) return cache.get(k);
-  const facts = `Level: ${c.level}. Change at ${c.at}. ${c.reason} Margin ${c.marginMin} min. Best onward: ${rec.onward[0] ? `${rec.onward[0].trainName} at ${istTime(rec.onward[0].dep)}` : 'none found'}. Hotels nearby: ${rec.stay.hotels.length}.`;
-  const out = await ask('You help a stranded Indian rail passenger. Using only the facts given, write two short plain sentences: what is happening and the single best next step. No greetings, no emoji, no numbers that are not in the facts.', facts, 120);
+  const system = PLAN_SYSTEM + (lang === 'hi' ? ' Answer in simple Hindi, in Devanagari script; keep train names, station names and digits as written.' : '');
+  const out = await ask(system, planFacts(c, rec, ctx), 160);
   if (out) cache.set(k, out.trim());
   return out?.trim() ?? undefined;
 }
