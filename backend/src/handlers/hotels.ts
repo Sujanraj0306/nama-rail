@@ -7,9 +7,9 @@
  * station" web search (websearch.ts), when SEARCH_API_KEY is set. Both are quick, so they run for every queued station
  * before the slow OpenStreetMap lookups.
  */
-import { del, get, put, query } from '../db';
+import { del, put, query } from '../db';
 import { stationAsync } from '../rail';
-import { distM, RawHotel } from '../stay';
+import { distM, osmCached, RawHotel } from '../stay';
 import { prefetchPlaceIds } from '../places';
 import { prefetchWeb } from '../websearch';
 
@@ -58,14 +58,15 @@ export async function fetchQueuedHotels(deadline: number) {
     if (Date.now() > deadline) return;
     // any station in India (bundled, renamed, learned, or one RailKit lookup); the list is kept under the current code
     const s = await stationAsync(row.sk), code = s?.code ?? row.sk;
-    if (s && (await get(`HOTELS#${code}`, 'LIST'))) { await del('HOTELQ', row.sk); continue; } // OpenStreetMap list already cached
-    let list: RawHotel[] | undefined;
+    if (s && (await osmCached(code))) { await del('HOTELQ', row.sk); continue; } // OpenStreetMap list already cached
+    let list: RawHotel[] | undefined, asked = 0;
     // Photon first; when it finds nothing nearby (or fails), ask Overpass, which has the complete map.
     const fromPhoton = s ? await photon(code, s, deadline - Date.now()) : undefined;
     if (fromPhoton?.length) list = fromPhoton;
     if (s && !list) for (const url of MIRRORS) {
       const left = deadline - Date.now();
       if (left < 5_000) break;
+      asked++;
       const host = new URL(url).host;
       const q = `[out:json][timeout:25];(node(around:1200,${s.lat},${s.lon})[tourism~"hotel|guest_house|hostel"];way(around:1200,${s.lat},${s.lon})[tourism~"hotel|guest_house|hostel"];);out center 25;`;
       try {
@@ -83,12 +84,19 @@ export async function fetchQueuedHotels(deadline: number) {
         console.log(`hotels ${code} ${host} ${e?.name === 'TimeoutError' ? 'timeout' : 'error'} 0`); // try the next mirror
       }
     }
-    // Photon answered "none nearby" and every Overpass mirror failed: that answer is good enough to stop waiting.
-    if (!list && fromPhoton) list = fromPhoton;
-    // An empty answer is cached for a day (so the app stops waiting); a failed lookup stays queued for the next run.
+    // Photon found nothing within reach (its text search misses many lodges) and every Overpass mirror failed: that is
+    // not "no hotels". Kept for an hour as a failed lookup, so the app stops waiting and says the list could not be loaded.
+    // (No mirror asked because this run ran out of time: stays queued for the next run.)
+    if (!list && fromPhoton && asked) {
+      await put({ pk: `HOTELS#${code}`, sk: 'LIST', hotels: [], failed: true, ttl: Math.floor(Date.now() / 1000) + FAILED_S });
+      await del('HOTELQ', row.sk);
+      continue;
+    }
+    // An answer is cached (7 days, an empty map 1 day); a lookup where Photon failed too stays queued for the next run.
     if (list || !s) { await put({ pk: `HOTELS#${code}`, sk: 'LIST', hotels: list ?? [], ttl: Math.floor(Date.now() / 1000) + (list?.length ? 7 : 1) * 86400 }); await del('HOTELQ', row.sk); }
   }
 }
+const FAILED_S = 3600;
 
 export async function handler() {
   await fetchQueuedHotels(Date.now() + RUN_MS);

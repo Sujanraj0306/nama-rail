@@ -21,19 +21,22 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
     const h = setInterval(() => force((x) => x + 1), 1000);
     return () => clearInterval(h);
   }, [token]);
-  // Hotels and rooms online for a new station are looked up in the background (up to a minute or two): ask again
-  // until both arrive, for up to 3 minutes; then the stay tab says it is taking long and points to the station buttons.
+  // Hotels and rooms online for a new station are looked up in the background (up to a minute or two): while the stay
+  // tab is open, ask again until both arrive, for up to 3 minutes; then the tab says it is taking long and points to
+  // the station buttons. Polls never ask Google (google=0): it was asked once, when this screen opened.
   const [slow, setSlow] = useState(false);
   const pending = stayPending(r?.stay);
+  const polling = pending && tab === 'stay';
   useEffect(() => {
-    if (!pending) return;
+    if (!polling) return;
     let n = 0;
+    const ask = () => api.hotels(r.at, r.stay.night ?? Date.now(), { google: false }).then((h) => setR((x: any) => ({ ...x, stay: mergeHotels(x.stay ?? {}, h) }))).catch(() => {});
     const i = setInterval(() => {
       if (++n > POLL_MAX) { clearInterval(i); setSlow(true); return; }
-      api.hotels(r.at, r.stay.night ?? Date.now()).then((h) => setR((x: any) => ({ ...x, stay: mergeHotels(x.stay ?? {}, h) }))).catch(() => {});
+      ask();
     }, POLL_MS);
     return () => clearInterval(i);
-  }, [pending]);
+  }, [polling]);
   const back = <button className="link" onClick={() => navigate(`/t/${token}`)}><Icon name="back" size={16} />{t.back}</button>;
   if (err) return <main className="recovery">{back}<p className="error">{err}</p></main>;
   if (!r) return <main className="recovery"><div className="skeleton" /></main>;
@@ -71,12 +74,12 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
         <p className="small card slim"><b>{t.leaveToday}:</b> {t.todayRule || r.todayRule}<br /><b>{t.leaveTomorrow}:</b> {t.tatkal || r.tatkal}</p>
         {source}
         {r.onward.length ? r.onward.map((o: any, i: number) => <Train key={i} o={o} />) : !r.note && <p className="muted">{t.noOnward}</p>}
-        <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener">{t.book}<Icon name="external" size={15} /></a>
+        <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener noreferrer">{t.book}<Icon name="external" size={15} /></a>
       </>}
       {tab === 'back' && <>
         {source}
         {r.back.length ? r.back.map((o: any, i: number) => <Train key={i} o={o} />) : <p className="muted">{t.noBack}</p>}
-        <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener">{t.book}<Icon name="external" size={15} /></a></>}
+        <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener noreferrer">{t.book}<Icon name="external" size={15} /></a></>}
       {tab === 'stay' && <StayTab stay={r.stay} at={r.at} atName={pretty(r.atName, r.at)} slow={slow} t={t} lang={lang} />}
       {tab === 'refund' && <>
         <section className="card center"><small className="over">{t.fileWithin}</small>
@@ -84,7 +87,7 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
           <small className="muted">{t.refundFrom}</small></section>
         <ol className="card">{(lang === 'hi' && r.refund.trainNo ? t.refundSteps(r.refund.trainNo) : r.refund.steps).map((s: string) => <li key={s}>{s}</li>)}</ol>
         <p className="small card slim">{t.refundLinkNote}</p>
-        <a className="primary btn" href={r.refund.url} target="_blank" rel="noopener">{t.tdrBtn}<Icon name="external" size={15} /></a>
+        <a className="primary btn" href={r.refund.url} target="_blank" rel="noopener noreferrer">{t.tdrBtn}<Icon name="external" size={15} /></a>
       </>}
     </main>
   );

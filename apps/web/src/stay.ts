@@ -110,12 +110,18 @@ export function hotelLinks(h: Hotel) {
   };
 }
 
-/** A hotels poll answer folded into the stay (fields the server did not send stay as they were). */
+/**
+ * A hotels poll answer folded into the stay (fields the server did not send stay as they were). Polls never ask Google
+ * (google=0), so a Google list already shown stays, with its attribution, while the rooms online arrive.
+ */
 export function mergeHotels(stay: Stay, h: HotelsResponse): Stay {
+  const keepGoogle = attributionOf(stay) === 'google' && !!stay.hotels?.length && h.attribution !== 'google';
+  if (keepGoogle) return { ...stay, hotelsPending: false, ...(h.web ? { web: h.web } : {}) };
   return {
     ...stay,
     hotels: Array.isArray(h.hotels) && (h.hotels.length || !h.pending) ? h.hotels : stay.hotels,
     hotelsPending: !!h.pending,
+    lookupFailed: !!h.lookupFailed,
     ...(h.attribution ? { attribution: h.attribution } : {}),
     ...(h.googleMapsUrl ? { googleMapsUrl: h.googleMapsUrl } : {}),
     ...(h.bookingUrl ? { bookingUrl: h.bookingUrl } : {}),

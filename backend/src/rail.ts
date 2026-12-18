@@ -53,7 +53,7 @@ const NOT_FOUND_DAYS = 7;
  * Station codes are letters only (1 to 5). Anyone can ask for any code, so a code RailKit does not know is remembered
  * as unknown for a week, and lookups have their own daily share of the budget (budget.ts).
  */
-export async function stationAsync(code: string): Promise<StationInfo | undefined> {
+export async function stationAsync(code: string, mayLookup?: () => Promise<boolean>): Promise<StationInfo | undefined> {
   code = currentCode(String(code ?? '').trim().toUpperCase());
   const known = /^[A-Z0-9]{1,8}$/.test(code) ? station(code) : undefined;
   if (known) return known;
@@ -61,6 +61,8 @@ export async function stationAsync(code: string): Promise<StationInfo | undefine
   const saved = await get<StationInfo & { missing?: boolean; exp?: number }>(`STATION#${code}`, 'META').catch(() => undefined);
   if (saved?.lat !== undefined) { learned.set(code, { code, name: saved.name, lat: saved.lat, lon: saved.lon }); return learned.get(code); }
   if (saved?.missing && (saved.exp ?? 0) > Date.now()) return undefined;
+  // `mayLookup`: the caller's share of lookups (GET /hotels/:code takes any code from anyone)
+  if (mayLookup && !(await mayLookup().catch(() => false))) return undefined;
   if (!(await takeStationLookup().catch(() => false))) return undefined;
   const r = await call('stationByCode', [code], 90 * 86400);
   const s = r?.ok ? toInfo(r.data?.station ?? r.data) : undefined;

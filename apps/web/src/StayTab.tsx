@@ -60,7 +60,7 @@ export function StayTab({ stay, at, atName, slow, t, lang }: { stay: Stay | unde
           <div className="stay-grid">{hotels.map((h, i) => <HotelCard key={`${h.name}-${i}`} h={h} n={onMap.has(String(i + 1)) ? i + 1 : undefined} t={t} lang={lang} />)}</div>
         ) : s.hotelsPending
           ? <p className="quiet small" role="status">{!slow && <span className="spin" aria-hidden="true" />}{slow ? t.hotelsSlow : t.hotelsWait}</p>
-          : <p className="muted small">{attribution === 'google' ? t.hotelsNoneGoogle : t.hotelsNone}</p>}
+          : <p className="muted small">{s.lookupFailed ? t.hotelsFailed : attribution === 'google' ? t.hotelsNoneGoogle : t.hotelsNone}</p>}
         {hotels.length > 0 && <p className="attrib small">{attribution === 'google' ? t.dataGoogle : t.dataOsm}</p>}
       </section>
 
@@ -117,6 +117,8 @@ function HotelCard({ h, n, t, lang }: { h: Hotel; n?: number; t: Dict; lang: Lan
         {l.directions && <a className="btn secondary" href={l.directions} {...NEW_TAB}><Icon name="navigation" size={15} />{t.directions}</a>}
         {l.book && <a className="btn primary" href={l.book} {...NEW_TAB}>{t.bookHotel}<Icon name="external" size={14} /></a>}
       </div>
+      {/* the same hotel tonight on MakeMyTrip, small under the row so three buttons still fit a 360 px phone */}
+      {l.mmt && l.mmt !== l.book && <a className="alt-book small" href={l.mmt} {...NEW_TAB}>{t.orMmt}<Icon name="external" size={12} /></a>}
     </article>
   );
 }

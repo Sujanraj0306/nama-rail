@@ -12,13 +12,16 @@ import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
 import { authRoutes, meRoutes, rawBody, userFromRequest, verifyWebhookSignature } from '../auth';
 import { linkTrips } from '../accounts';
-import { allows, clientIp } from '../limits';
+import { allows, clientIp, hasBudget, spend } from '../limits';
 import { stepArrivals } from '../arrivals';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Without CloudFront the web app ships inside this function and API Gateway sends every non-/api path here.
 const WEB = process.env.WEB_DIR ?? join(process.env.LAMBDA_TASK_ROOT ?? process.cwd(), 'web');
+
+/** Per-address shares of what every user shares: RailKit calls by searches, live Google hotel lists. */
+const RK_HOUR = 150, RK_DAY = 300, PLACES_HOUR = 5, PLACES_DAY = 20;
 
 const json = (status: number, body: unknown): APIGatewayProxyResultV2 => ({ statusCode: status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify(body) });
 
@@ -83,15 +86,22 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
 
     // trips unit: search, stations, track, split, merge. Searches and new trips spend RailKit calls, which every user
     // shares: limited per client address (limits.ts; local runs have none).
-    const H = 3_600_000;
+    const H = 3_600_000, ip = clientIp(e);
     if (path === '/search' && method === 'GET') {
-      if (!(await allows(clientIp(e), 'SEARCH', 60, H))) throw new UserError('Too many searches from this network. Try again in an hour.', 429);
-      return json(200, await search(e.queryStringParameters ?? {}));
+      if (!(await allows(ip, 'SEARCH', 60, H))) throw new UserError('Too many searches from this network. Try again in an hour.', 429);
+      // charged by the RailKit calls a search made (an uncached search with changes can make 25): RailKit's daily cap is
+      // everyone's, so one address may spend RK_HOUR an hour and RK_DAY a day (cache hits cost nothing)
+      if (!(await hasBudget(ip, 'RK', RK_HOUR, H)) || !(await hasBudget(ip, 'RKD', RK_DAY, 24 * H))) throw new UserError('This network has used its share of live train searches for now. Try again in an hour.', 429);
+      const r = await search(e.queryStringParameters ?? {});
+      await Promise.all([spend(ip, 'RK', r.meta.railkitCalls, H), spend(ip, 'RKD', r.meta.railkitCalls, 24 * H)]);
+      return json(200, r);
     }
+    // Google Places is paid and capped for everyone (200 a day): each address gets a few live hotel lists, then OpenStreetMap
+    const mayGoogle = async () => (await allows(ip, 'PLACES', PLACES_HOUR, H)) && (await allows(ip, 'PLACESD', PLACES_DAY, 24 * H));
     if (path === '/stations' && method === 'GET') {
       const q = e.queryStringParameters?.q ?? '';
       // the bundled list always answers; RailKit's station search only within the address's share
-      return json(200, { stations: await searchStationsAll(q, 8, () => allows(clientIp(e), 'STATIONS', 100, H)) });
+      return json(200, { stations: await searchStationsAll(q, 8, () => allows(ip, 'STATIONS', 100, H)) });
     }
     if (path === '/trips/merge' && method === 'POST') {
       const user = await userFromRequest(e);
@@ -103,7 +113,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     }
 
     if (seg[0] === 'trips' && seg.length === 1 && method === 'POST') {
-      if (!body?.demo && !(await allows(clientIp(e), 'TRIPS', 30, H))) throw new UserError('Too many new trips from this network. Try again in an hour.', 429);
+      if (!body?.demo && !(await allows(ip, 'TRIPS', 30, H))) throw new UserError('Too many new trips from this network. Try again in an hour.', 429);
       // only known fields from the body: the owner comes from a valid sign-in token, never from the client
       const user = await userFromRequest(e);
       const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone });
@@ -139,7 +149,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
         const i = Number(e.queryStringParameters?.i ?? ev.result.connections.findIndex((c) => c.level !== 'green'));
         const c = ev.result.connections[Math.max(0, i)];
         if (!c) return json(200, { none: true });
-        return json(200, { ...(await buildRecovery({ id: t.token, legs: t.legs }, c, !!t.demo)), now: ev.now, speed: t.demo ? DEMO_SPEED : 1 });
+        return json(200, { ...(await buildRecovery({ id: t.token, legs: t.legs }, c, !!t.demo, undefined, { mayGoogle })), now: ev.now, speed: t.demo ? DEMO_SPEED : 1 });
       }
       if (seg[2] === 'push' && method === 'POST') {
         if (!body?.subscription?.endpoint) throw new UserError('Missing subscription');
@@ -164,10 +174,16 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       }
     }
     if (seg[0] === 'hotels' && seg[1]) {
-      const code = seg[1].toUpperCase().slice(0, 8), night = Number(e.queryStringParameters?.night) || Date.now();
-      // any code can be asked for: each network adds at most 20 new stations an hour to the hotel and web search queue
-      const mayQueue = () => allows(clientIp(e), 'HOTELQ', 20, H);
-      return json(200, await stayFor(code, night, { mayQueue })); // { hotels, pending, attribution, googleMapsUrl, bookingUrl, mmtUrl, web }
+      const q = e.queryStringParameters ?? {};
+      const code = seg[1].toUpperCase().slice(0, 8), night = Number(q.night) || Date.now();
+      // any code can be asked for by anyone, so every paid or capped source has a per-address share: at most 20 new
+      // stations an hour to the hotel queue, 10 RailKit lookups of unknown codes, a few live Google lists; web searches
+      // are never queued here (only for a trip's own change station: recovery and the tick), only reported while queued.
+      // The app's polls send google=0: Google was asked once, when the screen opened.
+      return json(200, await stayFor(code, night, {
+        mayQueue: () => allows(ip, 'HOTELQ', 20, H), mayLookup: () => allows(ip, 'STLOOKUP', 10, H),
+        google: q.google !== '0', mayGoogle, web: false,
+      })); // { hotels, pending, attribution, googleMapsUrl, bookingUrl, mmtUrl, web, lookupFailed? }
     }
     if (seg[0] === 'trains' && seg[1] && seg[2] === 'record') {
       const [rows, reviews] = await Promise.all([query<any>(`RECORD#${seg[1]}`, undefined, { desc: true, limit: 30 }), query<any>(`REVIEW#${seg[1]}`, undefined, { limit: 200 })]);

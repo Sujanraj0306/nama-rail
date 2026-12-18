@@ -61,9 +61,12 @@ export interface Stay {
   retiringRoomUrl?: string; hotels?: Hotel[]; hotelsPending?: boolean; night?: number; note?: string;
   attribution?: HotelSource; googleMapsUrl?: string; bookingUrl?: string; mmtUrl?: string;
   web?: WebRooms;
+  /** the OpenStreetMap lookup failed (not "no hotels") */
+  lookupFailed?: boolean;
 }
 export interface HotelsResponse {
   hotels?: Hotel[]; pending?: boolean; attribution?: HotelSource; googleMapsUrl?: string; bookingUrl?: string; mmtUrl?: string; web?: WebRooms;
+  lookupFailed?: boolean;
 }
 export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string }
 export interface Created { token: string; code: string; warnings: string[]; trips?: { token: string; code: string }[] }
@@ -112,7 +115,8 @@ export const api = {
   },
   stations: (q: string) => req<{ stations: Station[] }>('GET', `/stations?q=${encodeURIComponent(q)}`),
   recovery: (token: string, i?: number) => req<any>('GET', `/trips/${token}/recovery${i !== undefined ? `?i=${i}` : ''}`),
-  hotels: (code: string, night: number) => req<HotelsResponse>('GET', `/hotels/${encodeURIComponent(code)}?night=${night}`),
+  /** `google: false` (polls): the server answers from OpenStreetMap and the cache, never a new Google call */
+  hotels: (code: string, night: number, opts: { google?: boolean } = {}) => req<HotelsResponse>('GET', `/hotels/${encodeURIComponent(code)}?night=${night}${opts.google === false ? '&google=0' : ''}`),
   record: (trainNo: string) => req<any>('GET', `/trains/${trainNo}/record`),
   push: (token: string, subscription: PushSubscriptionJSON) => req('POST', `/trips/${token}/push`, { subscription }),
   position: (token: string, b: { legId: string; lat: number; lon: number; device: string }) => req('POST', `/trips/${token}/position`, b),

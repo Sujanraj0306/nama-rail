@@ -149,14 +149,17 @@ export async function prefetchPlaceIds(s: Station, deadline = Date.now() + PREFE
 /**
  * Hotels with names, ratings and phones, fetched live when the stay screen opens. undefined = use OpenStreetMap:
  * no key, cap reached, Google failed or was slower than the budget, or Google has no hotels near this station.
+ * `may`: asked just before Google would be called (each client address gets a few live lists an hour, so one address
+ * cannot use up the daily cap that every user shares); false = OpenStreetMap.
  */
-export async function placesNow(s: Station, budgetMs = LIVE_BUDGET_MS): Promise<PlaceHit[] | undefined> {
+export async function placesNow(s: Station, budgetMs = LIVE_BUDGET_MS, may?: () => Promise<boolean>): Promise<PlaceHit[] | undefined> {
   if (!placesKey()) return undefined;
   const deadline = Date.now() + budgetMs;
   try {
     const [ids, failed] = await Promise.all([get<IdsRow>(PK(s.code), 'IDS'), get<{ ttl: number }>(PK(s.code), 'FAIL')].map((p) => p.catch(() => undefined)));
     const known = live(ids as IdsRow | undefined);
     if (live(failed as { ttl: number } | undefined) || known?.via === 'none') return undefined;
+    if (may && !(await may().catch(() => false))) return undefined;
     const r = await search(s, LIVE_FIELDS, deadline, known?.via === 'text' ? 'text' : undefined);
     if (r === 'fail') { await put({ pk: PK(s.code), sk: 'FAIL', ttl: Math.floor(Date.now() / 1000) + FAIL_MIN * 60 }); return undefined; }
     if (r === 'cap') return undefined;

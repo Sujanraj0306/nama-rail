@@ -52,11 +52,30 @@ describe('hotels function (Photon first, then OpenStreetMap Overpass)', () => {
     expect(store.has('HOTELQ|LKO')).toBe(false);
   });
 
-  it('Photon says none nearby and all mirrors fail: cache the empty answer so the app stops waiting', async () => {
+  it('Photon says none nearby and all mirrors fail (Erode, 19 Dec): a failed lookup for an hour, not "no hotels" for a day', async () => {
+    await queueHotels('ED');
+    globalThis.fetch = (async (url: string) => (isPhoton(url) ? photonNone : url.includes('kumi') ? ok('<html>runtime error: open64</html>') : { ok: false, status: 502, text: async () => '' })) as any;
+    const t0 = Math.floor(Date.now() / 1000);
+    await handler();
+    const row = store.get('HOTELS#ED|LIST');
+    expect(row).toMatchObject({ hotels: [], failed: true });
+    expect(row.ttl - t0).toBeGreaterThanOrEqual(3599);
+    expect(row.ttl - t0).toBeLessThanOrEqual(3601);
+    expect(store.has('HOTELQ|ED')).toBe(false);
+    // the stay screen stops waiting and says the lookup failed; after the hour the station is looked up again
+    const { stayFor } = await import('../stay');
+    expect(await stayFor('ED', Date.now())).toMatchObject({ hotels: [], pending: false, lookupFailed: true });
+    row.ttl = t0 - 1;
+    expect(await stayFor('ED', Date.now())).toMatchObject({ hotels: [], pending: true });
+    expect(store.has('HOTELQ|ED')).toBe(true);
+  });
+
+  it('Photon says none nearby and a mirror answers with no hotels: a real empty answer, cached for a day', async () => {
     await queueHotels('DBG');
-    globalThis.fetch = (async (url: string) => (isPhoton(url) ? photonNone : { ok: false, status: 504, text: async () => '' })) as any;
+    globalThis.fetch = (async (url: string) => (isPhoton(url) ? photonNone : ok({ elements: [] }))) as any;
     await handler();
     expect(store.get('HOTELS#DBG|LIST').hotels).toEqual([]);
+    expect(store.get('HOTELS#DBG|LIST').failed).toBeUndefined();
     expect(store.has('HOTELQ|DBG')).toBe(false);
   });
 

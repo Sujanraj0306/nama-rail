@@ -1,7 +1,7 @@
 import { ConnectionResult, defaultTransfer, Trip } from '@nama/engine';
 import { availability, fare, istYmd, station, stationAsync, TrainOption, trainsBetweenResult, TripLeg, within } from './rail';
 import { summarise } from './llm';
-import { Hotel, HotelSource, stayFor } from './stay';
+import { Hotel, HotelSource, StayOpts, stayFor } from './stay';
 import type { StayWeb } from './websearch';
 // Hotels moved to stay.ts; re-exported for the modules that import them from here.
 export { distM, hotelsCached, queueHotels } from './stay';
@@ -16,7 +16,7 @@ export interface Recovery {
   todayRule: string; tatkal: string;
   /** retiring room first; hotels from Google Maps or OpenStreetMap (attribution); station-level map and booking links always;
    *  web: "rooms near the station" search results as cards (websearch.ts) */
-  stay: { retiringRoomUrl: string; hotels: Hotel[]; hotelsPending: boolean; night: number; note: string; attribution: HotelSource; googleMapsUrl: string; bookingUrl: string; mmtUrl: string; web: StayWeb };
+  stay: { retiringRoomUrl: string; hotels: Hotel[]; hotelsPending: boolean; night: number; note: string; attribution: HotelSource; googleMapsUrl: string; bookingUrl: string; mmtUrl: string; web: StayWeb; lookupFailed?: boolean };
   /** trainNo: the train the refund is for (the steps name it; the app words them in Hindi from it) */
   refund: { deadline?: number; linkedNeeded: boolean; steps: string[]; url: string; trainNo?: string };
   summary?: string;
@@ -74,22 +74,25 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
   return { onward, back, note, noteCode, checkedAt: ats.length ? Math.min(...ats) : Date.now() };
 }
 
-/** Plan B for one change. `deadline`: when the answer must be ready (API Gateway gives a request 29 s). */
-export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean, deadline = Date.now() + 26_000): Promise<Recovery> {
+/**
+ * Plan B for one change. `deadline`: when the answer must be ready (API Gateway gives a request 29 s). `stayOpts`: the
+ * caller's shares of paid sources (api.ts passes `mayGoogle`, so reopening the screen cannot spend Google's daily cap).
+ */
+export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean, deadline = Date.now() + 26_000, stayOpts: StayOpts = {}): Promise<Recovery> {
   const legs = trip.legs as TripLeg[];
   const st = await stationAsync(c.at);
   const day = c.expectedArr;
   // Hotels (Google answers within 4 s, else the cached OpenStreetMap list) are looked up while the trains are searched.
   const [live, hotels] = await Promise.all([sample
     ? { onward: sampleTrains(c.at, legs[legs.length - 1].to, c.expectedArr), back: sampleTrains(c.at, legs[0].from, c.expectedArr + 2 * 60 * M).slice(0, 2), note: undefined, checkedAt: Date.now() }
-    : realOptions(c, legs), stayFor(c.at, day)]);
-  const { hotels: list, pending, attribution, ...links } = hotels;
+    : realOptions(c, legs), stayFor(c.at, day, stayOpts)]);
+  const { hotels: list, pending, attribution, lookupFailed, ...links } = hotels;
   const rec: Recovery = {
     at: c.at, atName: st?.name ?? c.at, sample,
     ...live,
     todayRule: 'Same-day seats are sold as Current Booking after the chart is prepared, until about 30 minutes before departure.',
     tatkal: 'Tatkal opens one day before the journey date (AC 10:00 AM, non-AC 11:00 AM). Set a reminder for tomorrow’s trains.',
-    stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: list, hotelsPending: pending, night: day, attribution, ...links, note: `Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel data from ${attribution === 'google' ? 'Google Maps' : 'OpenStreetMap'}; prices on the booking site.` },
+    stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: list, hotelsPending: pending, night: day, attribution, ...links, ...(lookupFailed ? { lookupFailed } : {}), note: `Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel data from ${attribution === 'google' ? 'Google Maps' : 'OpenStreetMap'}; prices on the booking site.` },
     refund: { deadline: c.expectedArr + 3 * 60 * M, linkedNeeded: true, url: 'https://www.irctc.co.in/nget/txn/tdr', trainNo: legs[c.index + 1].trainNo, steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${legs[c.index + 1].trainNo}`, 'Reason: “Missing the connecting train due to late running of first train”'] },
   };
   // the two-sentence plan B only in the time that is left; without it the screen still has every option

@@ -38,8 +38,12 @@ export interface StayHotels {
   googleMapsUrl: string; bookingUrl: string; mmtUrl: string;
   /** "rooms near the station" from a web search, as cards (empty with source 'none' when off, capped or failed) */
   web: StayWeb;
+  /** the OpenStreetMap servers failed (not "no hotels"): the app says the list could not be loaded; asked again after an hour */
+  lookupFailed?: boolean;
 }
 export type RawHotel = { name: string; lat: number; lon: number; kind: string; distM: number; walkMin: number };
+/** The cached OpenStreetMap answer. `failed`: the lookup failed (kept 1 hour), not an empty map. */
+export type OsmRow = { hotels: RawHotel[]; failed?: boolean; ttl?: number };
 
 export function distM(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
   const R = 6371000, r = Math.PI / 180;
@@ -94,6 +98,15 @@ export function googleHotel(p: PlaceHit, s: StationInfo, night: number): Hotel {
 }
 
 /**
+ * The cached OpenStreetMap row of a station (current code), or undefined when there is none or it has expired
+ * (DynamoDB TTL deletes late, up to 48 h, and the local stores never do; rows without a ttl are kept).
+ */
+export async function osmCached(code: string): Promise<OsmRow | undefined> {
+  const r = await get<OsmRow>(`HOTELS#${code}`, 'LIST').catch(() => undefined);
+  return r && Array.isArray(r.hotels) && (!r.ttl || r.ttl * 1000 > Date.now()) ? r : undefined;
+}
+
+/**
  * OpenStreetMap hotels from the cache (the hotels function fills it). undefined = not looked up yet.
  * Any station in India (rail.ts stationAsync: bundled, renamed, learned or looked up in RailKit); rows are kept under the
  * current code, so CSTM and CSMT share one list.
@@ -101,7 +114,7 @@ export function googleHotel(p: PlaceHit, s: StationInfo, night: number): Hotel {
 export async function hotelsCached(code: string, night: number): Promise<Hotel[] | undefined> {
   const s = await stationAsync(code);
   if (!s) return [];
-  const ck = await get<{ hotels: RawHotel[] }>(`HOTELS#${s.code}`, 'LIST');
+  const ck = await osmCached(s.code);
   return ck ? ck.hotels.map((h) => osmHotel(h, s, night)) : undefined;
 }
 
@@ -113,7 +126,7 @@ export async function hotelsCached(code: string, night: number): Promise<Hotel[]
 export async function queueHotels(code: string, opts: { google?: boolean; web?: boolean } = {}) {
   const s = await stationAsync(code);
   if (!s) return;
-  const osm = !(await get(`HOTELS#${s.code}`, 'LIST'));
+  const osm = !(await osmCached(s.code));
   const google = !!opts.google && placesOn() && !(await placeIdsKnown(s.code));
   const web = !!opts.web && webSearchOn() && !(await webCached(s.code));
   if (!osm && !google && !web) return;
@@ -122,31 +135,54 @@ export async function queueHotels(code: string, opts: { google?: boolean; web?: 
   await put({ pk: 'HOTELQ', sk: s.code, ...flags, ttl: Math.floor(Date.now() / 1000) + 86400 });
 }
 
+export interface StayOpts {
+  /** time Google may take before the OpenStreetMap list is used (places.ts LIVE_BUDGET_MS) */
+  budgetMs?: number;
+  /** asked only before a station that is not queued yet is added (each client address may add only a few an hour) */
+  mayQueue?: () => Promise<boolean>;
+  /** false: no live Google call (the app's polls: Google was asked once, when the screen opened) */
+  google?: boolean;
+  /** asked just before a live Google call: each client address gets a few an hour (the daily cap is everyone's) */
+  mayGoogle?: () => Promise<boolean>;
+  /** false: never queue a web search, only report one already queued (GET /hotels/:code, which takes any code) */
+  web?: boolean;
+  /** asked before a RailKit lookup of a station we do not know yet */
+  mayLookup?: () => Promise<boolean>;
+}
+
 /**
  * Hotels for the stay screen: Google when it answers within its budget, else OpenStreetMap; links always; web results
  * from the cache (a missing answer is queued for the hotels function, never searched inside the request).
- * `mayQueue`: asked only before a station that is not queued yet is added (GET /hotels/:code takes any code, so each
- * client address may add only a few new stations an hour; the web search has a small daily cap).
+ * GET /hotels/:code takes any code from anyone, so it passes `mayQueue`, `mayGoogle` and `mayLookup` (per-address
+ * shares) and `web: false` (web searches are queued only for a trip's own change station: recovery and the tick).
  */
-export async function stayFor(code: string, night: number, opts: { budgetMs?: number; mayQueue?: () => Promise<boolean> } = {}): Promise<StayHotels> {
-  const s = await stationAsync(code);
+export async function stayFor(code: string, night: number, opts: StayOpts = {}): Promise<StayHotels> {
+  const s = await stationAsync(code, opts.mayLookup);
   const links = stayLinks(s ?? { code: currentCode(code), name: currentCode(code) }, night);
-  const [hits, cachedWeb] = await Promise.all([s ? placesNow(s, opts.budgetMs) : undefined, s ? webCached(s.code) : undefined]);
+  const [hits, cachedWeb, queuedRow] = await Promise.all([
+    s && opts.google !== false ? placesNow(s, opts.budgetMs, opts.mayGoogle) : undefined,
+    s ? webCached(s.code) : undefined,
+    s ? get<{ web?: boolean }>('HOTELQ', s.code).catch(() => undefined) : undefined,
+  ]);
   const queue = async (web: boolean) => {
     if (!s) return false;
-    if (opts.mayQueue && !(await get('HOTELQ', s.code)) && !(await opts.mayQueue())) return false;
+    if (opts.mayQueue && !queuedRow && !(await opts.mayQueue())) return false;
     await queueHotels(s.code, { web });
     return true;
   };
-  let wantWeb = !!s && !cachedWeb && webSearchOn();
+  const webMissing = !!s && !cachedWeb && webSearchOn();
+  // this request may queue the web search; one queued before (recovery, tick) is reported as pending either way
+  let wantWeb = webMissing && opts.web !== false;
+  const webQueued = webMissing && !!queuedRow?.web;
+  const osmRow = s ? await osmCached(s.code) : undefined;
   if (hits?.length) {
     // the OpenStreetMap list stays the fallback for when Google fails later
-    if ((wantWeb || !(await get(`HOTELS#${s!.code}`, 'LIST'))) && !(await queue(wantWeb))) wantWeb = false;
-    return { hotels: hits.map((h) => googleHotel(h, s!, night)), pending: false, attribution: 'google', ...links, web: webView(cachedWeb, wantWeb) };
+    if ((wantWeb || !osmRow) && !(await queue(wantWeb))) wantWeb = false;
+    return { hotels: hits.map((h) => googleHotel(h, s!, night)), pending: false, attribution: 'google', ...links, web: webView(cachedWeb, wantWeb || webQueued) };
   }
-  const osm = await hotelsCached(code, night);
+  const osm = !s ? [] : osmRow ? osmRow.hotels.map((h) => osmHotel(h, s, night)) : undefined;
   const queued = !osm || wantWeb ? await queue(wantWeb) : true;
   if (!queued) wantWeb = false;
-  const web = webView(cachedWeb, wantWeb);
-  return { hotels: osm ?? [], pending: !osm && queued, attribution: 'osm', ...links, web };
+  const web = webView(cachedWeb, wantWeb || webQueued);
+  return { hotels: osm ?? [], pending: !osm && queued, attribution: 'osm', ...links, web, ...(osmRow?.failed ? { lookupFailed: true } : {}) };
 }

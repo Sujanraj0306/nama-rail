@@ -128,6 +128,20 @@ describe('asking again while hotels or rooms are looked up', () => {
     expect(w.web?.source).toBe('none');
     expect(w.attribution).toBe('google');
   });
+  it('polls never ask Google: a Google list already shown stays (with its attribution) while the rooms arrive', () => {
+    const g: Stay = { hotels: [google('G1'), google('G2')], hotelsPending: false, attribution: 'google', night: NIGHT, web: { results: [], pending: true, source: 'none' } };
+    const web = { results: [{ title: 'Rooms', url: 'https://www.oyorooms.com/x', domain: 'oyorooms.com', snippet: '' }], pending: false, source: 'tavily' as const };
+    const m = mergeHotels(g, { hotels: [], pending: true, attribution: 'osm', web });
+    expect(m.hotels?.map((h) => h.name)).toEqual(['G1', 'G2']);
+    expect(m.attribution).toBe('google');
+    expect(m.hotelsPending).toBe(false);
+    expect(m.web?.results.length).toBe(1);
+    expect(stayPending(m)).toBe(false);
+  });
+  it('a failed OpenStreetMap lookup is carried over, so the tab can say so', () => {
+    expect(mergeHotels(base, { hotels: [], pending: false, lookupFailed: true }).lookupFailed).toBe(true);
+    expect(mergeHotels({ ...base, lookupFailed: true }, { hotels: [osm('A', 1, 2)], pending: false }).lookupFailed).toBe(false);
+  });
 });
 
 describe('station picker labels', () => {
