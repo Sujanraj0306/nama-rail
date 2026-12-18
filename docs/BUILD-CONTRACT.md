@@ -44,7 +44,11 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 - **Cache** (DynamoDB, `pk: 'RKCACHE#<fn>#<args>'`): PNR 10 min, live status 5 min, between/fares/seats 15 min, train info 30 days.
 - **Old open timetable** (datameet 2016, CC0) only for: (1) suggesting candidate change stations for one-change routes,
   (2) last-resort schedule when RailKit is unavailable, labelled `"Old timetable (2016), check times"`.
-- **Hotels**: OpenStreetMap Overpass, fetched only in the background (never inside a user request).
+- **Hotels**: OpenStreetMap (Photon, then Overpass), fetched only in the background (never inside a user request).
+  With `GOOGLE_MAPS_KEY`: Google Places API (New), fetched live when the stay screen opens (4 s budget, then OpenStreetMap),
+  max `GOOGLE_PLACES_DAILY_CAP` (200) calls per IST day (`pk: 'GPLACES', sk: 'D#YYYY-MM-DD'`). Google's terms: only place IDs
+  are stored (`GPLACES#<code>`), never names/ratings; Google items carry no coordinates and must not be drawn on our
+  MapLibre map; show "Hotel data from Google Maps" when `attribution: 'google'`.
 
 ## HTTP API (all under /api; JSON). New or changed endpoints
 - `GET /stations?q=luck` → `{ stations: [{ code, name, city? }] }` (max 8; backward compatible: `city` is new).
@@ -84,7 +88,11 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 - `POST /trips/:token/track` → start tracking now (otherwise tracking starts 2 h before the first departure).
 - `POST /trips/:token/split { legId }` and `POST /trips/merge { tokens: [a, b] }` → fix grouping by hand.
 - Recovery response adds `checkedAt` and `note?`; real trips never contain `trainNo: 'SAMPLE'`. `stay.hotelsPending` exists already.
-- `GET /hotels/:code?night=` exists already.
+- `GET /hotels/:code?night=` → `{ hotels: Hotel[], pending, attribution: 'google'|'osm', googleMapsUrl, bookingUrl, mmtUrl }`
+  (station-level links always present, no key needed). Recovery `stay` has the same fields (`hotelsPending` for `pending`),
+  retiring room first. `Hotel = { name, source: 'google'|'osm', rating?, ratingCount?, priceLevel? (0-4), openNow?, phone?,
+  distM, walkMin, lat?, lon?, kind? (OpenStreetMap only), mapsUrl, directionsUrl (walking, from the station), bookingUrl,
+  mmtUrl, partnerId: null, commissionPct: null, bookUrl: null }` (partner slots for later; no payments code).
 - Auth (phone number = identity; Cognito user pool, custom auth, tokens issued by the backend):
   - `POST /auth/start { phone }` (E.164 or 10-digit Indian) → `{ loginId, waLink, waText: 'LOGIN 482913', codeSent: boolean }`
   - `POST /auth/verify { loginId, code? }` → 200 `{ idToken, accessToken, refreshToken, expiresIn, phoneMasked }`,

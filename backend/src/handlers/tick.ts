@@ -28,7 +28,7 @@ export async function handler() {
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
       const ev = await evaluate(t);
       t.state = ev.state;
-      for (const c of ev.result.connections) if (c.level !== 'green') await queueHotels(c.at); // ready before the user opens recovery
+      for (const c of ev.result.connections) if (c.level !== 'green') await queueHotels(c.at, { google: true }); // ready before the user opens recovery
       for (const al of ev.alerts) { t.alerts.push(al); sent += (await notify(t.token, al, t.lang)).length; }
       sent += (await sendArrivals(t, ev)).sent; // "your station is coming"
       t.alerts = t.alerts.slice(-30);
