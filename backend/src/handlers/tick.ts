@@ -1,10 +1,12 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notify } from '../notify';
 import { evaluate, load, refreshFeed } from '../trips';
+import { fetchQueuedHotels, queueHotels } from '../recovery';
 
 /** Runs every minute. Demo trips are evaluated every run; real trips fetch the feed every 5 minutes. */
 export async function handler() {
   // The API function can't get APP_URL from the template (dependency cycle); it reads this row instead.
+  const started = Date.now();
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
   const realMinute = new Date().getUTCMinutes();
   const active = await query<{ sk: string; end: number }>(ACTIVE);
@@ -18,12 +20,14 @@ export async function handler() {
       await refreshFeed(t);
       const ev = await evaluate(t);
       t.state = ev.state;
+      for (const c of ev.result.connections) if (c.level !== 'green') await queueHotels(c.at); // ready before the user opens recovery
       for (const al of ev.alerts) { t.alerts.push(al); sent += (await notify(t.token, al, t.lang)).length; }
       t.alerts = t.alerts.slice(-30);
       if (t.demo && ev.now > t.legs[t.legs.length - 1].schedArr + 3_600_000) { await del(ACTIVE, t.token); }
       await put(t as any);
     } catch (e) { console.error('tick', a.sk, e); }
   }
+  await fetchQueuedHotels(started + 20_000).catch((e) => console.error('hotels', e));
   return { trips: active.length, sent };
 }
 

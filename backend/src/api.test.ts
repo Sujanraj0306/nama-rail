@@ -71,6 +71,24 @@ describe('api', () => {
     expect(r.body.tags).toContain('Clean');
     void c;
   });
+  it('hotels: recovery never waits for OpenStreetMap; the tick fetches and the app polls', async () => {
+    const c = await call('POST', '/trips', { demo: true });
+    expect(store.has('HOTELQ|LKO')).toBe(true); // queued at trip creation
+    const r1 = await call('GET', `/trips/${c.body.token}/recovery`);
+    expect(r1.body.stay.hotelsPending).toBe(true);
+    expect((await call('GET', '/hotels/LKO')).body.pending).toBe(true);
+    const calls: string[] = [];
+    const old = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => { calls.push(url); if (calls.length === 1) throw new Error('mirror 1 down'); return { ok: true, json: async () => ({ elements: [{ lat: 26.833, lon: 80.924, tags: { name: 'Hotel Test', tourism: 'hotel' } }, { lat: 26.83, lon: 80.92, tags: { tourism: 'hotel' } }] }) }; }) as any;
+    try { await tick(); } finally { globalThis.fetch = old; }
+    expect(calls.length).toBe(2); // second mirror used after the first failed
+    expect(store.has('HOTELQ|LKO')).toBe(false);
+    const h = (await call('GET', '/hotels/LKO')).body;
+    expect(h.pending).toBe(false);
+    expect(h.hotels.map((x: any) => x.name)).toEqual(['Hotel Test']);
+    expect(h.hotels[0].bookingUrl).toContain('booking.com');
+    expect((await call('GET', `/trips/${c.body.token}/recovery`)).body.stay.hotelsPending).toBe(false);
+  });
   it('tick runs over active trips without throwing', async () => {
     await call('POST', '/trips', { demo: true });
     const r = await tick();

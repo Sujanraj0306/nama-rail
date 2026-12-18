@@ -4,6 +4,7 @@ import { ACTIVE, get, put, query, ttl } from './db';
 import { DEMO_SPEED, demoNow, demoObservations, demoTrip } from './demo';
 import { legFromPnr, liveStatus, pnrStatus, schedule, station } from './rail';
 import { pnrsFromText } from './llm';
+import { queueHotels } from './recovery';
 
 export interface TripMeta {
   pk: string; sk: 'META'; token: string; code: string; createdAt: number; lang: 'en' | 'hi';
@@ -20,6 +21,7 @@ async function save(t: TripMeta) {
   await put(t as any);
   const end = Math.max(...t.legs.map((l) => l.schedArr), t.createdAt) + 6 * 3_600_000;
   await put({ pk: ACTIVE, sk: t.token, end, ttl: Math.floor(end / 1000) + 86400 });
+  for (const l of t.legs.slice(0, -1)) await queueHotels(l.to); // hotels near each change station, fetched by the tick
 }
 export const load = (token: string) => get<TripMeta>(`TRIP#${token}`, 'META');
 

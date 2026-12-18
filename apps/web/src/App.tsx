@@ -322,6 +322,12 @@ function Recovery({ token, t, lang }: { token: string; t: ReturnType<typeof dict
   const [tab, setTab] = useState<'on' | 'back' | 'stay' | 'refund'>('on');
   const [, force] = useState(0);
   useEffect(() => { api.recovery(token).then((x) => setR({ ...x, fetchedAt: Date.now() })).catch((e) => setErr(e.message)); const i = setInterval(() => force((x) => x + 1), 1000); return () => clearInterval(i); }, [token]);
+  // Hotels for a new station are looked up in the background (up to a minute or two); ask again until they arrive.
+  useEffect(() => {
+    if (!r?.stay?.hotelsPending) return;
+    const i = setInterval(() => api.hotels(r.at, r.stay.night).then((h) => { if (!h.pending) setR((x: any) => ({ ...x, stay: { ...x.stay, hotels: h.hotels, hotelsPending: false } })); }).catch(() => {}), 5000);
+    return () => clearInterval(i);
+  }, [r?.stay?.hotelsPending]);
   if (err) return <main className="recovery"><p className="error">{err}</p></main>;
   if (!r) return <main className="recovery"><div className="skeleton" /></main>;
   if (r.none) return <main className="recovery"><p className="card slim">All connections are on track.</p></main>;
@@ -358,7 +364,7 @@ function Recovery({ token, t, lang }: { token: string; t: ReturnType<typeof dict
         {r.stay.hotels.length ? r.stay.hotels.map((h: any, i: number) => (
           <div className="card slim" key={i}><div className="row"><b>{i + 1} · {h.name}</b><span className="small muted">{h.distM} m · {h.walkMin} min walk</span></div>
             <div className="small"><a href={h.bookingUrl} target="_blank" rel="noopener">Price on Booking.com</a> · <a href={h.mmtUrl} target="_blank" rel="noopener">MakeMyTrip</a></div></div>
-        )) : <p className="muted">Hotel list unavailable right now.</p>}
+        )) : <p className="muted">{r.stay.hotelsPending ? t.hotelsWait : t.hotelsNone}</p>}
         <p className="small muted">{r.stay.note}</p>
       </>}
       {tab === 'refund' && <>

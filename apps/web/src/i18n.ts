@@ -17,6 +17,7 @@ const D = {
     leaveToday: 'Leave today', leaveTomorrow: 'Leave tomorrow', book: 'Book on IRCTC', retiring: 'Station retiring room', hotels: 'Hotels near the station',
     fileWithin: 'File your refund within', calendar: 'Add to calendar', record: 'Track record', review: 'How was this train?', thanks: 'Thanks for rating',
     demoBadge: 'DEMO · sample data · 30× speed', remove: 'Remove', install: 'Add Nama Rail to your home screen for alerts',
+    hotelsWait: 'Looking for hotels near the station. This can take a minute.', hotelsNone: 'No hotels found near this station on OpenStreetMap.',
     familyTitle: 'Shared journey · view only', planB: 'depends on plan B',
   },
   hi: {
@@ -34,6 +35,7 @@ const D = {
     leaveToday: 'आज जाएँ', leaveTomorrow: 'कल जाएँ', book: 'IRCTC पर बुक करें', retiring: 'स्टेशन रिटायरिंग रूम', hotels: 'स्टेशन के पास होटल',
     fileWithin: 'रिफ़ंड के लिए समय बचा', calendar: 'कैलेंडर में जोड़ें', record: 'समय का रिकॉर्ड', review: 'यह ट्रेन कैसी रही?', thanks: 'धन्यवाद',
     demoBadge: 'डेमो · नमूना डेटा · 30× गति', remove: 'हटाएँ', install: 'अलर्ट के लिए Nama Rail को होम स्क्रीन पर जोड़ें',
+    hotelsWait: 'स्टेशन के पास होटल खोज रहे हैं। इसमें एक मिनट लग सकता है।', hotelsNone: 'OpenStreetMap पर इस स्टेशन के पास कोई होटल नहीं मिला।',
     familyTitle: 'साझा यात्रा · केवल देखें', planB: 'प्लान B पर निर्भर',
   },
 };

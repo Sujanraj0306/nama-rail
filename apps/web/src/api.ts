@@ -33,6 +33,7 @@ export const api = {
     }
   },
   recovery: (token: string, i?: number) => req<any>('GET', `/trips/${token}/recovery${i !== undefined ? `?i=${i}` : ''}`),
+  hotels: (code: string, night: number) => req<{ hotels: any[]; pending: boolean }>('GET', `/hotels/${code}?night=${night}`),
   record: (trainNo: string) => req<any>('GET', `/trains/${trainNo}/record`),
   push: (token: string, subscription: PushSubscriptionJSON) => req('POST', `/trips/${token}/push`, { subscription }),
   position: (token: string, b: { legId: string; lat: number; lon: number; device: string }) => req('POST', `/trips/${token}/position`, b),
