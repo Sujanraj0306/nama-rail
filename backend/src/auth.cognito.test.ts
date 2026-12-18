@@ -15,7 +15,7 @@ vi.mock('./db', () => ({
 }));
 vi.mock('./whatsapp', async (orig) => ({ ...(await orig<any>()), sendText: async () => true, sendTemplate: async () => true }));
 
-const fake = vi.hoisted(() => ({ users: new Set<string>(), calls: [] as string[], revoked: new Set<string>(), trigger: null as null | ((e: any) => Promise<any>), stealNonce: false }));
+const fake = vi.hoisted(() => ({ users: new Map<string, string>(), calls: [] as string[], revoked: new Set<string>(), trigger: null as null | ((e: any) => Promise<any>), stealNonce: false }));
 vi.mock('@aws-sdk/client-cognito-identity-provider', () => {
   const err = (name: string) => Object.assign(new Error(name), { name });
   const cmd = (name: string) => class { name = name; constructor(public input: any) {} };
@@ -24,8 +24,9 @@ vi.mock('@aws-sdk/client-cognito-identity-provider', () => {
     fake.calls.push(c.name);
     const i = c.input, t = fake.trigger!;
     switch (c.name) {
-      case 'AdminGetUser': if (!fake.users.has(i.Username)) throw err('UserNotFoundException'); return {};
-      case 'AdminCreateUser': if (i.MessageAction !== 'SUPPRESS') throw new Error('would send a Cognito message'); fake.users.add(i.Username); return {};
+      case 'AdminGetUser': if (!fake.users.has(i.Username)) throw err('UserNotFoundException'); return { UserStatus: fake.users.get(i.Username) };
+      case 'AdminCreateUser': if (i.MessageAction !== 'SUPPRESS') throw new Error('would send a Cognito message'); fake.users.set(i.Username, 'FORCE_CHANGE_PASSWORD'); return { User: { UserStatus: 'FORCE_CHANGE_PASSWORD' } };
+      case 'AdminSetUserPassword': if (!i.Permanent || i.Password.length < 30) throw err('InvalidPasswordException'); fake.users.set(i.Username, 'CONFIRMED'); return {};
       case 'AdminInitiateAuth': {
         if (i.AuthFlow !== 'CUSTOM_AUTH') throw err('InvalidParameterException');
         const d = await t(ev('DefineAuthChallenge_Authentication', i.AuthParameters.USERNAME, { session: [], userNotFound: !fake.users.has(i.AuthParameters.USERNAME) }));
@@ -39,6 +40,7 @@ vi.mock('@aws-sdk/client-cognito-identity-provider', () => {
         const v = await t(ev('VerifyAuthChallengeResponse_Authentication', user, { challengeAnswer: i.ChallengeResponses.ANSWER, privateChallengeParameters: {} }));
         const d = await t(ev('DefineAuthChallenge_Authentication', user, { session: [{ challengeName: 'CUSTOM_CHALLENGE', challengeResult: v.response.answerCorrect }] }));
         if (!d.response.issueTokens) throw err('NotAuthorizedException');
+        if (fake.users.get(user) === 'FORCE_CHANGE_PASSWORD') return { ChallengeName: 'NEW_PASSWORD_REQUIRED', Session: 'x' }; // what real Cognito does
         return { AuthenticationResult: { IdToken: `id.${user}`, AccessToken: `acc.${user}`, RefreshToken: `rt.${user}`, ExpiresIn: 3600 } };
       }
       case 'InitiateAuth': if (fake.revoked.has(i.AuthParameters.REFRESH_TOKEN)) throw err('NotAuthorizedException'); return { AuthenticationResult: { IdToken: 'id2', AccessToken: 'acc2', ExpiresIn: 3600 } };
@@ -51,7 +53,7 @@ vi.mock('@aws-sdk/client-cognito-identity-provider', () => {
   return {
     CognitoIdentityProviderClient: class { send = send; },
     AdminGetUserCommand: cmd('AdminGetUser'), AdminCreateUserCommand: cmd('AdminCreateUser'), AdminInitiateAuthCommand: cmd('AdminInitiateAuth'),
-    AdminRespondToAuthChallengeCommand: cmd('AdminRespondToAuthChallenge'), InitiateAuthCommand: cmd('InitiateAuth'), RevokeTokenCommand: cmd('RevokeToken'),
+    AdminRespondToAuthChallengeCommand: cmd('AdminRespondToAuthChallenge'), AdminSetUserPasswordCommand: cmd('AdminSetUserPassword'), InitiateAuthCommand: cmd('InitiateAuth'), RevokeTokenCommand: cmd('RevokeToken'),
     AdminUserGlobalSignOutCommand: cmd('AdminUserGlobalSignOut'), AdminDeleteUserCommand: cmd('AdminDeleteUser'),
   };
 });
@@ -74,11 +76,12 @@ describe('auth with Cognito (simulated)', () => {
     const r = await login('9876543210');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ idToken: 'id.+919876543210', accessToken: 'acc.+919876543210', refreshToken: 'rt.+919876543210', expiresIn: 3600, phoneMasked: '••••••3210' });
-    expect(fake.calls).toEqual(['AdminGetUser', 'AdminCreateUser', 'AdminInitiateAuth', 'AdminRespondToAuthChallenge']);
+    expect(fake.calls).toEqual(['AdminGetUser', 'AdminCreateUser', 'AdminSetUserPassword', 'AdminInitiateAuth', 'AdminRespondToAuthChallenge']);
+    expect(fake.users.get('+919876543210')).toBe('CONFIRMED');
     expect([...store.keys()].filter((k) => k.startsWith('AUTHNONCE#'))).toEqual([]);
     fake.calls.length = 0;
     expect((await login('9876543210')).status).toBe(200);
-    expect(fake.calls).not.toContain('AdminCreateUser');
+    expect(fake.calls).toEqual(['AdminGetUser', 'AdminInitiateAuth', 'AdminRespondToAuthChallenge']); // existing user: no create, no password
   });
 
   it('a used nonce is refused (replay), so Cognito issues no tokens', async () => {

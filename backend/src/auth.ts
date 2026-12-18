@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { AdminCreateUserCommand, AdminGetUserCommand, AdminInitiateAuthCommand, AdminRespondToAuthChallengeCommand, InitiateAuthCommand, RevokeTokenCommand } from '@aws-sdk/client-cognito-identity-provider';
+import { AdminCreateUserCommand, AdminGetUserCommand, AdminInitiateAuthCommand, AdminRespondToAuthChallengeCommand, AdminSetUserPasswordCommand, InitiateAuthCommand, RevokeTokenCommand } from '@aws-sdk/client-cognito-identity-provider';
 import { GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { ddb, del, get, put, query } from './db';
@@ -243,12 +243,18 @@ async function localTokens(phone: string) {
 
 async function cognitoTokens(phone: string) {
   const c = cognito(), UserPoolId = poolId(), ClientId = clientId();
-  try { await c.send(new AdminGetUserCommand({ UserPoolId, Username: phone })); }
+  let status: string | undefined;
+  try { status = (await c.send(new AdminGetUserCommand({ UserPoolId, Username: phone }))).UserStatus; }
   catch (e: any) {
     if (e?.name !== 'UserNotFoundException') throw e;
     try {
-      await c.send(new AdminCreateUserCommand({ UserPoolId, Username: phone, MessageAction: 'SUPPRESS', UserAttributes: [{ Name: 'phone_number', Value: phone }, { Name: 'phone_number_verified', Value: 'true' }] }));
-    } catch (e2: any) { if (e2?.name !== 'UsernameExistsException') throw e2; }
+      status = (await c.send(new AdminCreateUserCommand({ UserPoolId, Username: phone, MessageAction: 'SUPPRESS', UserAttributes: [{ Name: 'phone_number', Value: phone }, { Name: 'phone_number_verified', Value: 'true' }] }))).User?.UserStatus ?? 'FORCE_CHANGE_PASSWORD';
+    } catch (e2: any) { if (e2?.name !== 'UsernameExistsException') throw e2; status = 'FORCE_CHANGE_PASSWORD'; }
+  }
+  // New users start in FORCE_CHANGE_PASSWORD, and Cognito would answer the custom challenge with NEW_PASSWORD_REQUIRED.
+  // A random permanent password confirms them. It is never stored or shown, and the client allows no password sign-in.
+  if (status === 'FORCE_CHANGE_PASSWORD') {
+    await c.send(new AdminSetUserPasswordCommand({ UserPoolId, Username: phone, Password: `${randomBytes(24).toString('base64url')}aA1!`, Permanent: true }));
   }
   // The nonce is written before Cognito asks for it; the Verify trigger reads and deletes it in one step.
   const nonce = randomBytes(32).toString('base64url');

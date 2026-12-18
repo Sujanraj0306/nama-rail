@@ -75,6 +75,7 @@ Resources:
             - Effect: Allow
               Action:
                 - cognito-idp:AdminCreateUser
+                - cognito-idp:AdminSetUserPassword
                 - cognito-idp:AdminGetUser
                 - cognito-idp:AdminInitiateAuth
                 - cognito-idp:AdminRespondToAuthChallenge
