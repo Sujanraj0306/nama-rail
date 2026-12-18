@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ArrivalState, type ConnectionResult, type Level, type MonitorState } from '@nama/engine';
-import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary } from './api';
+import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
 import { checkedText, countdown, istYmd, pretty, riskLine } from './flow';
 import { dayTime, Dict, Lang, LEVEL_UI, mins, time } from './i18n';
 import { localArrivals, localEvaluate } from './offline';
@@ -214,7 +214,9 @@ function AddMore({ view, t, lang, onAdded, onDone }: { view: TripView; t: Dict; 
         <TrainForm t={t} lang={lang} busy={busy} initial={{ date: last ? istYmd(last.schedArr) : undefined, from: last ? { code: last.to, name: last.toName ?? last.to } : null }}
           onSubmit={(x) => run(async () => {
             const c = await api.create({ trains: [x], lang });
-            const m = await api.merge(view.token, c.token); // the new train joins this trip
+            let m;
+            try { m = await api.merge(view.token, c.token); } // the new train joins this trip
+            catch (e) { tripsAdded(c, `${pretty(x.from)} → ${pretty(x.to)}`, 'train'); throw e; } // keep it as its own trip in My trips
             forgetTrip(c.token);
             return m.warnings.join(' ');
           })} />
