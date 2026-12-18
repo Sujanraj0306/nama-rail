@@ -253,6 +253,7 @@ export async function addLegs(token: string, input: { text?: string; pnrs?: stri
   const known = new Set(t.legs.map((l) => l.pnr));
   const { legs, warnings } = sortAndCheck([...t.legs, ...more.filter((l) => !known.has(l.pnr))]);
   t.legs = legs.map((l, i) => ({ ...l, id: l.id ?? `L${i + 1}` }));
+  t.trackingFrom = Math.min(t.trackingFrom ?? Infinity, defaultTrackingFrom(t.legs)); // an earlier train moves the start
   await save(t);
   return { warnings };
 }
