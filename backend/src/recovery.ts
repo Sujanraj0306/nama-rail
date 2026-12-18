@@ -8,11 +8,12 @@ export interface Hotel { name: string; lat: number; lon: number; distM: number; 
 export interface Recovery {
   at: string; atName: string; sample: boolean;
   onward: TrainOption[]; back: TrainOption[];
-  /** when the train list was fetched; note says when nothing is available or the source is down */
-  checkedAt: number; note?: string;
+  /** when the train list was fetched; note says when nothing is available or the source is down (noteCode: the same, for the app's language) */
+  checkedAt: number; note?: string; noteCode?: 'liveDown' | 'noDirect' | 'partly';
   todayRule: string; tatkal: string;
   stay: { retiringRoomUrl: string; hotels: Hotel[]; hotelsPending: boolean; night: number; note: string };
-  refund: { deadline?: number; linkedNeeded: boolean; steps: string[]; url: string };
+  /** trainNo: the train the refund is for (the steps name it; the app words them in Hindi from it) */
+  refund: { deadline?: number; linkedNeeded: boolean; steps: string[]; url: string; trainNo?: string };
   summary?: string;
 }
 
@@ -88,11 +89,11 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
   await within(Promise.all([withPrices(onward, classes, 3), withPrices(back, classes, 2)]), Math.max(1_500, started + PRICES_BY_MS - Date.now()));
   const all = [...on, ...bk], ats = all.filter((r) => r.ok).map((r) => r.at!);
   const name = (code: string) => station(code)?.name ?? code;
-  let note: string | undefined;
-  if (all.length && !ats.length) note = 'Live train search is not available right now. Check IRCTC or NTES before you decide.';
-  else if (!onward.length) note = `No direct train found from ${name(c.at)} to ${name(finalTo)} today or tomorrow. Check IRCTC for routes with a change.`;
-  else if (ats.length < all.length) note = 'Some train searches failed; the list may be incomplete.';
-  return { onward, back, note, checkedAt: ats.length ? Math.min(...ats) : Date.now() };
+  let note: string | undefined, noteCode: Recovery['noteCode'];
+  if (all.length && !ats.length) { note = 'Live train search is not available right now. Check IRCTC or NTES before you decide.'; noteCode = 'liveDown'; }
+  else if (!onward.length) { note = `No direct train found from ${name(c.at)} to ${name(finalTo)} today or tomorrow. Check IRCTC for routes with a change.`; noteCode = 'noDirect'; }
+  else if (ats.length < all.length) { note = 'Some train searches failed; the list may be incomplete.'; noteCode = 'partly'; }
+  return { onward, back, note, noteCode, checkedAt: ats.length ? Math.min(...ats) : Date.now() };
 }
 
 /** Plan B for one change. `deadline`: when the answer must be ready (API Gateway gives a request 29 s). */
@@ -111,7 +112,7 @@ export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boo
     todayRule: 'Same-day seats are sold as Current Booking after the chart is prepared, until about 30 minutes before departure.',
     tatkal: 'Tatkal opens one day before the journey date (AC 10:00 AM, non-AC 11:00 AM). Set a reminder for tomorrow’s trains.',
     stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: hotels ?? [], hotelsPending: !hotels, night: day, note: 'Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel list from OpenStreetMap; prices on the booking site.' },
-    refund: { deadline: c.expectedArr + 3 * 60 * M, linkedNeeded: true, url: 'https://www.irctc.co.in/nget/txn/tdr', steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${legs[c.index + 1].trainNo}`, 'Reason: “Missing the connecting train due to late running of first train”'] },
+    refund: { deadline: c.expectedArr + 3 * 60 * M, linkedNeeded: true, url: 'https://www.irctc.co.in/nget/txn/tdr', trainNo: legs[c.index + 1].trainNo, steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${legs[c.index + 1].trainNo}`, 'Reason: “Missing the connecting train due to late running of first train”'] },
   };
   // the two-sentence plan B only in the time that is left; without it the screen still has every option
   const left = deadline - Date.now();

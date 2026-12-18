@@ -108,7 +108,7 @@ async function legsFromInput(text: string | undefined, pnrs: string[] | undefine
   let list = pnrs?.filter((p) => /^\d{10}$/.test(p)) ?? [];
   if (!list.length && text) list = extractPnrs(text);
   if (!list.length && text && text.length > 20) list = await pnrsFromText(text);
-  if (!list.length) throw new UserError('No 10-digit PNR found. Paste the booking SMS or type the PNR.');
+  if (!list.length) throw new UserError('No 10-digit PNR found. Paste the booking SMS or type the PNR.', 400, 'no-pnr');
   return legsFromPnrs(list, startIdx, started);
 }
 
@@ -235,13 +235,13 @@ async function legsFromTrains(trains: unknown): Promise<{ legs: TripLeg[]; warni
     if (s.got && live?.runningDays && !runsOn(live.runningDays, s.got.runDate)) {
       // the current timetable says no run starts that day: never save times for a train that does not run
       const k = [1, 2, 3, 4, 5, 6, 7].find((i) => runsOn(live.runningDays!, addDays(s.got!.runDate, i)));
-      throw new UserError(`Train ${trainNo} does not run from ${s.from} on ${dayName(date)}.${k ? ` The next one leaves on ${dayName(addDays(date, k))}.` : ''}`);
+      throw new UserError(`Train ${trainNo} does not run from ${s.from} on ${dayName(date)}.${k ? ` The next one leaves on ${dayName(addDays(date, k))}.` : ''}`, 400, 'not-running', { trainNo, from: s.from, date, ...(k ? { next: addDays(date, k) } : {}) });
     }
     if (!s.got) { s = sliceNear(trainNo, oldSchedule(trainNo, date), from, to, date); source = 'timetable2016'; }
     if (!s.got) {
       const on = (live?.stops ?? oldSchedule(trainNo, date) ?? []).map((x) => x.code);
       const hint = on.length ? ` It stops at ${on.length > 12 ? `${on.slice(0, 12).join(', ')}, …` : on.join(', ')}.` : ' Check the train number.';
-      throw new UserError(`Could not find train ${trainNo} going from ${from} to ${to}.${hint}`);
+      throw new UserError(`Could not find train ${trainNo} going from ${from} to ${to}.${hint}`, 400, 'train-not-found', { trainNo, from, to, ...(on.length ? { stops: on.slice(0, 12).join(', ') } : {}) });
     }
     if (s.warning) warnings.push(s.warning);
     const { stops, runDate } = s.got;
@@ -259,8 +259,8 @@ async function pnrsFromPicture(image: unknown): Promise<string[]> {
   let list: string[] | null;
   try { list = await pnrsFromImage(image); }
   catch (e) { throw new UserError(String((e as Error).message) === 'too-large' ? 'That picture is too large. Use one under 4 MB.' : 'Could not read that picture. Use a PNG or JPEG screenshot.'); }
-  if (list === null) throw new UserError('Reading ticket pictures is not available right now. Type or paste the PNR instead.');
-  if (!list.length) throw new UserError('No 10-digit PNR found in the picture. Type or paste the PNR instead.');
+  if (list === null) throw new UserError('Reading ticket pictures is not available right now. Type or paste the PNR instead.', 400, 'vision-off');
+  if (!list.length) throw new UserError('No 10-digit PNR found in the picture. Type or paste the PNR instead.', 400, 'no-pnr-picture');
   return list;
 }
 
@@ -286,11 +286,11 @@ export function sortAndCheck(legs: Leg[]): { legs: Leg[]; warnings: string[]; br
   }
   return { legs: sorted, warnings, broken };
 }
-const notConnected = (broken: string[]) => new UserError(`These trains do not connect: ${broken.join(' ')} Keep them as separate trips.`);
+const notConnected = (broken: string[]) => new UserError(`These trains do not connect: ${broken.join(' ')} Keep them as separate trips.`, 400, 'not-connected');
 
 /** A trip that belongs to an account changes only for that account: its link alone is not enough. */
 export function assertCanChange(t: TripMeta, phone: string | undefined) {
-  if (t.owner && t.owner !== phone) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403);
+  if (t.owner && t.owner !== phone) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403, 'owner-only');
 }
 
 /** Tracking starts 2 h before the first train leaves. */
@@ -519,6 +519,12 @@ function dataNote(t: TripMeta): string | undefined {
   const notes = [t.dataNote, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? OLD_TIMETABLE_NOTE : undefined].filter(Boolean);
   return notes.length ? notes.join('. ') : undefined;
 }
+/** The same notes as codes, for the app to show in the user's language. */
+function dataNoteCodes(t: TripMeta): ('liveDown' | 'timetable2016')[] | undefined {
+  if (t.demo) return undefined;
+  const codes = [t.dataNote ? 'liveDown' as const : undefined, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? 'timetable2016' as const : undefined].filter((x): x is 'liveDown' | 'timetable2016' => !!x);
+  return codes.length ? codes : undefined;
+}
 
 /** Public view: never includes PNRs or phone numbers. */
 export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
@@ -527,7 +533,7 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
   const arr = planArrivals({ id: t.token, legs: t.legs }, ev.obs, ev.now, ev.result.connections, (c) => station(c)?.name);
   return {
     tracking: { from: trackingFrom, started: trackingStarted(t) },
-    dataNote: dataNote(t),
+    dataNote: dataNote(t), dataNotes: dataNoteCodes(t),
     token: t.token, code: t.code, family: t.family, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
     legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined, trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
       scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt }; }),

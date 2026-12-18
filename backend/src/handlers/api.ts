@@ -176,7 +176,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     }
     return json(404, { error: 'Not found' });
   } catch (err: any) {
-    if (err instanceof UserError) return json(err.status, { error: err.message });
+    if (err instanceof UserError) return json(err.status, { error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.params ? { params: err.params } : {}) });
     console.error(err);
     return json(500, { error: 'Something went wrong. Please try again.' });
   }

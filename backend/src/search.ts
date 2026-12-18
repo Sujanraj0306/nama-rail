@@ -27,7 +27,8 @@ export interface Option {
   fare?: { cls: string; perPerson: number; total: number }; seats?: string; bookUrl: string;
 }
 export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin: number; level: Level; totalFare?: number; perPerson?: number }
-export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; direct: Option[]; oneChange: Route[] }
+/** noteCode names the note for the app (shown in the user's language); note is the English text. */
+export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; noteCode?: 'timetable2016' | 'nothing' | 'partly'; direct: Option[]; oneChange: Route[] }
 export interface SearchQuery { from: string; to: string; date: string; pax: number; cls: string }
 
 export const istDate = (t: number) => new Date(t + IST).toISOString().slice(0, 10);
@@ -173,7 +174,8 @@ export async function search(raw: Record<string, string | undefined>, now = Date
   // when the live list was fetched (the oldest answer used; cached answers can be up to 15 minutes old)
   const ats = worked.map((x) => x.at).filter((x): x is number => typeof x === 'number');
   const checkedAt = source === 'live' && ats.length ? Math.min(...ats) : Date.now();
-  return { checkedAt, source, ...(note ? { note } : {}), direct: directOpts, oneChange };
+  const noteCode = note === TIMETABLE_NOTE ? 'timetable2016' as const : note === NOTHING_NOTE ? 'nothing' as const : note === PARTLY_NOTE ? 'partly' as const : undefined;
+  return { checkedAt, source, ...(note ? { note, noteCode } : {}), direct: directOpts, oneChange };
 }
 
 const ALL = Object.entries(stations as unknown as Record<string, [number, number, string]>).map(([code, [, , name]]) => ({ code, name, low: name.toLowerCase() }));
