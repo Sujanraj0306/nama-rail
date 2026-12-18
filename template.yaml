@@ -34,9 +34,13 @@ Parameters:
   RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
   UseCdn: { Type: String, Default: 'true', AllowedValues: ['true', 'false'] }
+  # Optional address for alarm emails (SNS; AWS sends a confirmation email that must be clicked first).
+  # Empty: the alarm topic has no subscribers and alarms only show on the dashboard and in the CloudWatch console.
+  AlertEmail: { Type: String, Default: '' }
 
 Conditions:
   HasCdn: !Equals [!Ref UseCdn, 'true']
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
   HasGoogleMaps: !Not [!Equals [!Ref GoogleMapsKey, '']]
   HasSearchKey: !Not [!Equals [!Ref SearchApiKey, '']]
 
@@ -296,6 +300,207 @@ Resources:
           return r;
         }
 
+  # Monitoring. Every alarm notifies this topic when it fires and when it clears; with AlertEmail set the topic emails
+  # that address. Nothing here references back into the functions, the API or the pool, so no cycles.
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties: { DisplayName: Nama Rail alarms }
+
+  AlertEmailSubscription:
+    Condition: HasAlertEmail
+    Type: AWS::SNS::Subscription
+    Properties: { TopicArn: !Ref AlertTopic, Protocol: email, Endpoint: !Ref AlertEmail }
+
+  # Lambda Errors = crashes, timeouts, out of memory. Errors the API catches come back as 500s: see Api5xxAlarm.
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-api-errors'
+      AlarmDescription: API function failed (crash or timeout) 3 or more times in 5 minutes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref ApiFn }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # No tick = no risk updates and no alerts. Missing data counts as stopped. Right after the first deploy it may fire
+  # once before the first runs are counted, then clear.
+  TickStoppedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-tick-stopped'
+      AlarmDescription: The every-minute tick did not run for 10 minutes, so trips get no updates or alerts
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{ Name: FunctionName, Value: !Ref TickFn }]
+      Statistic: Sum
+      Period: 600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  TickErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-tick-errors'
+      AlarmDescription: Tick function failed 3 or more times in 10 minutes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref TickFn }]
+      Statistic: Sum
+      Period: 600
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  HotelsErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-hotels-errors'
+      AlarmDescription: Hotels function failed 3 or more times in 15 minutes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref HotelsFn }]
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # Any failure here blocks phone sign-in.
+  AuthTriggerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-signin-trigger-errors'
+      AlarmDescription: Cognito sign-in trigger failed in the last 5 minutes, so phone sign-in may be broken
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref AuthTriggerFn }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # HTTP API metric names are lower case (5xx), unlike REST APIs (5XXError).
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-api-5xx'
+      AlarmDescription: HTTP API returned 5 or more server errors (5xx) in 5 minutes
+      Namespace: AWS/ApiGateway
+      MetricName: '5xx'
+      Dimensions: [{ Name: ApiId, Value: !Ref Api }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # Throttles of this stack's four functions summed (not the whole account, which may run other stacks).
+  ThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-lambda-throttles'
+      AlarmDescription: A Lambda function of this stack was throttled (account concurrency limit reached)
+      Metrics:
+        - { Id: total, Expression: 'SUM(FILL(METRICS(), 0))', Label: Throttles, ReturnData: true }
+        - Id: api
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/Lambda, MetricName: Throttles, Dimensions: [{ Name: FunctionName, Value: !Ref ApiFn }] }, Period: 300, Stat: Sum }
+        - Id: tick
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/Lambda, MetricName: Throttles, Dimensions: [{ Name: FunctionName, Value: !Ref TickFn }] }, Period: 300, Stat: Sum }
+        - Id: hotels
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/Lambda, MetricName: Throttles, Dimensions: [{ Name: FunctionName, Value: !Ref HotelsFn }] }, Period: 300, Stat: Sum }
+        - Id: auth
+          ReturnData: false
+          MetricStat: { Metric: { Namespace: AWS/Lambda, MetricName: Throttles, Dimensions: [{ Name: FunctionName, Value: !Ref AuthTriggerFn }] }, Period: 300, Stat: Sum }
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # Named after the stack ('nama-rail' in CI and deploy-cloudshell.sh): dashboard names are unique per account.
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Ref AWS::StackName
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            { "type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {
+              "title": "API requests and 5xx", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 300,
+              "metrics": [
+                ["AWS/ApiGateway", "Count", "ApiId", "${Api}", { "label": "Requests" }],
+                ["AWS/ApiGateway", "5xx", "ApiId", "${Api}", { "label": "5xx", "color": "#d62728", "yAxis": "right" }]
+              ] } },
+            { "type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {
+              "title": "API latency p90 (ms)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "p90", "period": 300,
+              "metrics": [["AWS/ApiGateway", "Latency", "ApiId", "${Api}", { "label": "Latency p90" }]] } },
+            { "type": "metric", "x": 0, "y": 6, "width": 12, "height": 6, "properties": {
+              "title": "Tick runs per minute (expected 1)", "region": "${AWS::Region}", "view": "timeSeries", "stat": "Sum", "period": 60,
+              "metrics": [["AWS/Lambda", "Invocations", "FunctionName", "${TickFn}", { "label": "Tick invocations" }]],
+              "yAxis": { "left": { "min": 0 } } } },
+            { "type": "alarm", "x": 12, "y": 6, "width": 12, "height": 6, "properties": {
+              "title": "Alarms",
+              "alarms": ["${ApiErrorsAlarm.Arn}", "${Api5xxAlarm.Arn}", "${TickStoppedAlarm.Arn}", "${TickErrorsAlarm.Arn}",
+                         "${HotelsErrorsAlarm.Arn}", "${AuthTriggerErrorsAlarm.Arn}", "${ThrottlesAlarm.Arn}"] } },
+            { "type": "metric", "x": 0, "y": 12, "width": 6, "height": 6, "properties": {
+              "title": "API function", "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+              "metrics": [
+                ["AWS/Lambda", "Invocations", "FunctionName", "${ApiFn}", { "stat": "Sum" }],
+                ["AWS/Lambda", "Errors", "FunctionName", "${ApiFn}", { "stat": "Sum", "color": "#d62728" }],
+                ["AWS/Lambda", "Duration", "FunctionName", "${ApiFn}", { "stat": "p90", "label": "Duration p90 (ms)", "yAxis": "right" }]
+              ] } },
+            { "type": "metric", "x": 6, "y": 12, "width": 6, "height": 6, "properties": {
+              "title": "Tick function", "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+              "metrics": [
+                ["AWS/Lambda", "Invocations", "FunctionName", "${TickFn}", { "stat": "Sum" }],
+                ["AWS/Lambda", "Errors", "FunctionName", "${TickFn}", { "stat": "Sum", "color": "#d62728" }],
+                ["AWS/Lambda", "Duration", "FunctionName", "${TickFn}", { "stat": "p90", "label": "Duration p90 (ms)", "yAxis": "right" }]
+              ] } },
+            { "type": "metric", "x": 12, "y": 12, "width": 6, "height": 6, "properties": {
+              "title": "Hotels function", "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+              "metrics": [
+                ["AWS/Lambda", "Invocations", "FunctionName", "${HotelsFn}", { "stat": "Sum" }],
+                ["AWS/Lambda", "Errors", "FunctionName", "${HotelsFn}", { "stat": "Sum", "color": "#d62728" }],
+                ["AWS/Lambda", "Duration", "FunctionName", "${HotelsFn}", { "stat": "p90", "label": "Duration p90 (ms)", "yAxis": "right" }]
+              ] } },
+            { "type": "metric", "x": 18, "y": 12, "width": 6, "height": 6, "properties": {
+              "title": "Sign-in trigger function", "region": "${AWS::Region}", "view": "timeSeries", "period": 300,
+              "metrics": [
+                ["AWS/Lambda", "Invocations", "FunctionName", "${AuthTriggerFn}", { "stat": "Sum" }],
+                ["AWS/Lambda", "Errors", "FunctionName", "${AuthTriggerFn}", { "stat": "Sum", "color": "#d62728" }],
+                ["AWS/Lambda", "Duration", "FunctionName", "${AuthTriggerFn}", { "stat": "p90", "label": "Duration p90 (ms)", "yAxis": "right" }]
+              ] } }
+          ]
+        }
+
 Outputs:
   AppUrl: { Value: !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'] }
   ApiUrl: { Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com' }
@@ -303,3 +508,4 @@ Outputs:
   DistributionId: { Condition: HasCdn, Value: !Ref Cdn }
   UserPoolId: { Value: !Ref UserPool }
   UserPoolClientId: { Value: !Ref UserPoolClient }
+  DashboardUrl: { Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/${Dashboard}' }
