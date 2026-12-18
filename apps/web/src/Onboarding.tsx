@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from './api';
+import { api, type TicketAdded } from './api';
 import { downloadVcf, waLink } from './contact';
 import { acct } from './i18n-account';
 import type { Lang } from './i18n';
@@ -29,8 +29,8 @@ export function Onboarding({ lang }: { lang: Lang }) {
 
   useEffect(() => {
     const show = () => setOpen(true);
-    const ticket = async () => {
-      if (!session.isSignedIn()) return;
+    const ticket = async (e: Event) => {
+      if ((e as CustomEvent<TicketAdded>).detail?.demo || !session.isSignedIn()) return; // the demo is not the user's own trip
       const onboarded = session.current()?.onboarded ?? (await session.me().catch(() => null))?.onboarded ?? true;
       if (!onboarded) setOpen(true);
     };

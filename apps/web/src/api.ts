@@ -88,9 +88,12 @@ export function tripSummary(v: TripView, pretty: (n: string | undefined, code: s
   return { title, firstDep: a?.schedDep, lastArr: z?.schedArr, demo: v.demo };
 }
 
-/** Save every trip a create call made and tell the rest of the app (the account unit listens for 'nama:ticket-added'). */
-export function tripsAdded(r: Created, title: string, via: 'search' | 'ticket' | 'train') {
+/** What 'nama:ticket-added' carries: My trips reloads on every one; the WhatsApp pop-up ignores the demo. */
+export interface TicketAdded { tokens: string[]; via: 'search' | 'ticket' | 'train'; demo: boolean }
+/** Save every trip a create call made and tell the rest of the app (My trips and the WhatsApp pop-up listen for 'nama:ticket-added'). */
+export function tripsAdded(r: Created, title: string, via: TicketAdded['via'], demo = false) {
   const all = r.trips?.length ? r.trips : [{ token: r.token, code: r.code }];
-  for (const x of [...all].reverse()) rememberTrip(x.token, title);
-  window.dispatchEvent(new CustomEvent('nama:ticket-added', { detail: { tokens: all.map((x) => x.token), via } }));
+  for (const x of [...all].reverse()) rememberTrip(x.token, title, demo ? { demo } : {});
+  const detail: TicketAdded = { tokens: all.map((x) => x.token), via, demo };
+  window.dispatchEvent(new CustomEvent('nama:ticket-added', { detail }));
 }

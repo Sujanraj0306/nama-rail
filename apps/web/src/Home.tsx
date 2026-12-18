@@ -15,7 +15,7 @@ export function Home({ t, lang }: { t: Dict; lang: Lang }) {
     setBusy(true); setErr('');
     try {
       const r = await api.create({ demo: true, lang });
-      tripsAdded(r, 'Demo: Delhi → Darbhanga', 'ticket');
+      tripsAdded(r, 'Demo: Delhi → Darbhanga', 'ticket', true);
       navigate(`/t/${r.token}`);
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
