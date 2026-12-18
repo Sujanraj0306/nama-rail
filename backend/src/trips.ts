@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, emptyState, extractPnrs, Leg, maskPnr, MonitorState, Observation, tick, Trip } from '@nama/engine';
+import { Alert, aggregate, ArrivalState, emptyState, extractPnrs, Leg, maskPnr, MonitorState, Observation, planArrivals, tick, Trip, upcomingArrivals } from '@nama/engine';
 import { ACTIVE, get, put, query, ttl } from './db';
 import { DEMO_SPEED, demoNow, demoObservations, demoTrip } from './demo';
 import { legFromPnr, liveStatus, pnrStatus, schedule, station } from './rail';
@@ -9,6 +9,8 @@ import { queueHotels } from './recovery';
 export interface TripMeta {
   pk: string; sk: 'META'; token: string; code: string; createdAt: number; lang: 'en' | 'hi';
   legs: Leg[]; state: MonitorState; demo?: { t0: number; createdAt: number }; alerts: Alert[]; ended?: boolean;
+  /** "your station is coming" alerts already sent, and the next ETA with one still due (see arrivals.ts) */
+  arrival?: ArrivalState & { next?: number };
 }
 
 const B62 = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -138,10 +140,13 @@ function crowdDelay(l: Leg, progressKm: number, now: number): number {
 /** Public view: never includes PNRs or phone numbers. */
 export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
   const latestBy = (trainNo: string) => ev.obs.filter((o) => o.trainNo === trainNo).sort((a, b) => b.at - a.at)[0];
+  const arr = planArrivals({ id: t.token, legs: t.legs }, ev.obs, ev.now, ev.result.connections, (c) => station(c)?.name);
   return {
     token: t.token, code: t.code, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
     legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined, trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled }; }),
     connections: ev.result.connections,
     alerts: t.alerts.slice(-10),
+    /** stations still ahead where the passenger gets down (none after a missed change) */
+    arrivals: upcomingArrivals(arr.targets, arr.etas, ev.now),
   };
 }

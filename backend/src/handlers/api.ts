@@ -7,6 +7,7 @@ import { addLegs, createTrip, evaluate, load, removeLeg, TripMeta, UserError, vi
 import { parseIncoming, sendText } from '../whatsapp';
 import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
+import { stepArrivals } from '../arrivals';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,9 +19,10 @@ const json = (status: number, body: unknown): APIGatewayProxyResultV2 => ({ stat
 async function liveView(t: TripMeta) {
   const ev = await evaluate(t);
   // Demo trips advance on every read so judges see alerts at demo speed.
-  if (t.demo && ev.alerts.length) {
-    t.state = ev.state;
-    for (const a of ev.alerts) { t.alerts.push(a); await notify(t.token, a, t.lang); }
+  const arrivals = t.demo ? stepArrivals(t, ev) : []; // "your station is coming"
+  if (t.demo && (ev.alerts.length || arrivals.length)) {
+    if (ev.alerts.length) t.state = ev.state;
+    for (const a of [...ev.alerts, ...arrivals]) { t.alerts.push(a); await notify(t.token, a, t.lang); }
     await put(t as any);
   }
   return view(t, ev);
