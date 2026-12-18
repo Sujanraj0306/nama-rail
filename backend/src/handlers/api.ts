@@ -1,14 +1,15 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
-import { maskPnr, statusLine } from '@nama/engine';
-import { get, put, query, ttl } from '../db';
-import { getAppUrl, learnAppUrl, notify, vapid } from '../notify';
+import { maskPnr } from '@nama/engine';
+import { put, query, ttl } from '../db';
+import { learnAppUrl, notify, vapid } from '../notify';
 import { buildRecovery, hotelsCached, queueHotels } from '../recovery';
 import { addLegs, createTrip, evaluate, load, mergeTrips, removeLeg, splitTrip, startTracking, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
-import { parseIncoming, sendText } from '../whatsapp';
+import { parseIncoming } from '../whatsapp';
+import { handleIncoming } from '../bot';
 import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
-import { authRoutes, handleLoginMessage, meRoutes, rawBody, userFromRequest, verifyWebhookSignature } from '../auth';
+import { authRoutes, meRoutes, rawBody, userFromRequest, verifyWebhookSignature } from '../auth';
 import { linkTrips } from '../accounts';
 import { stepArrivals } from '../arrivals';
 import { existsSync } from 'node:fs';
@@ -40,28 +41,9 @@ function record(trainNo: string, rows: { delayMin: number }[]) {
   return { trainNo, runs: delays.length, typicalDelayMin: sorted[Math.floor(sorted.length / 2)], onTime: delays.filter((d) => d <= 15).length, last: delays.slice(-14), sample };
 }
 
+/** WhatsApp webhook: each message goes to the bot (sign-in codes first, see bot.ts). */
 async function whatsapp(body: any) {
-  const APP_URL = await getAppUrl();
-  for (const m of parseIncoming(body)) {
-    if (await handleLoginMessage(m.from, m.text)) continue; // "LOGIN 482913": phone sign-in
-    const text = m.text.trim();
-    const code = text.match(/NR-[A-Z0-9]{4}/i)?.[0]?.toUpperCase();
-    if (code) {
-      const c = await get<{ token: string }>(`CODE#${code}`, 'META');
-      if (c) { await put({ pk: `PHONE#${m.from}`, sk: 'META', token: c.token, ttl: ttl(30) }); await put({ pk: `TRIP#${c.token}`, sk: `WA#${m.from}`, phone: m.from, ttl: ttl(30) }); }
-    }
-    const link = await get<{ token: string }>(`PHONE#${m.from}`, 'META');
-    if (/^stop$/i.test(text)) { await sendText(m.from, 'Alerts stopped. Send your trip code again to restart.'); continue; }
-    if (!link) { await sendText(m.from, `Welcome to Nama Rail. Open the app and tap “WhatsApp”, or send your trip code (like NR-AB12). Add a trip at ${APP_URL}`); continue; }
-    const t = await load(link.token);
-    if (!t) { await sendText(m.from, `That trip has ended. Add a new one at ${APP_URL}`); continue; }
-    const v = await liveView(t);
-    const c = v.connections.find((x: any) => !x.dependsOnPlanB && x.level !== 'green') ?? v.connections[0];
-    const page = /option|plan|room|hotel|stay/i.test(text) ? `/t/${t.token}/recovery` : `/t/${t.token}`;
-    const msg = c ? statusLine({ level: c.level, at: c.at, reason: c.reason, decideBy: c.decideBy, link: APP_URL + page, lang: t.lang })
-      : `🟢 ${v.legs[0]?.trainName ?? 'Your train'}: ${v.legs[0]?.delayMin ? v.legs[0].delayMin + ' min late' : 'on time'}.\n${APP_URL}${page}`;
-    await sendText(m.from, msg, ['Status', 'My options', 'Rooms near station']);
-  }
+  for (const m of parseIncoming(body)) await handleIncoming(m);
 }
 
 export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
