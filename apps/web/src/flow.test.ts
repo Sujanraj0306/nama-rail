@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import type { ConnectionResult } from '@nama/engine';
+import { addDays, changeGap, checkedText, countdown, dayDiff, dur, fitWithin, istYmd, orderTrips, pretty, riskLine, rupees, trainsFor } from './flow';
+import { dict } from './i18n';
+
+const M = 60_000, H = 3_600_000, DAY = 86_400_000;
+const T0 = Date.UTC(2026, 11, 19, 2, 0); // 19 Dec 2026, 7:30 am IST
+const conn = (p: Partial<ConnectionResult>): ConnectionResult => ({
+  index: 0, at: 'LKO', level: 'amber', marginMin: 0, expectedArr: T0, expectedDep: T0 + 25 * M, projectedDelayMin: 0, nextDelayMin: 0,
+  uncertain: false, dataAgeMin: 0, reason: '', dependsOnPlanB: false, alertLevel: 'amber', ...p,
+});
+const hhmm = (t: number) => new Date(t).toISOString().slice(11, 16);
+
+describe('countdown', () => {
+  it('says "Starts in" a day or more ahead, with whole days and hours', () => {
+    expect(countdown(T0 + DAY + 3 * H + 20 * M, T0 + 3 * DAY, T0).text).toBe('Starts in 1 day 3 h');
+    expect(countdown(T0 + 2 * DAY, T0 + 3 * DAY, T0).text).toBe('Starts in 2 days');
+    expect(countdown(T0 + DAY + 3 * H, T0 + 3 * DAY, T0, 'hi').text).toBe('1 दिन 3 घंटे में शुरू');
+  });
+  it('says "Departs in" within a day, rounding minutes up', () => {
+    expect(countdown(T0 + H, T0 + 5 * H, T0)).toEqual({ phase: 'before', text: 'Departs in 1 h' });
+    expect(countdown(T0 + 90 * M + 30_000, T0 + 5 * H, T0).text).toBe('Departs in 1 h 31 min');
+    expect(countdown(T0 + 10_000, T0 + 5 * H, T0).text).toBe('Departs in 1 min');
+    expect(countdown(T0 + 45 * M, T0 + 5 * H, T0, 'hi').text).toBe('45 मिनट में रवाना');
+  });
+  it('is "On the way" between the first departure and last arrival, then finished', () => {
+    expect(countdown(T0, T0 + 5 * H, T0 + H).phase).toBe('running');
+    expect(countdown(T0, T0 + 5 * H, T0 + 5 * H)).toEqual({ phase: 'done', text: 'Trip finished' });
+  });
+});
+
+describe('risk line per change', () => {
+  it('reads like "Change at Lucknow: Tight — 25 min to change, decide by …"', () => {
+    const l = riskLine(conn({ decideBy: T0 - 60 * M, marginMin: 25 }), 'Lucknow', 'Tight', hhmm);
+    expect(l.text).toBe('Change at Lucknow: Tight — 25 min to change, decide by 01:00');
+    expect(l.head).toBe('Change at Lucknow');
+  });
+  it('says when the next train leaves before you arrive, and when it depends on plan B', () => {
+    const l = riskLine(conn({ expectedArr: T0 + 70 * M, expectedDep: T0, level: 'red', dependsOnPlanB: true }), 'Lucknow', 'Missed', hhmm);
+    expect(l.detail).toBe('you arrive 1 h 10 min after the next train leaves, depends on plan B');
+    expect(changeGap(conn({ expectedArr: T0 + 70 * M, expectedDep: T0 }))).toBe(-70);
+  });
+  it('says how long the change needs when the time is short', () => {
+    // 29 min between the trains, a big junction needs 30: one minute short
+    expect(riskLine(conn({ expectedDep: T0 + 29 * M, marginMin: -1, level: 'orange' }), 'Lucknow', 'At risk', hhmm).detail).toBe('29 min to change (about 30 min needed)');
+    expect(riskLine(conn({ expectedDep: T0 + 2 * H, marginMin: 90, level: 'green' }), 'Lucknow', 'On track', hhmm).detail).toBe('2 h to change');
+  });
+  it('has a Hindi line', () => {
+    expect(riskLine(conn({ marginMin: 25 }), 'लखनऊ', 'कम समय', hhmm, 'hi').text).toBe('लखनऊ पर ट्रेन बदलें: कम समय — बदलने के लिए 25 मिनट');
+    expect(riskLine(conn({ marginMin: 10 }), 'लखनऊ', 'खतरे में', hhmm, 'hi').detail).toBe('बदलने के लिए 25 मिनट (लगभग 15 मिनट चाहिए)');
+  });
+});
+
+describe('my trips order', () => {
+  const now = T0;
+  it('puts current trips in departure order (even days apart) and finished ones after, newest first', () => {
+    const items = [
+      { token: 'c', title: 'C', firstDep: now + 5 * DAY, lastArr: now + 5 * DAY + 8 * H },
+      { token: 'a', title: 'A', firstDep: now - H, lastArr: now + 6 * H },
+      { token: 'old1', title: 'O1', firstDep: now - 5 * DAY, lastArr: now - 4 * DAY },
+      { token: 'u', title: 'unknown times' },
+      { token: 'b', title: 'B', firstDep: now + DAY, lastArr: now + DAY + 9 * H },
+      { token: 'old2', title: 'O2', firstDep: now - 2 * DAY, lastArr: now - DAY },
+    ];
+    const { current, past } = orderTrips(items, now);
+    expect(current.map((x) => x.token)).toEqual(['a', 'b', 'c', 'u']);
+    expect(past.map((x) => x.token)).toEqual(['old2', 'old1']);
+  });
+  it('keeps a trip that just finished in the current list for 6 h', () => {
+    expect(orderTrips([{ token: 'x', title: '', firstDep: now - 9 * H, lastArr: now - 5 * H }], now).current).toHaveLength(1);
+  });
+});
+
+describe('track a searched trip', () => {
+  it('sends each train with the IST date it leaves its boarding station (a next-day second train gets the next date)', () => {
+    const late = Date.UTC(2026, 11, 19, 19, 0); // 20 Dec, 0:30 am IST
+    expect(trainsFor([{ trainNo: '15708', trainName: 'Amrapali Express', from: 'LKO', to: 'MFP', dep: T0 }, { trainNo: '12562', from: 'MFP', to: 'DBG', dep: late }], '3A')).toEqual([
+      { trainNo: '15708', date: '2026-12-19', from: 'LKO', to: 'MFP', trainName: 'Amrapali Express', cls: '3A' },
+      { trainNo: '12562', date: '2026-12-20', from: 'MFP', to: 'DBG', cls: '3A' },
+    ]);
+  });
+});
+
+describe('small helpers', () => {
+  it('scales screenshots to at most 1600 px on the longer side, never up', () => {
+    expect(fitWithin(1080, 2400)).toEqual({ w: 720, h: 1600 });
+    expect(fitWithin(3200, 1800)).toEqual({ w: 1600, h: 900 });
+    expect(fitWithin(800, 600)).toEqual({ w: 800, h: 600 });
+  });
+  it('formats durations, money, dates and checked times', () => {
+    expect(dur(1090)).toBe('18 h 10 min');
+    expect(dur(120)).toBe('2 h');
+    expect(dur(45, 'hi')).toBe('45 मिनट');
+    expect(rupees(12345)).toBe('₹12,345');
+    expect(istYmd(Date.UTC(2026, 11, 18, 19, 0))).toBe('2026-12-19'); // 0:30 am IST next day
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(dayDiff(T0, T0 + 20 * H)).toBe(1);
+    expect(checkedText(T0 - 3 * M, T0, hhmm)).toBe('Checked 3 min ago');
+    expect(checkedText(T0 - 2 * H, T0, hhmm)).toBe('Checked at 00:00');
+    expect(pretty('DARBHANGA JN', 'DBG')).toBe('Darbhanga JN');
+    expect(pretty(undefined, 'DBG')).toBe('DBG');
+    expect(pretty('LUCKNOW WEST (ALH)', 'LNWT')).toBe('Lucknow West (ALH)');
+  });
+});
+
+describe('i18n', () => {
+  it('has every English string in Hindi too', () => {
+    expect(Object.keys(dict('hi')).sort()).toEqual(Object.keys(dict('en')).sort());
+    for (const k of ['clsNames', 'schedSrc'] as const) expect(Object.keys(dict('hi')[k]).sort()).toEqual(Object.keys(dict('en')[k]).sort());
+  });
+});

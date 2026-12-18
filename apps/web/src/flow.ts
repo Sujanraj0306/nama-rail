@@ -1,0 +1,101 @@
+/**
+ * Pure helpers for the trip flow screens (search, my trips, live): no React, no fetch, so they are unit tested.
+ * The risk level itself always comes from the engine (arithmetic); these only word it.
+ */
+import type { ConnectionResult } from '@nama/engine';
+import { prettyStation } from '@nama/engine';
+import type { Lang } from './i18n';
+
+const M = 60_000, H = 3_600_000, DAY = 86_400_000, IST = 5.5 * H;
+
+/** 'YYYY-MM-DD' of an instant in India. */
+export const istYmd = (t: number) => new Date(t + IST).toISOString().slice(0, 10);
+export const addDays = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+/** Whole calendar days (India) between two instants: 1 when a train arrives the next day. */
+export const dayDiff = (a: number, b: number) => Math.round((Date.parse(istYmd(b)) - Date.parse(istYmd(a))) / DAY);
+
+/** 'LUCKNOW' -> 'Lucknow', 'DARBHANGA JN' -> 'Darbhanga JN'. Missing names fall back to the code. */
+export const pretty = (name: string | undefined, code = '') => (name ? prettyStation(name).replace(/\(([a-z]{2,5})\)/g, (_, x: string) => `(${x.toUpperCase()})`) : code);
+
+/** '18 h 10 min' / '45 min' (no sign) */
+export function dur(min: number, lang: Lang = 'en'): string {
+  const m = Math.max(0, Math.round(min)), h = Math.floor(m / 60), r = m % 60;
+  const u = lang === 'hi' ? { h: 'घंटे', m: 'मिनट' } : { h: 'h', m: 'min' };
+  return h ? (r ? `${h} ${u.h} ${r} ${u.m}` : `${h} ${u.h}`) : `${r} ${u.m}`;
+}
+
+export type Phase = 'before' | 'running' | 'done';
+/**
+ * Countdown to the first departure: 'Starts in 1 day 3 h' a day or more ahead, 'Departs in 1 h 20 min' within a day,
+ * 'On the way' between the first departure and the last arrival, 'Trip finished' after.
+ */
+export function countdown(firstDep: number, lastArr: number, now: number, lang: Lang = 'en'): { phase: Phase; text: string } {
+  const hi = lang === 'hi';
+  if (now >= lastArr) return { phase: 'done', text: hi ? 'यात्रा पूरी हुई' : 'Trip finished' };
+  if (now >= firstDep) return { phase: 'running', text: hi ? 'यात्रा जारी है' : 'On the way' };
+  const left = firstDep - now;
+  if (left >= DAY) {
+    const d = Math.floor(left / DAY), h = Math.floor((left % DAY) / H);
+    const days = hi ? `${d} दिन` : `${d} ${d === 1 ? 'day' : 'days'}`;
+    const hours = h ? (hi ? ` ${h} घंटे` : ` ${h} h`) : '';
+    return { phase: 'before', text: hi ? `${days}${hours} में शुरू` : `Starts in ${days}${hours}` };
+  }
+  const m = Math.max(1, Math.ceil(left / M));
+  return { phase: 'before', text: hi ? `${dur(m, 'hi')} में रवाना` : `Departs in ${dur(m)}` };
+}
+
+/** Minutes between arriving and the next train leaving (negative: it leaves before you get there). */
+export const changeGap = (c: Pick<ConnectionResult, 'expectedArr' | 'expectedDep'>) => Math.round((c.expectedDep - c.expectedArr) / M);
+
+/**
+ * One status line per change, e.g. head 'Change at Lucknow', level 'Tight', detail '25 min to change, decide by 9:40 pm'.
+ * `time` formats the decide-by time (IST).
+ */
+export function riskLine(c: ConnectionResult, stationName: string, levelName: string, time: (t: number) => string, lang: Lang = 'en') {
+  const hi = lang === 'hi';
+  const gap = changeGap(c);
+  // the time a change needs here (platform change, or crossing town) is the gap minus the engine's margin
+  const need = gap - c.marginMin;
+  const tight = gap >= 0 && c.marginMin < 20 && need > 0 ? (hi ? ` (लगभग ${dur(need, 'hi')} चाहिए)` : ` (about ${dur(need)} needed)`) : '';
+  const parts = [gap >= 0 ? (hi ? `बदलने के लिए ${dur(gap, 'hi')}${tight}` : `${dur(gap)} to change${tight}`) : (hi ? `अगली ट्रेन जाने के ${dur(-gap, 'hi')} बाद पहुँचेंगे` : `you arrive ${dur(-gap)} after the next train leaves`)];
+  if (c.decideBy) parts.push(hi ? `${time(c.decideBy)} तक फ़ैसला करें` : `decide by ${time(c.decideBy)}`);
+  if (c.dependsOnPlanB) parts.push(hi ? 'प्लान B पर निर्भर' : 'depends on plan B');
+  const head = hi ? `${stationName} पर ट्रेन बदलें` : `Change at ${stationName}`;
+  const detail = parts.join(', ');
+  return { head, level: levelName, detail, text: `${head}: ${levelName} — ${detail}` };
+}
+
+/** When the user travels: train inputs for POST /trips { trains } from searched options (date = day the train leaves `from`, IST). */
+export interface TrainPick { trainNo: string; trainName?: string; from: string; to: string; dep: number }
+export const trainsFor = (opts: TrainPick[], cls?: string) =>
+  opts.map((o) => ({ trainNo: o.trainNo, date: istYmd(o.dep), from: o.from, to: o.to, ...(o.trainName ? { trainName: o.trainName } : {}), ...(cls ? { cls } : {}) }));
+
+/** A trip as My trips shows it: device and account trips, with the view when it loaded. */
+export interface TripItem { token: string; title: string; firstDep?: number; lastArr?: number; demo?: boolean }
+/**
+ * Time order: trips that are on the way or ahead first (earliest departure first, so train 1, train 2 … even days apart),
+ * then finished ones, most recent first. A trip with unknown times goes last among the current ones.
+ */
+export function orderTrips<T extends TripItem>(items: T[], now: number, keepMs = 6 * H): { current: T[]; past: T[] } {
+  const done = (x: T) => x.lastArr !== undefined && x.lastArr > 0 && now > x.lastArr + keepMs;
+  const key = (x: T) => (x.firstDep && x.firstDep > 0 ? x.firstDep : Infinity);
+  const current = items.filter((x) => !done(x)).sort((a, b) => key(a) - key(b));
+  const past = items.filter(done).sort((a, b) => (b.lastArr ?? 0) - (a.lastArr ?? 0));
+  return { current, past };
+}
+
+/** Scale a picture to fit within `max` px on its longer side (never enlarged). */
+export function fitWithin(w: number, h: number, max = 1600): { w: number; h: number } {
+  const s = Math.min(1, max / Math.max(w, h, 1));
+  return { w: Math.max(1, Math.round(w * s)), h: Math.max(1, Math.round(h * s)) };
+}
+
+/** 'Checked 3 min ago' style, or the time for older readings. */
+export function checkedText(at: number, now: number, time: (t: number) => string, lang: Lang = 'en'): string {
+  const m = Math.max(0, Math.round((now - at) / M));
+  if (lang === 'hi') return m < 1 ? 'अभी जाँचा' : m < 60 ? `${m} मिनट पहले जाँचा` : `${time(at)} पर जाँचा`;
+  return m < 1 ? 'Checked just now' : m < 60 ? `Checked ${m} min ago` : `Checked at ${time(at)}`;
+}
+
+/** Indian rupees with grouping: 12,345. */
+export const rupees = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
