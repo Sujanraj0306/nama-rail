@@ -37,9 +37,9 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     if (fallback || !el.current || map.current) return;
     const m = new maplibregl.Map({ container: el.current, style: 'https://tiles.openfreemap.org/styles/liberty', attributionControl: { compact: true }, interactive: true, center: coords[0], zoom: 5 });
     map.current = m;
-    m.on('load', () => { ready.current = true; draw(); });
+    m.on('load', () => { ready.current = true; draw(); const a = el.current?.querySelector('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open'); }); // credit stays, one tap away, without covering the route
     // No tiles (offline or blocked): switch to a plain background so the route and markers still draw.
-    m.on('error', () => { if (!ready.current && !(m as any)._namaPlain) { (m as any)._namaPlain = true; m.setStyle({ version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#EEF2E6' } }] }); m.once('style.load', () => { ready.current = true; draw(); }); } });
+    m.on('error', () => { if (!ready.current && !(m as any)._namaPlain) { (m as any)._namaPlain = true; m.setStyle({ version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#EAF2FD' } }] }); m.once('style.load', () => { ready.current = true; draw(); }); } });
     return () => { m.remove(); map.current = null; ready.current = false; };
   }, [fallback]);
 
@@ -51,7 +51,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     if (src) src.setData(data);
     else {
       m.addSource('route', { type: 'geojson', data });
-      m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': '#2563EB', 'line-width': 4, 'line-opacity': 0.8 } });
+      m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': '#1667F2', 'line-width': 4, 'line-opacity': 0.9 } });
     }
     markers.current.forEach((x) => x.remove()); markers.current = [];
     const mk = (html: string, ll: [number, number], title?: string) => { const d = document.createElement('div'); d.innerHTML = html; d.title = title ?? ''; markers.current.push(new maplibregl.Marker({ element: d }).setLngLat(ll).addTo(m)); };
@@ -60,8 +60,9 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     for (const p of pins ?? []) mk(`<a class="mk-pin" style="background:${p.color}" ${p.href ? `href="${p.href}" target="_blank" rel="noopener"` : ''}>${p.label}</a>`, [p.lon, p.lat]);
     const leg = legs.find((l) => l.id === runningLegId);
     const pt = leg && trainPoint(leg, now, progress);
-    if (pt) mk(`<div class="mk-train ${estimated ? 'est' : ''}">🚆</div>`, pt, 'Train');
+    if (pt) mk(`<div class="mk-train ${estimated ? 'est' : ''}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a2 2 0 0 1 2 2v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2zM4 11h16M8 21l2-3M16 21l-2-3"/></svg></div>`, pt, 'Train');
     const all = pins?.length ? pins.map((p) => [p.lon, p.lat] as [number, number]) : coords;
+    m.resize(); // the container is taller on laptops; without this the route is framed for the old size
     if (all.length) { const b = all.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(all[0], all[0])); m.fitBounds(b, { padding: 36, maxZoom: 14, duration: 0 }); }
   }
   useEffect(draw);

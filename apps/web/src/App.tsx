@@ -4,6 +4,7 @@ import { api, forgetTrip, LegView, myTrips, rememberTrip, TripView } from './api
 import { dayTime, dict, Lang, LEVEL_UI, mins, time } from './i18n';
 import { localEvaluate } from './offline';
 import { RouteMap, StopList } from './RouteMap';
+import { Icon } from './Icon';
 
 // ---------- tiny router
 export function navigate(to: string) { history.pushState({}, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }
@@ -17,10 +18,10 @@ export default function App() {
   const m = path.match(/^\/(t|f)\/([A-Za-z0-9]+)(\/recovery)?/);
   return (
     <div className="shell">
-      <header className="top">
-        <a className="logo" href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>Nama<b>Rail</b></a>
+      <header className="top"><div className="top-in">
+        <a className="logo" href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}><span className="mark"><Icon name="train" size={17} /></span><span>Nama <b>Rail</b></span></a>
         <button className="lang" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}>{lang === 'en' ? 'हिंदी' : 'English'}</button>
-      </header>
+      </div></header>
       {!m && <Home t={t} lang={lang} />}
       {m && m[1] === 't' && !m[3] && <Live token={m[2]} t={t} lang={lang} />}
       {m && m[1] === 't' && m[3] && <Recovery token={m[2]} t={t} lang={lang} />}
@@ -44,28 +45,36 @@ function Home({ t, lang }: { t: ReturnType<typeof dict>; lang: Lang }) {
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
   return (
-    <main>
-      <p className="tagline">{t.tagline}</p>
-      <section className="card">
-        <h2>{t.paste}</h2>
-        <p className="muted">{t.pasteHint}</p>
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="PNR: 24xxxxxx91, Trn: 12xxx, DOJ: 24-12-26 …" />
-        <button className="primary" disabled={busy || !text.trim()} onClick={() => go()}>{busy ? '…' : t.addTrip}</button>
-        {err && <p className="error">{err}</p>}
+    <main className="home">
+      <section className="hero">
+        <span className="eyebrow"><Icon name="shield" size={14} />{t.eyebrow}</span>
+        <h1 className="tagline">{t.tagline}</h1>
+        <p className="lede">{t.lede}</p>
+        <ul className="points">{t.points.map((x, i) => <li key={x}><span className="tick"><Icon name={['bell', 'wifiOff', 'undo'][i]} size={16} /></span>{x}</li>)}</ul>
       </section>
-      <button className="secondary wide" disabled={busy} onClick={() => go(true)}>▶ {t.demo}</button>
-      <p className="muted center small">{t.demoHint}</p>
-      {trips.length > 0 && (
-        <section>
-          <h3>{t.myTrips}</h3>
-          {trips.map((x) => (
-            <div className="row card slim" key={x.token}>
-              <a href={`/t/${x.token}`} onClick={(e) => { e.preventDefault(); navigate(`/t/${x.token}`); }}>{x.title || x.token}</a>
-              <button className="link" onClick={() => { forgetTrip(x.token); navigate('/'); }}>{t.remove}</button>
-            </div>
-          ))}
-        </section>
-      )}
+      <section className="panel">
+        <div className="card">
+          <h2>{t.paste}</h2>
+          <p className="muted">{t.pasteHint}</p>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="PNR: 24xxxxxx91, Trn: 12xxx, DOJ: 24-12-26 …" />
+          <button className="primary wide" disabled={busy || !text.trim()} onClick={() => go()}>{busy ? '…' : t.addTrip}</button>
+          {err && <p className="error">{err}</p>}
+        </div>
+        <div className="or">{t.or}</div>
+        <button className="secondary wide" disabled={busy} onClick={() => go(true)}><Icon name="play" size={15} fill />{t.demo}</button>
+        <p className="muted center small">{t.demoHint}</p>
+        {trips.length > 0 && (
+          <div className="trips">
+            <h3>{t.myTrips}</h3>
+            {trips.map((x) => (
+              <div className="row card slim" key={x.token}>
+                <a href={`/t/${x.token}`} onClick={(e) => { e.preventDefault(); navigate(`/t/${x.token}`); }}><Icon name="ticket" size={16} /><span>{x.title || x.token}</span></a>
+                <button className="link" onClick={() => { forgetTrip(x.token); navigate('/'); }}>{t.remove}</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </main>
   );
 }
@@ -111,7 +120,7 @@ function Live({ token, t, lang, family }: { token: string; t: ReturnType<typeof 
     api.position(token, { legId: running.id, lat: fix.lat, lon: fix.lon, device }).catch(() => {});
   }, [fix, share, view, offline]);
 
-  if (err && !view) return <main><p className="error">{err}</p><button className="secondary" onClick={() => navigate('/')}>←</button></main>;
+  if (err && !view) return <main><p className="error">{err}</p><button className="secondary" aria-label="Home" onClick={() => navigate('/')}><Icon name="back" size={16} /></button></main>;
   if (!view) return <main><div className="skeleton" /></main>;
 
   // offline: re-run the engine on the phone
@@ -135,47 +144,58 @@ function Live({ token, t, lang, family }: { token: string; t: ReturnType<typeof 
   const junctions = conns.map((c) => ({ code: c.at, color: LEVEL_UI[c.level].color }));
   const familyUrl = `${location.origin}/f/${token}`;
 
+  const lv = (l: keyof typeof LEVEL_UI) => ({ '--lv': LEVEL_UI[l].color, '--lv-tint': LEVEL_UI[l].tint, '--lv-ink': LEVEL_UI[l].ink }) as any;
   return (
-    <main>
+    <main className="live">
       {view.demo && <div className="badge">{t.demoBadge}</div>}
-      {family && <div className="badge soft">{t.familyTitle}</div>}
-      {offline && <div className="banner">{t.offline}</div>}
+      {family && <div className="badge soft"><Icon name="eye" size={14} />{t.familyTitle}</div>}
+      {offline && <div className="banner"><Icon name="wifiOff" size={18} /><span>{t.offline}</span></div>}
       {isNew && !family && <AddMore token={token} t={t} onDone={() => { setIsNew(false); history.replaceState({}, '', `/t/${token}`); load(); }} />}
 
-      {focus ? (
-        <section className="level" style={{ background: LEVEL_UI[focus.level].color }}>
-          <small>{t.connAt.toUpperCase()} {(view.legs.find((l) => l.to === focus.at)?.toName ?? focus.at).toUpperCase()}</small>
-          <h1>{LEVEL_UI[focus.level][lang]}</h1>
-          <p>{focus.reason}</p>
-          <p className="strong">{lang === 'hi' ? LEVEL_UI[focus.level].hiLine : LEVEL_UI[focus.level].enLine}{focus.decideBy ? ` ${t.decideBy} ${time(focus.decideBy)}.` : ''}</p>
-        </section>
-      ) : (
-        <section className="level" style={{ background: ui.color }}><h1>{running?.delayMin ? mins(running.delayMin) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1><p>{view.legs[0]?.trainName}</p></section>
-      )}
-      {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
-
-      <RouteMap legs={view.legs} now={now} progress={progress} runningLegId={runningLegId} junctions={junctions} estimated={!!offline} />
-      {offline && running && <StopList leg={running} now={now} />}
-
-      <Timeline legs={view.legs} conns={conns} t={t} lang={lang} />
-
-      {!family && (
-        <div className="actions">
-          {focus && focus.level !== 'green' && <button className="primary" onClick={() => navigate(`/t/${token}/recovery`)}>{t.options} →</button>}
-          <PushButton token={token} t={t} />
-          <WhatsAppButton code={view.code} t={t} />
-          <button className="secondary" onClick={async () => { try { await (navigator.share ? navigator.share({ title: 'Nama Rail', url: familyUrl }) : navigator.clipboard.writeText(familyUrl)); setToast(t.copied); } catch {} }}>👪 {t.share}</button>
-          <button className="secondary" onClick={() => downloadIcs(view)}>📅 {t.calendar}</button>
-          <label className="toggle card slim"><span><b>{t.help}</b><br /><small className="muted">{t.helpSub}</small></span>
-            <input type="checkbox" checked={share} onChange={(e) => { setShare(e.target.checked); localStorage.setItem('nama:share', e.target.checked ? '1' : '0'); }} /></label>
-          <Review view={view} t={t} />
+      <div className="live-grid">
+        <div className="col">
+          {focus ? (
+            <section className="level" style={lv(focus.level)}>
+              <small>{t.connAt.toUpperCase()} {(view.legs.find((l) => l.to === focus.at)?.toName ?? focus.at).toUpperCase()}</small>
+              <h1>{LEVEL_UI[focus.level][lang]}</h1>
+              <p>{focus.reason}</p>
+              <p className="strong">{lang === 'hi' ? LEVEL_UI[focus.level].hiLine : LEVEL_UI[focus.level].enLine}{focus.decideBy ? ` ${t.decideBy} ${time(focus.decideBy)}.` : ''}</p>
+              <div className="metric"><b>{mins(Math.abs(focus.marginMin))}</b>{focus.marginMin >= 0 ? t.spare : t.short}</div>
+            </section>
+          ) : (
+            <section className="level" style={lv(level)}><h1>{running?.delayMin ? mins(running.delayMin) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1><p>{view.legs[0]?.trainName}</p></section>
+          )}
+          {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
         </div>
-      )}
-      {view.alerts.length > 0 && (
-        <details className="card slim"><summary>Alerts ({view.alerts.length})</summary>
-          {view.alerts.slice().reverse().map((a, i) => <p key={i} className="small"><span className="dot" style={{ background: LEVEL_UI[a.to].color }} /> {dayTime(a.time)} · {LEVEL_UI[a.to][lang]} · {a.reason}</p>)}
-        </details>
-      )}
+
+        <div className="mapwrap">
+          <RouteMap legs={view.legs} now={now} progress={progress} runningLegId={runningLegId} junctions={junctions} estimated={!!offline} />
+          {offline && running && <StopList leg={running} now={now} />}
+        </div>
+
+        <div className="col">
+          <Timeline legs={view.legs} conns={conns} t={t} lang={lang} />
+          {!family && (
+            <div className="actions">
+              {focus && focus.level !== 'green' && <button className="primary wide" onClick={() => navigate(`/t/${token}/recovery`)}>{t.options}<Icon name="arrow" size={17} /></button>}
+              <div className="tiles">
+                <PushButton token={token} t={t} />
+                <button className="tile" onClick={async () => { try { await (navigator.share ? navigator.share({ title: 'Nama Rail', url: familyUrl }) : navigator.clipboard.writeText(familyUrl)); setToast(t.copied); } catch {} }}><span className="ib"><Icon name="users" /></span>{t.share}</button>
+                <button className="tile" onClick={() => downloadIcs(view)}><span className="ib"><Icon name="calendar" /></span>{t.calendar}</button>
+                <WhatsAppButton code={view.code} t={t} />
+              </div>
+              <label className="toggle card slim"><span><b>{t.help}</b><br /><small className="muted">{t.helpSub}</small></span>
+                <input type="checkbox" checked={share} onChange={(e) => { setShare(e.target.checked); localStorage.setItem('nama:share', e.target.checked ? '1' : '0'); }} /></label>
+              <Review view={view} t={t} />
+            </div>
+          )}
+          {view.alerts.length > 0 && (
+            <details className="card slim"><summary>Alerts ({view.alerts.length})</summary>
+              {view.alerts.slice().reverse().map((a, i) => <p key={i} className="alert"><span className="dot" style={{ background: LEVEL_UI[a.to].color }} /><span>{dayTime(a.time)} · <b>{LEVEL_UI[a.to][lang]}</b> · {a.reason}</span></p>)}
+            </details>
+          )}
+        </div>
+      </div>
       {toast && <div className="toast" onAnimationEnd={() => setToast('')}>{toast}</div>}
     </main>
   );
@@ -189,14 +209,14 @@ function AddMore({ token, t, onDone }: { token: string; t: ReturnType<typeof dic
   if (!adding) return (
     <section className="card accent"><h3>{t.whole}</h3><p className="muted">{t.wholeSub}</p>
       <button className="secondary wide" onClick={onDone}>{t.yesWhole}</button>
-      <button className="primary wide" onClick={() => setAdding(true)}>{t.change}</button></section>
+      <button className="primary wide" onClick={() => setAdding(true)}>{t.change}<Icon name="plus" size={17} /></button></section>
   );
   return (
     <section className="card accent"><h3>{t.addNext}</h3>
       <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="PNR …" />
       <button className="primary wide" disabled={busy || !text.trim()} onClick={async () => {
         setBusy(true); setMsg('');
-        try { const r = await api.addLegs(token, text); setText(''); setMsg(r.warnings.join(' ') || '✓'); setAdding(false); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
+        try { const r = await api.addLegs(token, text); setText(''); setMsg(r.warnings.join(' ')); setAdding(false); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
       }}>{busy ? '…' : t.addNext}</button>
       {msg && <p className="small">{msg}</p>}
     </section>
@@ -209,15 +229,15 @@ function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: Connection
       {legs.map((l, i) => {
         const c = conns[i];
         return (
-          <div key={l.id}>
-            <div className="leg">
-              <div><b>{l.trainName ?? l.trainNo}</b><div className="muted small">{l.trainNo}{l.pnr ? ` · PNR ${l.pnr}` : ''}</div>
-                <div className="small">{l.fromName ?? l.from} {dayTime(l.schedDep)} → {l.toName ?? l.to} {dayTime(l.schedArr)}</div></div>
+          <div key={l.id} className="leg">
+            <div className="row">
+              <div><div className="name">{l.trainName ?? l.trainNo}</div><div className="muted small">{l.trainNo}{l.pnr ? ` · PNR ${l.pnr}` : ''}</div></div>
               <div className={`delay ${l.cancelled ? 'bad' : (l.delayMin ?? 0) > 15 ? 'late' : 'ok'}`}>{l.cancelled ? 'Cancelled' : l.delayMin === undefined ? '—' : l.delayMin <= 0 ? (lang === 'hi' ? 'समय पर' : 'on time') : '+' + mins(l.delayMin)}</div>
             </div>
+            <div className="when"><span>{l.fromName ?? l.from}</span><span>{dayTime(l.schedDep)}</span><span>{l.toName ?? l.to}</span><span>{dayTime(l.schedArr)}</span></div>
             <TrackRecord trainNo={l.trainNo} t={t} />
             {c && (
-              <div className="chip" style={{ color: LEVEL_UI[c.level].color, background: LEVEL_UI[c.level].color + '1A' }}>
+              <div className="chip" style={{ color: LEVEL_UI[c.level].ink, background: LEVEL_UI[c.level].tint }}>
                 <span className="dot" style={{ background: LEVEL_UI[c.level].color }} />
                 {l.toName ?? c.at} · {c.marginMin >= 0 ? mins(c.marginMin) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
               </div>
@@ -236,7 +256,7 @@ function TrackRecord({ trainNo, t }: { trainNo: string; t: ReturnType<typeof dic
   const col = (d: number) => (d <= 15 ? '#16A34A' : d <= 60 ? '#D97706' : d <= 120 ? '#EA580C' : '#DC2626');
   return (
     <div className="record small">
-      <span className="muted">{t.record}: </span>usually {mins(r.typicalDelayMin)} late · on time {r.onTime}/{r.runs}{r.rating ? ` · ★ ${r.rating}` : ''}{r.sample ? ' · sample' : ''}
+      <span className="muted">{t.record}: </span>usually {mins(r.typicalDelayMin)} late · on time {r.onTime}/{r.runs}{r.rating ? <> · <Icon name="star" size={12} fill /> {r.rating}</> : ''}{r.sample ? ' · sample' : ''}
       <div className="dots">{r.last.map((d: number, i: number) => <span key={i} style={{ background: col(d) }} />)}</div>
     </div>
   );
@@ -259,14 +279,14 @@ function PushButton({ token, t }: { token: string; t: ReturnType<typeof dict> })
       localStorage.setItem('nama:push:' + token, '1'); setOn(true);
     } catch (e: any) { setMsg(e.message); }
   }
-  return <>{on ? <p className="ok small center">🔔 {t.alertsOn}</p> : <button className="secondary" onClick={enable}>🔔 {t.alerts}</button>}{msg && <p className="small muted">{msg}</p>}</>;
+  return <>{on ? <div className="btn tile on"><span className="ib"><Icon name="check" /></span>{t.alertsOn}</div> : <button className="tile" onClick={enable}><span className="ib"><Icon name="bell" /></span>{t.alerts}</button>}{msg && <p className="small muted note">{msg}</p>}</>;
 }
 
 function WhatsAppButton({ code, t }: { code: string; t: ReturnType<typeof dict> }) {
   const [num, setNum] = useState('');
   useEffect(() => { api.config().then((c) => setNum(c.whatsapp)).catch(() => {}); }, []);
   if (!num) return null;
-  return <a className="secondary btn wa" href={`https://wa.me/${num.replace(/\D/g, '')}?text=${encodeURIComponent(code)}`} target="_blank" rel="noopener">💬 {t.whatsapp}</a>;
+  return <a className="btn tile wa" href={`https://wa.me/${num.replace(/\D/g, '')}?text=${encodeURIComponent(code)}`} target="_blank" rel="noopener"><span className="ib"><Icon name="message" /></span>{t.whatsapp}</a>;
 }
 
 function Review({ view, t }: { view: TripView; t: ReturnType<typeof dict> }) {
@@ -283,14 +303,14 @@ function Review({ view, t }: { view: TripView; t: ReturnType<typeof dict> }) {
   return (
     <section className="card slim"><b>{t.review}</b> <span className="muted small">{l.trainName}</span>
       <div className="tags">{TAGS.map((x) => <button key={x} className={tags.includes(x) ? 'tag on' : 'tag'} onClick={() => setTags(tags.includes(x) ? tags.filter((y) => y !== x) : [...tags, x])}>{x}</button>)}</div>
-      <div className="stars">{[1, 2, 3, 4, 5].map((s) => <button key={s} onClick={() => rate(s)}>★</button>)}</div>
+      <div className="stars">{[1, 2, 3, 4, 5].map((s) => <button key={s} aria-label={`${s} of 5`} onClick={() => rate(s)}><Icon name="star" size={26} fill /></button>)}</div>
     </section>
   );
 }
 
 function downloadIcs(v: TripView) {
   const f = (t: number) => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  const ev = v.legs.map((l) => `BEGIN:VEVENT\nUID:${v.token}-${l.id}@namarail\nDTSTAMP:${f(Date.now())}\nDTSTART:${f(l.schedDep)}\nDTEND:${f(l.schedArr)}\nSUMMARY:🚆 ${l.trainName ?? l.trainNo}: ${l.fromName ?? l.from} → ${l.toName ?? l.to}\nDESCRIPTION:Live status: ${location.origin}/t/${v.token}\nEND:VEVENT`).join('\n');
+  const ev = v.legs.map((l) => `BEGIN:VEVENT\nUID:${v.token}-${l.id}@namarail\nDTSTAMP:${f(Date.now())}\nDTSTART:${f(l.schedDep)}\nDTEND:${f(l.schedArr)}\nSUMMARY:${l.trainName ?? l.trainNo}: ${l.fromName ?? l.from} → ${l.toName ?? l.to}\nDESCRIPTION:Live status: ${location.origin}/t/${v.token}\nEND:VEVENT`).join('\n');
   const blob = new Blob([`BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Nama Rail//EN\n${ev}\nEND:VCALENDAR`], { type: 'text/calendar' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'nama-rail-trip.ics'; a.click();
 }
@@ -302,9 +322,9 @@ function Recovery({ token, t, lang }: { token: string; t: ReturnType<typeof dict
   const [tab, setTab] = useState<'on' | 'back' | 'stay' | 'refund'>('on');
   const [, force] = useState(0);
   useEffect(() => { api.recovery(token).then((x) => setR({ ...x, fetchedAt: Date.now() })).catch((e) => setErr(e.message)); const i = setInterval(() => force((x) => x + 1), 1000); return () => clearInterval(i); }, [token]);
-  if (err) return <main><p className="error">{err}</p></main>;
-  if (!r) return <main><div className="skeleton" /></main>;
-  if (r.none) return <main><p>All connections are on track.</p></main>;
+  if (err) return <main className="recovery"><p className="error">{err}</p></main>;
+  if (!r) return <main className="recovery"><div className="skeleton" /></main>;
+  if (r.none) return <main className="recovery"><p className="card slim">All connections are on track.</p></main>;
   const tripNow = (r.now ?? Date.now()) + (Date.now() - r.fetchedAt) * (r.speed ?? 1);
   const left = r.refund.deadline ? Math.max(0, Math.min(3 * 3.6e6, r.refund.deadline - tripNow)) : 0;
   const hms = (ms: number) => `${Math.floor(ms / 3.6e6)}:${String(Math.floor((ms % 3.6e6) / 6e4)).padStart(2, '0')}:${String(Math.floor((ms % 6e4) / 1000)).padStart(2, '0')}`;
@@ -316,36 +336,36 @@ function Recovery({ token, t, lang }: { token: string; t: ReturnType<typeof dict
     </div>
   );
   return (
-    <main>
-      <button className="link" onClick={() => navigate(`/t/${token}`)}>← {lang === 'hi' ? 'वापस' : 'Back'}</button>
+    <main className="recovery">
+      <button className="link" onClick={() => navigate(`/t/${token}`)}><Icon name="back" size={16} />{lang === 'hi' ? 'वापस' : 'Back'}</button>
       <h2>{lang === 'hi' ? `${r.atName} पर आपके विकल्प` : `Your options at ${r.atName}`}</h2>
       {r.sample && <div className="badge">{t.demoBadge}</div>}
-      {r.summary && <p className="card slim">{r.summary}</p>}
+      {r.summary && <p className="card slim planb">{r.summary}</p>}
       <div className="tabs">
-        {([['on', '🚆 ' + t.continue], ['back', '↩ ' + t.goBack], ['stay', '🛏 ' + t.stay], ['refund', '₹ ' + t.refund]] as const).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+        {([['on', 'train', t.continue], ['back', 'undo', t.goBack], ['stay', 'bed', t.stay], ['refund', 'rupee', t.refund]] as const).map(([k, ic, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={ic} size={16} />{l}</button>)}
       </div>
       {tab === 'on' && <>
         <p className="small card slim"><b>{t.leaveToday}:</b> {r.todayRule}<br /><b>{t.leaveTomorrow}:</b> {r.tatkal}</p>
         {r.onward.length ? r.onward.map((o: any, i: number) => <Train key={i} o={o} />) : <p className="muted">No trains found from the live source. Check IRCTC directly.</p>}
-        <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener">{t.book} ↗</a>
+        <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener">{t.book}<Icon name="external" size={15} /></a>
       </>}
       {tab === 'back' && <>{r.back.length ? r.back.map((o: any, i: number) => <Train key={i} o={o} />) : <p className="muted">No return trains found from the live source.</p>}
-        <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener">{t.book} ↗</a></>}
+        <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener">{t.book}<Icon name="external" size={15} /></a></>}
       {tab === 'stay' && <>
-        <a className="card slim accent btn-card" href={r.stay.retiringRoomUrl} target="_blank" rel="noopener"><b>🅡 {t.retiring}</b><br /><span className="small muted">Inside the station · booked with your PNR ↗</span></a>
+        <a className="card slim accent btn-card" href={r.stay.retiringRoomUrl} target="_blank" rel="noopener"><span className="row"><b>{t.retiring}</b><Icon name="external" size={16} /></span><span className="small muted">Inside the station · booked with your PNR</span></a>
         <h3>{t.hotels}</h3>
-        <RouteMap legs={[]} now={0} junctions={[]} height={200} pins={r.stay.hotels.map((h: any, i: number) => ({ lat: h.lat, lon: h.lon, label: String(i + 1), color: '#EA580C', href: h.bookingUrl }))} />
+        <RouteMap legs={[]} now={0} junctions={[]} height={200} pins={r.stay.hotels.map((h: any, i: number) => ({ lat: h.lat, lon: h.lon, label: String(i + 1), color: '#1667F2', href: h.bookingUrl }))} />
         {r.stay.hotels.length ? r.stay.hotels.map((h: any, i: number) => (
           <div className="card slim" key={i}><div className="row"><b>{i + 1} · {h.name}</b><span className="small muted">{h.distM} m · {h.walkMin} min walk</span></div>
-            <div className="small"><a href={h.bookingUrl} target="_blank" rel="noopener">Price on Booking.com ↗</a> · <a href={h.mmtUrl} target="_blank" rel="noopener">MakeMyTrip ↗</a></div></div>
+            <div className="small"><a href={h.bookingUrl} target="_blank" rel="noopener">Price on Booking.com</a> · <a href={h.mmtUrl} target="_blank" rel="noopener">MakeMyTrip</a></div></div>
         )) : <p className="muted">Hotel list unavailable right now.</p>}
         <p className="small muted">{r.stay.note}</p>
       </>}
       {tab === 'refund' && <>
-        <section className="card center"><small className="muted">{t.fileWithin.toUpperCase()}</small><div className="countdown">{hms(left)}</div><small className="muted">3 h from the first train's arrival</small></section>
+        <section className="card center"><small className="over">{t.fileWithin}</small><div className="countdown">{hms(left)}</div><small className="muted">3 h from the first train's arrival</small></section>
         <ol className="card">{r.refund.steps.map((s: string) => <li key={s}>{s}</li>)}</ol>
         <p className="small card slim">This refund needs the two PNRs to be linked as a connecting journey on IRCTC. Tickets from some third-party apps can't use this reason.</p>
-        <a className="primary btn" href={r.refund.url} target="_blank" rel="noopener">IRCTC refund (TDR) ↗</a>
+        <a className="primary btn" href={r.refund.url} target="_blank" rel="noopener">IRCTC refund (TDR)<Icon name="external" size={15} /></a>
       </>}
     </main>
   );
