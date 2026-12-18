@@ -190,7 +190,14 @@ function sliceTrip(stops: Stop[] | null | undefined, from: string, to: string, d
   return last.arr === undefined ? null : { stops: out, runDate: al.runDate };
 }
 
-export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string }
+/**
+ * A train to track without a PNR. From a search result the app also sends the times it showed (`dep`/`arr`, epoch ms)
+ * and where they came from (`source`): when the current timetable cannot be read, they pick the right run of the 2016
+ * timetable or, failing that, become the leg's times (they are the search's times, never made up).
+ */
+export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string; dep?: number; arr?: number; source?: 'live' | 'timetable' }
+/** A 2016 run counts as the searched train when it leaves within this of the searched time. */
+const OLD_RUN_SLACK = 60 * M;
 const CLASS_RE = /^(SL|3A|2A|1A|CC|3E|2S|EC)$/;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayName = (ymd: string) => { const d = new Date(ymd + 'T00:00:00Z'); return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`; };
@@ -229,11 +236,15 @@ async function legsFromTrains(trains: unknown): Promise<{ legs: TripLeg[]; warni
     if (date < addDays(today, -2) || date > addDays(today, 120)) throw new UserError('Pick a date from 2 days ago up to 120 days ahead.');
     if (!station(from) || !station(to) || from === to) throw new UserError(`Check the stations for train ${trainNo}: pick them from the list.`);
     const cls = typeof x?.cls === 'string' && CLASS_RE.test(x.cls.toUpperCase()) ? x.cls.toUpperCase() : undefined;
-    return { trainNo, date, from, to, cls, trainName: x?.trainName };
+    // searched times: only a sane pair that leaves `from` on that date (else ignored, as from an older app)
+    const dep = Number(x?.dep), arr = Number(x?.arr);
+    const searched = Number.isFinite(dep) && Number.isFinite(arr) && arr > dep && arr - dep <= 4 * DAY && istDate(dep) === date
+      ? { dep, arr, live: x?.source === 'live' } : undefined;
+    return { trainNo, date, from, to, cls, trainName: x?.trainName, searched };
   });
   const started = Date.now();
   const warnings: string[] = [];
-  const legs = await Promise.all(inputs.map(async ({ trainNo, date, from, to, cls, trainName }, n) => {
+  const legs = await Promise.all(inputs.map(async ({ trainNo, date, from, to, cls, trainName, searched }, n) => {
     let source: ScheduleSource = 'railkit';
     const live = await within(schedule(trainNo, date, from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
     let s = sliceNear(trainNo, live?.stops, from, to, date);
@@ -241,6 +252,13 @@ async function legsFromTrains(trains: unknown): Promise<{ legs: TripLeg[]; warni
       // the current timetable says no run starts that day: never save times for a train that does not run
       const k = [1, 2, 3, 4, 5, 6, 7].find((i) => runsOn(live.runningDays!, addDays(s.got!.runDate, i)));
       throw new UserError(`Train ${trainNo} does not run from ${s.from} on ${dayName(date)}.${k ? ` The next one leaves on ${dayName(addDays(date, k))}.` : ''}`, 400, 'not-running', { trainNo, from: s.from, date, ...(k ? { next: addDays(date, k) } : {}) });
+    }
+    if (!s.got && searched) {
+      // a searched train: the 2016 run that leaves nearest the searched time, at the searched stations only; else the
+      // search's own times (a 2016 run can be a day out, and a station the 2016 data lacks must not be swapped)
+      const old = nearestOldRun(trainNo, from, to, date, searched.dep);
+      if (old && Math.abs(old.stops[0].dep! - searched.dep) <= OLD_RUN_SLACK) { s = { got: old, from, to }; source = 'timetable2016'; }
+      else { s = { got: searchedStops(from, to, searched, old), from, to }; source = searched.live ? 'railkit' : 'timetable2016'; }
     }
     if (!s.got) { s = sliceNear(trainNo, oldSchedule(trainNo, date), from, to, date); source = 'timetable2016'; }
     if (!s.got) {
@@ -256,6 +274,26 @@ async function legsFromTrains(trains: unknown): Promise<{ legs: TripLeg[]; warni
     return leg;
   }));
   return { legs, warnings };
+}
+
+/** The 2016 run of a train from `from` to `to` (these stations exactly) whose departure is nearest `dep`. */
+function nearestOldRun(trainNo: string, from: string, to: string, date: string, dep: number): { stops: Stop[]; runDate: string } | null {
+  let best: { stops: Stop[]; runDate: string } | null = null;
+  for (const d of [addDays(date, -1), date, addDays(date, 1)]) {
+    const got = sliceTrip(oldSchedule(trainNo, date), from, to, d);
+    if (got && (!best || Math.abs(got.stops[0].dep! - dep) < Math.abs(best.stops[0].dep! - dep))) best = got;
+  }
+  return best;
+}
+
+/**
+ * A leg from the searched times alone: the two stations with their positions. The run's start date (for live status)
+ * keeps the 2016 run's day count when that run exists, else the day the train leaves.
+ */
+function searchedStops(from: string, to: string, t: { dep: number; arr: number }, old: { stops: Stop[]; runDate: string } | null): { stops: Stop[]; runDate: string } {
+  const at = (code: string, x: { arr?: number; dep?: number }): Stop => { const st = station(code)!; return { code, name: st.name, lat: st.lat, lon: st.lon, ...x }; };
+  const days = old ? Math.round((istToEpoch(istYmd(old.stops[0].dep!), '00:00') - istToEpoch(old.runDate, '00:00')) / DAY) : 0;
+  return { stops: [at(from, { dep: t.dep }), at(to, { arr: t.arr })], runDate: addDays(istYmd(t.dep), -days) };
 }
 
 /** Ticket screenshot -> PNRs. */
@@ -321,7 +359,8 @@ async function newTrip(legs: TripLeg[], opts: { lang?: 'en' | 'hi'; owner?: stri
 
 const renumber = (legs: TripLeg[]) => legs.map((l, i) => ({ ...l, id: `L${i + 1}` }));
 
-export interface CreateInput { text?: string; pnrs?: string[]; demo?: boolean; lang?: 'en' | 'hi'; trains?: TrainInput[]; image?: string; owner?: string }
+/** route: the trains are one searched route (search -> Track this trip): always one trip, with warnings, never split. */
+export interface CreateInput { text?: string; pnrs?: string[]; demo?: boolean; lang?: 'en' | 'hi'; trains?: TrainInput[]; image?: string; owner?: string; route?: boolean }
 
 /** New trip(s). Tickets that do not connect (different places or days) become separate trips; `token` is the first. */
 export async function createTrip(input: CreateInput) {
@@ -336,6 +375,13 @@ export async function createTrip(input: CreateInput) {
   if (input.trains !== undefined) { const r = await legsFromTrains(input.trains); legs = r.legs; warnings.push(...r.warnings); }
   else if (input.image !== undefined) legs = await legsFromPnrs(await pnrsFromPicture(input.image), 0, started);
   else legs = await legsFromInput(input.text, input.pnrs, 0, started);
+  if (input.route === true && input.trains !== undefined && legs.length > 1) {
+    // the user picked these trains as one journey: keep them together, in their order, and say what looks wrong
+    const c = sortAndCheck(legs);
+    warnings.push(...c.warnings, ...c.broken.filter((b) => !c.warnings.some((w) => w.startsWith(b.slice(0, -1)))));
+    const t = await newTrip(legs, { lang: input.lang, owner: input.owner });
+    return { token: t.token, code: t.code, warnings, trips: [{ token: t.token, code: t.code }] };
+  }
   const groups = groupLegs(legs, station) as TripLeg[][];
   if (groups.length > 1) warnings.push(`These tickets do not connect, so they are saved as ${groups.length} separate trips.`);
   const trips: { token: string; code: string }[] = [];

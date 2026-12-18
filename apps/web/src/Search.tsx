@@ -5,6 +5,7 @@ import { Dict, errText, Lang, LEVEL_UI, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
 import { StationInput } from './StationInput';
+import { WARN_KEY } from './Tickets';
 
 const CLASSES = ['SL', '3A', '2A'] as const;
 interface Query { from: Station | null; to: Station | null; date: string; pax: number; cls: string }
@@ -93,8 +94,10 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
   async function track(key: string, opts: Option[]) {
     setBusy(key); setErr('');
     try {
-      const c = await api.create({ trains: trainsFor(opts, r.cls), lang });
+      // a route stays one trip; what the server noticed (a change of stations, times it could not confirm) shows on the trip
+      const c = await api.create({ trains: trainsFor(opts, r.cls, r.source), lang, ...(opts.length > 1 ? { route: true } : {}) });
       tripsAdded(c, `${pretty(opts[0].fromName, opts[0].from)} → ${pretty(opts[opts.length - 1].toName, opts[opts.length - 1].to)}`, 'search');
+      if (c.warnings?.length) sessionStorage.setItem(WARN_KEY, JSON.stringify({ token: c.token, warnings: c.warnings }));
       navigate(`/t/${c.token}`);
     } catch (e: any) { setErr(errText(e, lang)); } finally { setBusy(''); }
   }

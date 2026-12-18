@@ -137,7 +137,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       }
       // only known fields from the body: the owner comes from a valid sign-in token, never from the client
       const user = await userFromRequest(e);
-      const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone });
+      const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone, route: body?.route === true });
       if (user) await linkTrips(user.phone, [r.token, ...(r.trips ?? []).map((x) => x.token)]);
       return json(201, r);
     }

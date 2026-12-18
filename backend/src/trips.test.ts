@@ -104,6 +104,47 @@ describe('trips from trains (no PNR)', () => {
     expect(far.status).toBe(400);
     expect(far.body.error).toMatch(/It stops at NDLS, LJN, DBG\./);
   });
+  it('a searched route with no current timetable: one trip, the searched run and stations, never two unrelated trips', async () => {
+    // 2016: 12651 left Madurai at 23:55 and 12296 ran Chennai Central -> Krishnarajapuram (no Perambur, no SMVT then)
+    useTimetable({ trains: {
+      '12651': ['Sampark Kranti', 'SL,3A', [['MDU', -1, 1435], ['MS', 1970, 1980]]],
+      '12296': ['Sanghamitra Express', 'SL,3A', [['MAS', -1, 840], ['KJM', 1176, -1]]],
+    } });
+    const t = (d: string, hm: string) => istToEpoch(d, hm);
+    const route = [
+      { trainNo: '12651', date: D, from: 'MDU', to: 'MS', dep: t(D, '01:05'), arr: t(D, '08:25'), source: 'live' },
+      { trainNo: '12296', date: D, from: 'PER', to: 'SMVB', dep: t(D, '09:45'), arr: t(D, '16:10'), source: 'live' },
+    ];
+    const c = await call('POST', '/trips', { trains: route, route: true });
+    expect(c.status).toBe(201);
+    expect(c.body.trips).toHaveLength(1);
+    expect(c.body.warnings.join(' ')).toMatch(/You change stations in Chennai \(Chennai Egmore → PERAMBUR\)/);
+    const v = (await call('GET', `/trips/${c.body.token}`)).body;
+    expect(v.legs.map((l: any) => [l.trainNo, l.from, l.to, l.schedDep, l.schedArr, l.scheduleSource])).toEqual([
+      ['12651', 'MDU', 'MS', t(D, '01:05'), t(D, '08:25'), 'railkit'], // 70 min off the 2016 run: the searched times
+      ['12296', 'PER', 'SMVB', t(D, '09:45'), t(D, '16:10'), 'railkit'], // 2016 lacks both stations: never swapped
+    ]);
+    expect(v.legs[1].stops.map((x: any) => x.code)).toEqual(['PER', 'SMVB']);
+    expect(v.connections).toHaveLength(1);
+    expect(v.connections[0].at).toBe('MS');
+    // a searched time within an hour of a 2016 run picks that run (the right day), labelled 2016
+    const near = await call('POST', '/trips', { trains: [{ trainNo: '12651', date: D1, from: 'MDU', to: 'MS', dep: t(D1, '00:20'), arr: t(D1, '08:30'), source: 'live' }] });
+    const l = (await load(near.body.token))!.legs[0];
+    expect([l.schedDep, l.schedArr, l.scheduleSource]).toEqual([t(D, '23:55'), t(D1, '08:50'), 'timetable2016']);
+    // times from a 2016 search are labelled 2016 too; without searched times the old rule applies (run of that date)
+    const old = await call('POST', '/trips', { trains: [{ trainNo: '12296', date: D, from: 'PER', to: 'SMVB', dep: t(D, '09:45'), arr: t(D, '16:10'), source: 'timetable' }] });
+    expect((await load(old.body.token))!.legs[0].scheduleSource).toBe('timetable2016');
+    const bare = await call('POST', '/trips', { trains: [{ trainNo: '12651', date: D, from: 'MDU', to: 'MS' }] });
+    expect((await load(bare.body.token))!.legs[0].schedDep).toBe(t(D, '23:55'));
+    // nonsense times are ignored (the date must match, the arrival must follow)
+    const bad = await call('POST', '/trips', { trains: [{ trainNo: '12651', date: D, from: 'MDU', to: 'MS', dep: t(D1, '01:05'), arr: t(D, '08:25') }] });
+    expect((await load(bad.body.token))!.legs[0].schedDep).toBe(t(D, '23:55'));
+  });
+  it('a route whose trains look wrong stays one trip, with the reason as a warning', async () => {
+    const c = await call('POST', '/trips', { route: true, trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }, { trainNo: '15211', date: D9, from: 'LJN', to: 'DBG' }] });
+    expect(c.body.trips).toHaveLength(1);
+    expect((await load(c.body.token))!.legs.map((l) => l.trainNo)).toEqual(['12554', '15211']);
+  });
   it('the request body cannot set the owner; createTrip can (auth unit)', async () => {
     const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }], owner: 'someone' });
     expect((await load(c.body.token))!.owner).toBeUndefined();

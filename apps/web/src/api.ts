@@ -70,7 +70,8 @@ export interface HotelsResponse {
   hotels?: Hotel[]; pending?: boolean; attribution?: HotelSource; googleMapsUrl?: string; bookingUrl?: string; mmtUrl?: string; web?: WebRooms;
   lookupFailed?: boolean;
 }
-export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string }
+/** dep/arr/source: the times a search showed (the server keeps that run when the current timetable cannot be read) */
+export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string; dep?: number; arr?: number; source?: 'live' | 'timetable' }
 export interface Created { token: string; code: string; warnings: string[]; trips?: { token: string; code: string }[] }
 
 /** An API error with its HTTP status (404: the trip is gone, e.g. merged into another). */
@@ -101,7 +102,8 @@ async function cachedView(path: string, key: string): Promise<{ view: TripView; 
 
 export const api = {
   config: () => req<{ vapidPublic: string; whatsapp: string }>('GET', '/config'),
-  create: (b: { text?: string; demo?: boolean; lang?: string; pnrs?: string[]; trains?: TrainInput[]; image?: string }) => req<Created>('POST', '/trips', b),
+  /** route: the trains are one searched route, kept as one trip */
+  create: (b: { text?: string; demo?: boolean; lang?: string; pnrs?: string[]; trains?: TrainInput[]; image?: string; route?: boolean }) => req<Created>('POST', '/trips', b),
   addLegs: (token: string, text: string) => req<{ warnings: string[] }>('POST', `/trips/${token}/legs`, { text }),
   removeLeg: (token: string, id: string) => req('DELETE', `/trips/${token}/legs/${id}`),
   trip: (token: string) => cachedView(`/trips/${token}`, `trip:${token}`),

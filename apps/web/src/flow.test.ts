@@ -90,6 +90,12 @@ describe('track a searched trip', () => {
       { trainNo: '12562', date: '2026-12-20', from: 'MFP', to: 'DBG', cls: '3A' },
     ]);
   });
+  it('sends the times the search showed and their source, so the server keeps that run', () => {
+    const arr = T0 + 6 * H;
+    expect(trainsFor([{ trainNo: '12651', from: 'MDU', to: 'MS', dep: T0, arr }], 'SL', 'live')).toEqual([
+      { trainNo: '12651', date: '2026-12-19', from: 'MDU', to: 'MS', cls: 'SL', dep: T0, arr, source: 'live' },
+    ]);
+  });
 });
 
 describe('small helpers', () => {
