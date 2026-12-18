@@ -251,18 +251,20 @@ const SYNONYMS: string[][] = [...CITIES.map((c) => c.names), ['madgaon', 'margao
 /** The text as typed plus the same text in the other spellings: "bombay central" -> "mumbai central", "bangal" -> "bengaluru". */
 export function spellings(q: string): string[] {
   const out = new Set([q]);
+  // a whole word from 3 letters ("goa"), the start of one from 4 ("bang"): "new" alone would pull in all of Delhi
   if (q.length >= 3) for (const g of SYNONYMS) for (const w of g) {
-    if (w.startsWith(q)) g.forEach((v) => out.add(v));
+    if (w === q || (q.length >= 4 && w.startsWith(q))) g.forEach((v) => out.add(v));
     else if (q.startsWith(w + ' ')) g.forEach((v) => out.add(v + q.slice(w.length)));
   }
   return [...out];
 }
 
-/** Cities (and Goa) whose name starts with the text, best match first. */
+/** Cities (and Goa) named by the text: the whole name from 3 letters, its start from 4; exact names first. */
 function citiesFor(q: string) {
   if (q.length < 3) return [];
   const all = [...CITIES, ...REGIONS];
-  const hit = (c: (typeof all)[number]) => [c.name.toLowerCase(), ...c.names].some((n) => n === q) ? 0 : [c.name.toLowerCase(), ...c.names].some((n) => n.startsWith(q)) ? 1 : -1;
+  const words = (c: (typeof all)[number]) => [c.name.toLowerCase(), ...c.names];
+  const hit = (c: (typeof all)[number]) => (words(c).includes(q) ? 0 : q.length >= 4 && words(c).some((n) => n.startsWith(q)) ? 1 : -1);
   return all.map((c) => ({ c, h: hit(c) })).filter((x) => x.h >= 0).sort((a, b) => a.h - b.h).map((x) => x.c);
 }
 

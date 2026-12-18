@@ -83,6 +83,10 @@ describe('station picker: every spelling finds the place', () => {
     ['trichy', 'TPJ'], ['tiruchirappalli', 'TPJ'], ['madurai', 'MDU'], ['goa', 'MAO'], ['madgaon', 'MAO'], ['margao', 'MAO'],
   ])('%s finds %s first', (q, code) => expect(codes(q)[0]).toBe(code));
 
+  it('three letters only match a whole city name: "new" is not all of Delhi', () => {
+    expect(codes('new').filter((c) => ['NDLS', 'DLI', 'NZM', 'ANVT', 'DEE', 'DSA', 'DEC'].includes(c)).length).toBeLessThanOrEqual(1);
+    expect(codes('kolk')[0]).toBe('HWH');
+  });
   it('Goa lists its stations, not Gohad Road (code GOA) first', () => {
     expect(codes('goa').slice(0, 4).sort()).toEqual(['KRMI', 'MAO', 'THVM', 'VSG']);
     expect(codes('vasco')[0]).toBe('VSG');
