@@ -10,7 +10,9 @@ const MODEL = process.env.LLM_MODEL ?? 'claude-haiku-4-5';
 const BEDROCK_MODEL = process.env.BEDROCK_MODEL ?? 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 const cache = new Map<string, string>();
 
-export async function ask(system: string, user: string, maxTokens = 200): Promise<string | null> {
+type Block = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
+
+export async function ask(system: string, user: string | Block[], maxTokens = 200): Promise<string | null> {
   if (PROVIDER === 'off') return null;
   const body = { max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] };
   try {
@@ -42,4 +44,25 @@ export async function summarise(c: ConnectionResult, rec: { onward: { trainName:
 export async function pnrsFromText(text: string): Promise<string[]> {
   const out = await ask('Extract every 10-digit Indian Railways PNR number from the text. Reply with the numbers separated by commas, or NONE.', text.slice(0, 2000), 60);
   return (out?.match(/\b\d{10}\b/g) ?? []).slice(0, 8);
+}
+
+export const llmEnabled = () => PROVIDER !== 'off' && (PROVIDER === 'bedrock' || !!process.env.ANTHROPIC_API_KEY);
+const IMAGE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/;
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Read PNRs from a ticket screenshot (data URL). Returns null when the AI helper is off or the call failed,
+ * [] when the picture has no PNR. Throws on a bad or too large image.
+ */
+export async function pnrsFromImage(dataUrl: string): Promise<string[] | null> {
+  if (dataUrl.length > (MAX_IMAGE_BYTES * 4) / 3 + 200) throw new Error('too-large');
+  const m = IMAGE.exec(dataUrl);
+  if (!m) throw new Error('bad-image');
+  const data = m[2].replace(/\s/g, '');
+  if (Math.floor((data.length * 3) / 4) > MAX_IMAGE_BYTES) throw new Error('too-large');
+  if (!llmEnabled()) return null;
+  const out = await ask('You read Indian Railways ticket screenshots. Reply with every 10-digit PNR number you can see, separated by commas, or NONE. Nothing else.',
+    [{ type: 'image', source: { type: 'base64', media_type: m[1], data } }, { type: 'text', text: 'PNR numbers in this ticket?' }], 60);
+  if (out === null) return null;
+  return [...new Set(out.match(/\b\d{10}\b/g) ?? [])].slice(0, 8);
 }

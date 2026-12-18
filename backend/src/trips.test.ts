@@ -1,0 +1,222 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const store = new Map<string, any>();
+vi.mock('./db', () => ({
+  ACTIVE: 'ACTIVE', ttl: () => 0,
+  put: async (i: any) => { store.set(i.pk + '|' + i.sk, structuredClone(i)); },
+  get: async (pk: string, sk: string) => structuredClone(store.get(pk + '|' + sk)),
+  del: async (pk: string, sk: string) => { store.delete(pk + '|' + sk); },
+  query: async (pk: string, prefix?: string) => [...store.values()].filter((i) => i.pk === pk && (!prefix || i.sk.startsWith(prefix))).sort((a, b) => (a.sk < b.sk ? -1 : 1)),
+}));
+vi.mock('./rail', async (orig) => ({ ...(await orig<typeof import('./rail')>()), schedule: vi.fn(), pnrStatus: vi.fn(), liveFeed: vi.fn(), trainsBetween: vi.fn(async () => []) }));
+// The picture reader talks to the Anthropic API through fetch; it is faked below.
+process.env.LLM_PROVIDER = 'anthropic';
+const fetchMock = vi.fn(async (..._a: any[]): Promise<any> => { throw new Error('offline in tests'); });
+globalThis.fetch = fetchMock as any;
+
+const rail = await import('./rail');
+const { handler } = await import('./handlers/api');
+const { createTrip, load, refreshFeed, OLD_TIMETABLE_NOTE } = await import('./trips');
+const { useTimetable } = await import('./timetable');
+const { addDays, istDate } = await import('./search');
+const { istToEpoch } = rail;
+const schedule = vi.mocked(rail.schedule), pnrStatus = vi.mocked(rail.pnrStatus), liveFeed = vi.mocked(rail.liveFeed);
+
+const call = async (method: string, path: string, body?: any) => {
+  const r: any = await handler({ requestContext: { http: { method } }, rawPath: '/api' + path, body: body ? JSON.stringify(body) : undefined, queryStringParameters: {} } as any);
+  return { status: r.statusCode, body: r.body?.startsWith('{') ? JSON.parse(r.body) : r.body };
+};
+const H = 3_600_000;
+const D = istDate(Date.now() + 3 * 86_400_000), D1 = addDays(D, 1), D9 = addDays(D, 9);
+const stop = (code: string, name: string, lat: number, lon: number, date: string, arr?: string, dep?: string) =>
+  ({ code, name, lat, lon, arr: arr ? istToEpoch(date, arr) : undefined, dep: dep ? istToEpoch(date, dep) : undefined });
+/** Live schedule of the Vaishali Express, anchored on the start date. */
+const vaishali = (date: string) => ({ source: 'railkit' as const, runDate: date, stops: [
+  stop('NDLS', 'New Delhi', 28.64, 77.22, date, undefined, '19:50'),
+  stop('LJN', 'Lucknow Jn', 26.83, 80.92, addDays(date, 1), '03:45', '04:05'),
+  stop('DBG', 'Darbhanga', 26.16, 85.91, addDays(date, 1), '14:00', undefined),
+] });
+
+beforeEach(() => {
+  store.clear(); vi.useRealTimers();
+  schedule.mockReset().mockImplementation(async (no: string, date: string) => (no === '12554' ? vaishali(date) : null));
+  pnrStatus.mockReset().mockImplementation(async () => null);
+  liveFeed.mockReset().mockImplementation(async (trainNo: string) => ({ obs: { trainNo, at: Date.now(), delayMin: 5, source: 'feed' as const }, failed: false }));
+  fetchMock.mockReset().mockImplementation(async () => { throw new Error('offline in tests'); });
+  delete process.env.ANTHROPIC_API_KEY;
+  useTimetable({ trains: { '15211': ['Jan Nayak Express', 'SL', [['LJN', -1, 600], ['GKP', 900, 910], ['DBG', 1300, -1]]] } });
+});
+afterEach(() => useTimetable(undefined));
+
+describe('trips from trains (no PNR)', () => {
+  it('two connecting trains make one trip; live schedule then the 2016 timetable, labelled; tracking starts 2 h before', async () => {
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '15211', date: D1, from: 'LJN', to: 'DBG' }, { trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }] });
+    expect(c.status).toBe(201);
+    expect(c.body.trips).toEqual([{ token: c.body.token, code: c.body.code }]);
+    const v = (await call('GET', `/trips/${c.body.token}`)).body;
+    expect(v.legs.map((l: any) => [l.id, l.trainNo, l.from, l.to, l.scheduleSource])).toEqual([['L1', '12554', 'NDLS', 'LJN', 'railkit'], ['L2', '15211', 'LJN', 'DBG', 'timetable2016']]);
+    expect(v.legs[0].schedDep).toBe(istToEpoch(D, '19:50'));
+    expect(v.legs[0].schedArr).toBe(istToEpoch(D1, '03:45'));
+    expect(v.legs[1].trainName).toBe('Jan Nayak Express');
+    expect(v.legs[1].schedDep).toBe(istToEpoch(D1, '10:00'));
+    expect(v.legs[1].stops.map((s: any) => s.code)).toEqual(['LJN', 'GKP', 'DBG']);
+    expect(v.dataNote).toBe(OLD_TIMETABLE_NOTE);
+    expect(v.tracking).toEqual({ from: istToEpoch(D, '19:50') - 2 * H, started: false });
+    expect(v.connections).toHaveLength(1);
+  });
+  it('boarding mid-route on day 2 of the train: times follow the date the passenger boards', async () => {
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D1, from: 'LJN', to: 'DBG', trainName: 'Vaishali Express' }] });
+    const v = (await call('GET', `/trips/${c.body.token}`)).body;
+    expect(v.legs[0]).toMatchObject({ trainName: 'Vaishali Express', schedDep: istToEpoch(D1, '04:05'), schedArr: istToEpoch(D1, '14:00') });
+    expect(v.dataNote).toBeUndefined();
+  });
+  it('trains that do not connect become separate trips', async () => {
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }, { trainNo: '15211', date: D9, from: 'LJN', to: 'DBG' }] });
+    expect(c.status).toBe(201);
+    expect(c.body.trips).toHaveLength(2);
+    expect(c.body.token).toBe(c.body.trips[0].token);
+    expect(c.body.warnings[0]).toMatch(/2 separate trips/);
+    expect((await call('GET', `/trips/${c.body.trips[1].token}`)).body.legs[0].trainNo).toBe('15211');
+  });
+  it.each([
+    [{ trains: [{ trainNo: '99999', date: D, from: 'NDLS', to: 'LJN' }] }, /Could not find train 99999/],
+    [{ trains: [{ trainNo: '12554', date: D, from: 'LJN', to: 'NDLS' }] }, /Could not find train 12554/], // wrong direction
+    [{ trains: [{ trainNo: 'abc', date: D, from: 'NDLS', to: 'LJN' }] }, /5 digits/],
+    [{ trains: [{ trainNo: '12554', date: '2026-13-01', from: 'NDLS', to: 'LJN' }] }, /2026-12-24/],
+    [{ trains: [{ trainNo: '12554', date: addDays(D, 200), from: 'NDLS', to: 'LJN' }] }, /120 days/],
+    [{ trains: [{ trainNo: '12554', date: D, from: 'XXXX', to: 'LJN' }] }, /Check the stations/],
+    [{ trains: [] }, /at least one train/],
+  ])('%o -> 400', async (body, msg) => {
+    const r = await call('POST', '/trips', body);
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(msg);
+  });
+  it('the request body cannot set the owner; createTrip can (auth unit)', async () => {
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }], owner: 'someone' });
+    expect((await load(c.body.token))!.owner).toBeUndefined();
+    const d = await createTrip({ trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }], owner: 'user-1' });
+    expect((await load(d.token))!.owner).toBe('user-1');
+  });
+});
+
+describe('tracking', () => {
+  it('no live calls before tracking starts; POST /track starts it now', async () => {
+    const now = istToEpoch(D, '17:20'); // the train leaves at 19:50: tracking would start at 17:50
+    vi.useFakeTimers({ now, toFake: ['Date'] });
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }] });
+    await refreshFeed((await load(c.body.token))!);
+    expect(liveFeed).not.toHaveBeenCalled();
+    const t = await call('POST', `/trips/${c.body.token}/track`);
+    expect(t.body.tracking).toEqual({ from: now, started: true });
+    expect((await call('GET', `/trips/${c.body.token}`)).body.tracking).toEqual({ from: now, started: true });
+    await refreshFeed((await load(c.body.token))!);
+    expect(liveFeed).toHaveBeenCalledTimes(1);
+  });
+  it('the demo trip tracks from the start and keeps its shape', async () => {
+    const c = await call('POST', '/trips', { demo: true });
+    expect(c.body.trips).toEqual([{ token: c.body.token, code: c.body.code }]);
+    const v = (await call('GET', `/trips/${c.body.token}`)).body;
+    expect(v.tracking.started).toBe(true);
+    expect(v.demo).toBe(true);
+    expect(v.dataNote).toBeUndefined();
+    expect(v.legs.map((l: any) => [l.trainNo, l.scheduleSource])).toEqual([['DEMO1', 'demo'], ['DEMO2', 'demo']]);
+  });
+});
+
+describe('split and merge', () => {
+  const twoLegs = () => call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }, { trainNo: '15211', date: D1, from: 'LJN', to: 'DBG' }] });
+  it('split moves the later trains (and alert subscriptions) to a new trip; merge puts them back', async () => {
+    const a = (await twoLegs()).body.token;
+    await call('POST', `/trips/${a}/push`, { subscription: { endpoint: 'https://push.example/abc', keys: {} } });
+    const s = await call('POST', `/trips/${a}/split`, { legId: 'L2' });
+    expect(s.status).toBe(200);
+    const b = s.body.token;
+    expect(b).toBeTruthy();
+    expect((await call('GET', `/trips/${a}`)).body.legs.map((l: any) => l.trainNo)).toEqual(['12554']);
+    const vb = (await call('GET', `/trips/${b}`)).body;
+    expect(vb.legs.map((l: any) => [l.id, l.trainNo])).toEqual([['L1', '15211']]);
+    expect(vb.tracking.from).toBe(istToEpoch(D1, '10:00') - 2 * H);
+    expect([...store.keys()].some((k) => k.startsWith(`TRIP#${b}|PUSH#`))).toBe(true);
+
+    const m = await call('POST', '/trips/merge', { tokens: [a, b] });
+    expect(m.status).toBe(200);
+    expect(m.body.token).toBe(a);
+    expect((await call('GET', `/trips/${a}`)).body.legs.map((l: any) => [l.id, l.trainNo])).toEqual([['L1', '12554'], ['L2', '15211']]);
+    expect((await call('GET', `/trips/${b}`)).status).toBe(404);
+    expect(store.has(`ACTIVE|${b}`)).toBe(false);
+  });
+  it('clear errors: first train, unknown train, demo trips, bad merge requests, other accounts', async () => {
+    const a = (await twoLegs()).body.token;
+    expect((await call('POST', `/trips/${a}/split`, { legId: 'L1' })).body.error).toMatch(/later train/);
+    expect((await call('POST', `/trips/${a}/split`, { legId: 'L9' })).status).toBe(400);
+    const demo = (await call('POST', '/trips', { demo: true })).body.token;
+    expect((await call('POST', `/trips/${demo}/split`, { legId: 'L2' })).status).toBe(400);
+    expect((await call('POST', '/trips/merge', { tokens: [a, demo] })).body.error).toMatch(/demo/);
+    expect((await call('POST', '/trips/merge', { tokens: [a] })).status).toBe(400);
+    expect((await call('POST', '/trips/merge', { tokens: [a, a] })).status).toBe(400);
+    expect((await call('POST', '/trips/merge', { tokens: [a, 'nope'] })).status).toBe(404);
+    const x = await createTrip({ trains: [{ trainNo: '12554', date: D9, from: 'NDLS', to: 'LJN' }], owner: 'u1' });
+    const y = await createTrip({ trains: [{ trainNo: '15211', date: addDays(D9, 1), from: 'LJN', to: 'DBG' }], owner: 'u2' });
+    expect((await call('POST', '/trips/merge', { tokens: [x.token, y.token] })).status).toBe(403);
+  });
+});
+
+describe('tickets', () => {
+  const info = (pnr: string, trainNo: string, from: string, to: string, date: string) => ({ pnr, trainNo, from, to, date });
+  it('PNRs that do not connect become separate trips; old timetable fills in when the live schedule is missing', async () => {
+    pnrStatus.mockImplementation(async (p: string) => (p === '1111111111' ? info(p, '12554', 'NDLS', 'LJN', D) : info(p, '15211', 'LJN', 'DBG', D9)) as any);
+    const c = await call('POST', '/trips', { pnrs: ['1111111111', '2222222222'] });
+    expect(c.status).toBe(201);
+    expect(c.body.trips).toHaveLength(2);
+    const v2 = (await call('GET', `/trips/${c.body.trips[1].token}`)).body;
+    expect(v2.legs[0]).toMatchObject({ trainNo: '15211', scheduleSource: 'timetable2016', schedDep: istToEpoch(D9, '10:00') });
+    expect(v2.dataNote).toBe(OLD_TIMETABLE_NOTE);
+    expect(JSON.stringify(v2)).not.toMatch(/2222222222/);
+  });
+  it('2016 fallback follows the ticket: leaves when the ticket says, arrives when it says, run date from the first stop', async () => {
+    pnrStatus.mockImplementation(async (p: string) => ({ ...info(p, '15211', 'LJN', 'DBG', D9), schedDep: istToEpoch(D9, '11:30'), schedArr: istToEpoch(D9, '22:15') }) as any);
+    const c = await call('POST', '/trips', { pnrs: ['3333333333'] });
+    expect(c.status).toBe(201);
+    const leg = (await load(c.body.token))!.legs[0];
+    expect(leg).toMatchObject({ scheduleSource: 'timetable2016', schedDep: istToEpoch(D9, '11:30'), schedArr: istToEpoch(D9, '22:15'), runDate: D9 });
+    expect(leg.stops!.map((s) => s.dep ?? s.arr)).toEqual([istToEpoch(D9, '11:30'), istToEpoch(D9, '16:40'), istToEpoch(D9, '22:15')]);
+    expect(leg.checkedAt).toBeUndefined(); // set only by a live reading
+  });
+  it('picture: clear errors when it is not a picture, too large, or the AI helper is off', async () => {
+    expect((await call('POST', '/trips', { image: 'hello' })).body.error).toMatch(/picture/);
+    expect((await call('POST', '/trips', { image: 'data:image/png;base64,' + 'A'.repeat(6 * 1024 * 1024) })).body.error).toMatch(/under 4 MB/);
+    const off = await call('POST', '/trips', { image: 'data:image/png;base64,iVBORw0KGgo=' });
+    expect(off.status).toBe(400);
+    expect(off.body.error).toMatch(/Type or paste the PNR/);
+  });
+  it('picture: PNRs read with an image block become a trip', async () => {
+    process.env.ANTHROPIC_API_KEY = 'test-key';
+    fetchMock.mockImplementation(async () => ({ ok: true, json: async () => ({ content: [{ type: 'text', text: '1111111111' }] }) }));
+    pnrStatus.mockImplementation(async (p: string) => info(p, '12554', 'NDLS', 'LJN', D) as any);
+    const c = await call('POST', '/trips', { image: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' });
+    expect(c.status).toBe(201);
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.messages[0].content[0]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/4AAQSkZJRg==' } });
+    expect((await call('GET', `/trips/${c.body.token}`)).body.legs[0]).toMatchObject({ trainNo: '12554', scheduleSource: 'railkit' });
+  });
+  it('picture without a PNR: clear error', async () => {
+    process.env.ANTHROPIC_API_KEY = 'test-key';
+    fetchMock.mockImplementation(async () => ({ ok: true, json: async () => ({ content: [{ type: 'text', text: 'NONE' }] }) }));
+    const r = await call('POST', '/trips', { image: 'data:image/png;base64,iVBORw0KGgo=' });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/No 10-digit PNR found in the picture/);
+  });
+});
+
+describe('search and stations routes', () => {
+  it('GET /search validates and answers; GET /stations', async () => {
+    expect((await call('GET', '/search')).status).toBe(400);
+    const r: any = await handler({ requestContext: { http: { method: 'GET' } }, rawPath: '/api/search', queryStringParameters: { from: 'LJN', to: 'DBG', date: D, pax: '2' } } as any);
+    const body = JSON.parse(r.body);
+    expect(r.statusCode).toBe(200);
+    expect(body.source).toBe('timetable');
+    expect(body.direct[0].trainNo).toBe('15211');
+    const s: any = await handler({ requestContext: { http: { method: 'GET' } }, rawPath: '/api/stations', queryStringParameters: { q: 'darbh' } } as any);
+    expect(JSON.parse(s.body).stations[0]).toEqual({ code: 'DBG', name: 'DARBHANGA JN' });
+  });
+});

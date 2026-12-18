@@ -31,7 +31,7 @@ jobs:
         with: { name: build }
       - name: Push ready-built app to the deploy branch (servers pull it every 5 min)
         run: |
-          mkdir out && mkdir out/server out/web && cp backend/dist/server/index.mjs out/server/ && cp -r apps/web/dist/. out/web/
+          mkdir out && mkdir out/server out/web && cp backend/dist/server/index.mjs backend/dist/server/timetable2016.json out/server/ && cp -r apps/web/dist/. out/web/
           echo "${{ github.sha }}" > out/VERSION
           cd out && git init -q -b deploy && git add -A && git -c user.name=ci -c user.email=ci@namarail.app commit -qm "build ${{ github.sha }}"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" deploy

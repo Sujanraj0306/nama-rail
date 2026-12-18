@@ -3,7 +3,8 @@ import { maskPnr, statusLine } from '@nama/engine';
 import { get, put, query, ttl } from '../db';
 import { getAppUrl, learnAppUrl, notify, vapid } from '../notify';
 import { buildRecovery, hotelsCached, queueHotels } from '../recovery';
-import { addLegs, createTrip, evaluate, load, removeLeg, TripMeta, UserError, view } from '../trips';
+import { addLegs, createTrip, evaluate, load, mergeTrips, removeLeg, splitTrip, startTracking, TripMeta, UserError, view } from '../trips';
+import { search, searchStations } from '../search';
 import { parseIncoming, sendText } from '../whatsapp';
 import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
@@ -77,13 +78,20 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     }
     if (path === '/whatsapp' && method === 'POST') { await whatsapp(body); return json(200, { ok: true }); }
 
-    if (seg[0] === 'trips' && seg.length === 1 && method === 'POST') return json(201, await createTrip(body));
+    // trips unit: search, stations, track, split, merge
+    if (path === '/search' && method === 'GET') return json(200, await search(e.queryStringParameters ?? {}));
+    if (path === '/stations' && method === 'GET') return json(200, { stations: searchStations(e.queryStringParameters?.q ?? '') });
+    if (path === '/trips/merge' && method === 'POST') return json(200, await mergeTrips(body?.tokens));
+
+    if (seg[0] === 'trips' && seg.length === 1 && method === 'POST') return json(201, await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image }));
     if (seg[0] === 'trips' && seg[1]) {
       const t = await load(seg[1]);
       if (!t) return json(404, { error: 'Trip not found' });
       if (seg.length === 2 && method === 'GET') return json(200, await liveView(t));
       if (seg[2] === 'legs' && method === 'POST') return json(200, await addLegs(t.token, body));
       if (seg[2] === 'legs' && seg[3] && method === 'DELETE') { await removeLeg(t.token, seg[3]); return json(200, { ok: true }); }
+      if (seg[2] === 'track' && method === 'POST') return json(200, await startTracking(t.token));
+      if (seg[2] === 'split' && method === 'POST') return json(200, await splitTrip(t.token, body?.legId));
       if (seg[2] === 'recovery') {
         const ev = await evaluate(t);
         const i = Number(e.queryStringParameters?.i ?? ev.result.connections.findIndex((c) => c.level !== 'green'));

@@ -1,23 +1,34 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, emptyState, extractPnrs, Leg, maskPnr, MonitorState, Observation, tick, Trip } from '@nama/engine';
-import { ACTIVE, get, put, query, ttl } from './db';
+import { Alert, aggregate, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, Stop, tick, Trip } from '@nama/engine';
+import { ACTIVE, del, get, put, query, ttl } from './db';
 import { DEMO_SPEED, demoNow, demoObservations, demoTrip } from './demo';
-import { istYmd, legFromPnr, liveFeed, pnrStatus, schedule, station, TripLeg, within } from './rail';
-import { pnrsFromText } from './llm';
+import { UserError } from './errors';
+import { istToEpoch, istYmd, legFromPnr, liveFeed, PnrInfo, pnrStatus, schedule, ScheduleSource, station, TripLeg, within } from './rail';
+import { pnrsFromImage, pnrsFromText } from './llm';
 import { queueHotels } from './recovery';
+import { addDays, istDate, validYmd } from './search';
+import { oldSchedule, oldTrainName } from './timetable';
+
+export { UserError };
+/** A leg as stored on a trip (rail.ts): ticket class, run date, where its stop times came from, and when. */
+export type { ScheduleSource, TripLeg };
 
 export interface TripMeta {
   pk: string; sk: 'META'; token: string; code: string; createdAt: number; lang: 'en' | 'hi';
   legs: TripLeg[]; state: MonitorState; demo?: { t0: number; createdAt: number }; alerts: Alert[]; ended?: boolean;
-  /** Live data (realdata): when tracking starts, when the feed was last asked, and an honest note when it failed. */
-  trackingFrom?: number; feedAt?: number; dataNote?: string;
+  /** tracking (live status fetches, alerts) starts here: 2 h before the first train unless the user starts it */
+  trackingFrom?: number;
+  /** Live data (realdata): when the feed was last asked, and an honest note when it failed. */
+  feedAt?: number; dataNote?: string;
+  /** account id when the trip belongs to a signed-in user (set by the auth unit) */
+  owner?: string;
 }
 
 const B62 = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const rnd = (n: number) => Array.from(randomBytes(n), (b) => B62[b % B62.length]).join('');
-const M = 60_000;
-
-export class UserError extends Error { constructor(msg: string, public status = 400) { super(msg); } }
+const M = 60_000, H = 3_600_000, DAY = 86_400_000;
+export const MAX_LEGS = 8;
+export const OLD_TIMETABLE_NOTE = 'Old timetable (2016), check times';
 
 async function save(t: TripMeta) {
   await put(t as any);
@@ -32,15 +43,123 @@ async function legsFromInput(text: string | undefined, pnrs: string[] | undefine
   if (!list.length && text) list = extractPnrs(text);
   if (!list.length && text && text.length > 20) list = await pnrsFromText(text);
   if (!list.length) throw new UserError('No 10-digit PNR found. Paste the booking SMS or type the PNR.');
-  // in parallel, and the timetable only while time is left: a PNR lookup alone can take 10-25 s and the API has 29 s.
-  // Without the timetable the leg keeps the ticket's own times (no stop list).
+  return legsFromPnrs(list, startIdx);
+}
+
+/** Time left for schedule lookups inside one request (API Gateway allows 29 s). */
+const REQUEST_BUDGET = 26_000;
+
+async function legsFromPnrs(list: string[], startIdx: number): Promise<TripLeg[]> {
+  if (list.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
+  // in parallel, and the timetable only while time is left: a PNR lookup alone can take 10-25 s.
+  // Without a current timetable the 2016 timetable fills in (labelled); without either the leg keeps the ticket's own times.
   const started = Date.now();
   return Promise.all(list.map(async (p, i) => {
     const info = await pnrStatus(p);
     if (!info) throw new UserError(`Could not look up PNR ${maskPnr(p)} right now. Try again in a minute, or use the demo trip.`, 502);
-    const sch = await within(schedule(info.trainNo, info.date, info.from), Math.max(1_000, started + 26_000 - Date.now()));
-    return legFromPnr(info, `L${startIdx + i + 1}`, sch?.stops, sch?.runDate);
+    const live = await within(schedule(info.trainNo, info.date, info.from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
+    // checkedAt stays unset until a live reading arrives (refreshFeed): it is the time of the last live check
+    if (live) return legFromPnr(info, `L${startIdx + i + 1}`, live.stops, live.runDate);
+    const ymd = toYmd(info.date);
+    const old = ymd ? fitToTicket(aligned(oldSchedule(info.trainNo, ymd), info.from, ymd), info) : null;
+    if (old) {
+      const leg: TripLeg = { ...legFromPnr(info, `L${startIdx + i + 1}`, old.stops, old.runDate), scheduleSource: 'timetable2016' };
+      if (info.schedArr && leg.stops?.length) { leg.schedArr = info.schedArr; leg.stops[leg.stops.length - 1].arr = info.schedArr; }
+      return leg;
+    }
+    return legFromPnr(info, `L${startIdx + i + 1}`);
   }));
+}
+
+/** 2016 times can be hours out: move them so the train leaves `from` exactly when the ticket says (the ticket is current). */
+function fitToTicket(al: { stops: Stop[]; runDate: string } | null, info: PnrInfo): { stops: Stop[]; runDate: string } | null {
+  const dep = al?.stops.find((s) => s.code === info.from)?.dep;
+  if (!al || !info.schedDep || dep === undefined) return al;
+  const off = info.schedDep - dep;
+  const sh = (x?: number) => (x === undefined ? undefined : x + off);
+  const stops = al.stops.map((s) => ({ ...s, arr: sh(s.arr), dep: sh(s.dep) }));
+  const first = stops[0].dep ?? stops[0].arr;
+  return { stops, runDate: first === undefined ? al.runDate : istYmd(first) };
+}
+
+/** 'YYYY-MM-DD' or 'DD-MM-YYYY' (or with slashes) -> 'YYYY-MM-DD', else null. */
+function toYmd(d: string | undefined): string | null {
+  const s = String(d ?? '').trim();
+  const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s), b = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(s);
+  const ymd = a ? `${a[1]}-${a[2]}-${a[3]}` : b ? `${b[3]}-${b[2]}-${b[1]}` : '';
+  return validYmd(ymd) ? ymd : null;
+}
+
+/**
+ * Shift a schedule by whole days so the train leaves `from` on dateYmd (schedules are anchored on the start date).
+ * runDate is the date the run starts (first stop), which live status needs.
+ */
+function aligned(stops: Stop[] | null | undefined, from: string, dateYmd: string): { stops: Stop[]; runDate: string } | null {
+  const i = stops ? stops.findIndex((s) => s.code === from) : -1;
+  const dep = i >= 0 ? stops![i].dep : undefined;
+  if (dep === undefined) return null;
+  const days = Math.round((istToEpoch(dateYmd, '00:00') - istToEpoch(istDate(dep), '00:00')) / DAY);
+  const sh = (x?: number) => (x === undefined ? undefined : x + days * DAY);
+  const out = stops!.map((s) => ({ ...s, arr: sh(s.arr), dep: sh(s.dep) }));
+  const first = out[0].dep ?? out[0].arr;
+  return { stops: out, runDate: first === undefined ? dateYmd : istYmd(first) };
+}
+
+/** Stops from `from` to `to` (inclusive) leaving `from` on dateYmd, or null when the train does not run that way. */
+function sliceTrip(stops: Stop[] | null | undefined, from: string, to: string, dateYmd: string): { stops: Stop[]; runDate: string } | null {
+  const al = aligned(stops, from, dateYmd);
+  if (!al) return null;
+  const i = al.stops.findIndex((s) => s.code === from);
+  const j = al.stops.findIndex((s, k) => k > i && s.code === to);
+  if (j < 0) return null;
+  const out = al.stops.slice(i, j + 1);
+  const last = out[out.length - 1];
+  if (last.arr === undefined) last.arr = last.dep;
+  return last.arr === undefined ? null : { stops: out, runDate: al.runDate };
+}
+
+export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string }
+const CLASS_RE = /^(SL|3A|2A|1A|CC|3E|2S|EC)$/;
+
+/** Track a train without a PNR (e.g. a searched route): current timetable (RailKit) first, then the 2016 timetable. */
+async function legsFromTrains(trains: unknown): Promise<TripLeg[]> {
+  if (!Array.isArray(trains) || !trains.length) throw new UserError('Add at least one train.');
+  if (trains.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
+  const today = istDate(Date.now());
+  const inputs = (trains as Partial<TrainInput>[]).map((x) => {
+    const trainNo = String(x?.trainNo ?? '').trim(), date = String(x?.date ?? '').trim();
+    const from = String(x?.from ?? '').trim().toUpperCase(), to = String(x?.to ?? '').trim().toUpperCase();
+    if (!/^\d{4,5}$/.test(trainNo)) throw new UserError('Train number must be 5 digits, like 12554.');
+    if (!validYmd(date)) throw new UserError('Date must look like 2026-12-24.');
+    if (date < addDays(today, -2) || date > addDays(today, 120)) throw new UserError('Pick a date from 2 days ago up to 120 days ahead.');
+    if (!station(from) || !station(to) || from === to) throw new UserError(`Check the stations for train ${trainNo}: pick them from the list.`);
+    const cls = typeof x?.cls === 'string' && CLASS_RE.test(x.cls.toUpperCase()) ? x.cls.toUpperCase() : undefined;
+    return { trainNo, date, from, to, cls, trainName: x?.trainName };
+  });
+  const started = Date.now();
+  return Promise.all(inputs.map(async ({ trainNo, date, from, to, cls, trainName }, n) => {
+    let source: ScheduleSource = 'railkit';
+    const live = await within(schedule(trainNo, date, from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
+    let got = live ? sliceTrip(live.stops, from, to, date) : null;
+    if (!got) { got = sliceTrip(oldSchedule(trainNo, date), from, to, date); source = 'timetable2016'; }
+    if (!got) throw new UserError(`Could not find train ${trainNo} going from ${from} to ${to}. Check the train number and stations.`);
+    const { stops, runDate } = got;
+    const name = typeof trainName === 'string' && trainName.trim() ? trainName.trim().slice(0, 80) : oldTrainName(trainNo);
+    const leg: TripLeg = { id: `L${n + 1}`, trainNo, trainName: name, from, to, schedDep: stops[0].dep!, schedArr: stops[stops.length - 1].arr!, stops, runDate, scheduleSource: source };
+    if (cls) leg.cls = cls;
+    return leg;
+  }));
+}
+
+/** Ticket screenshot -> PNRs. */
+async function pnrsFromPicture(image: unknown): Promise<string[]> {
+  if (typeof image !== 'string' || !image.startsWith('data:image/')) throw new UserError('Send the ticket as a picture (PNG or JPEG).');
+  let list: string[] | null;
+  try { list = await pnrsFromImage(image); }
+  catch (e) { throw new UserError(String((e as Error).message) === 'too-large' ? 'That picture is too large. Use one under 4 MB.' : 'Could not read that picture. Use a PNG or JPEG screenshot.'); }
+  if (list === null) throw new UserError('Reading ticket pictures is not available right now. Type or paste the PNR instead.');
+  if (!list.length) throw new UserError('No 10-digit PNR found in the picture. Type or paste the PNR instead.');
+  return list;
 }
 
 export function sortAndCheck(legs: Leg[]): { legs: Leg[]; warnings: string[] } {
@@ -57,28 +176,118 @@ export function sortAndCheck(legs: Leg[]): { legs: Leg[]; warnings: string[] } {
   return { legs: sorted, warnings };
 }
 
-export async function createTrip(input: { text?: string; pnrs?: string[]; demo?: boolean; lang?: 'en' | 'hi' }) {
-  const token = rnd(16), code = 'NR-' + rnd(4).toUpperCase();
+/** Tracking starts 2 h before the first train leaves. */
+export const defaultTrackingFrom = (legs: Leg[]) => Math.min(...legs.map((l) => l.schedDep)) - 2 * H;
+export const trackingStarted = (t: TripMeta, now = Date.now()) => !!t.demo || now >= (t.trackingFrom ?? defaultTrackingFrom(t.legs));
+
+async function newTrip(legs: TripLeg[], opts: { lang?: 'en' | 'hi'; owner?: string; demo?: TripMeta['demo']; trackingFrom?: number }, token = rnd(16)): Promise<TripMeta> {
+  const code = 'NR-' + rnd(4).toUpperCase();
   const now = Date.now();
-  let legs: Leg[]; let demo: TripMeta['demo'];
-  if (input.demo) { demo = { t0: now, createdAt: now }; legs = demoTrip(token, now).legs; }
-  else legs = await legsFromInput(input.text, input.pnrs, 0);
-  const { legs: sorted, warnings } = sortAndCheck(legs);
-  const t: TripMeta = { pk: `TRIP#${token}`, sk: 'META', token, code, createdAt: now, lang: input.lang ?? 'en', legs: sorted, state: emptyState(), demo, alerts: [] };
+  const t: TripMeta = {
+    pk: `TRIP#${token}`, sk: 'META', token, code, createdAt: now, lang: opts.lang === 'hi' ? 'hi' : 'en', legs, state: emptyState(), demo: opts.demo, alerts: [],
+    trackingFrom: opts.trackingFrom ?? defaultTrackingFrom(legs), owner: opts.owner,
+  };
   await save(t);
   await put({ pk: `CODE#${code}`, sk: 'META', token, ttl: ttl(30) });
-  return { token, code, warnings };
+  return t;
+}
+
+const renumber = (legs: TripLeg[]) => legs.map((l, i) => ({ ...l, id: `L${i + 1}` }));
+
+export interface CreateInput { text?: string; pnrs?: string[]; demo?: boolean; lang?: 'en' | 'hi'; trains?: TrainInput[]; image?: string; owner?: string }
+
+/** New trip(s). Tickets that do not connect (different places or days) become separate trips; `token` is the first. */
+export async function createTrip(input: CreateInput) {
+  if (input.demo) {
+    const token = rnd(16), now = Date.now();
+    const t = await newTrip(demoTrip(token, now).legs, { lang: input.lang, owner: input.owner, demo: { t0: now, createdAt: now }, trackingFrom: now }, token);
+    return { token: t.token, code: t.code, warnings: [] as string[], trips: [{ token: t.token, code: t.code }] };
+  }
+  let legs: TripLeg[];
+  if (input.trains !== undefined) legs = await legsFromTrains(input.trains);
+  else if (input.image !== undefined) legs = await legsFromPnrs(await pnrsFromPicture(input.image), 0);
+  else legs = await legsFromInput(input.text, input.pnrs, 0);
+  const groups = groupLegs(legs, station) as TripLeg[][];
+  const warnings: string[] = [];
+  if (groups.length > 1) warnings.push(`These tickets do not connect, so they are saved as ${groups.length} separate trips.`);
+  const trips: { token: string; code: string }[] = [];
+  for (const g of groups) {
+    const { legs: sorted, warnings: w } = sortAndCheck(g);
+    const t = await newTrip(renumber(sorted as TripLeg[]), { lang: input.lang, owner: input.owner });
+    warnings.push(...w);
+    trips.push({ token: t.token, code: t.code });
+  }
+  return { token: trips[0].token, code: trips[0].code, warnings, trips };
+}
+
+/** Start tracking now (otherwise it starts 2 h before the first train). */
+export async function startTracking(token: string) {
+  const t = await load(token);
+  if (!t) throw new UserError('Trip not found', 404);
+  const now = Date.now();
+  t.trackingFrom = Math.min(t.trackingFrom ?? defaultTrackingFrom(t.legs), now);
+  await put(t as any);
+  return { tracking: { from: t.trackingFrom, started: true } };
+}
+
+/** Copy alert subscriptions (push, WhatsApp) from one trip to another. */
+async function copySubscriptions(from: string, to: string) {
+  for (const prefix of ['PUSH#', 'WA#']) for (const r of await query<any>(`TRIP#${from}`, prefix)) await put({ ...r, pk: `TRIP#${to}` });
+}
+
+/** Legs from legId onward become a new trip. */
+export async function splitTrip(token: string, legId: unknown) {
+  const t = await load(token);
+  if (!t) throw new UserError('Trip not found', 404);
+  if (t.demo) throw new UserError('The demo trip cannot be changed.');
+  const i = t.legs.findIndex((l) => l.id === legId);
+  if (i < 0) throw new UserError('Unknown train. Pick a train from this trip.');
+  if (i === 0) throw new UserError('Pick a later train: the trip would be empty.');
+  const rest = renumber(t.legs.slice(i));
+  t.legs = t.legs.slice(0, i);
+  t.state = emptyState();
+  await save(t);
+  const n = await newTrip(rest, { lang: t.lang, owner: t.owner });
+  await copySubscriptions(t.token, n.token);
+  return { token: n.token, code: n.code };
+}
+
+/** Merge trip b into trip a (b is removed). */
+export async function mergeTrips(tokens: unknown) {
+  if (!Array.isArray(tokens) || tokens.length !== 2 || !tokens.every((x) => typeof x === 'string' && x)) throw new UserError('Send two trip links to merge.');
+  if (tokens[0] === tokens[1]) throw new UserError('Pick two different trips.');
+  const [a, b] = await Promise.all(tokens.map((x) => load(x as string)));
+  if (!a || !b) throw new UserError('Trip not found', 404);
+  if (a.demo || b.demo) throw new UserError('The demo trip cannot be merged.');
+  if (a.owner && b.owner && a.owner !== b.owner) throw new UserError('These trips belong to different accounts.', 403);
+  if (a.legs.length + b.legs.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
+  const { legs, warnings } = sortAndCheck([...a.legs, ...b.legs]);
+  a.legs = renumber(legs as TripLeg[]);
+  a.state = emptyState();
+  a.owner = a.owner ?? b.owner;
+  a.trackingFrom = Math.min(a.trackingFrom ?? defaultTrackingFrom(a.legs), b.trackingFrom ?? defaultTrackingFrom(b.legs));
+  await save(a);
+  await copySubscriptions(b.token, a.token);
+  for (const r of await query<{ phone: string }>(`TRIP#${b.token}`, 'WA#')) {
+    const link = await get<{ token: string }>(`PHONE#${r.phone}`, 'META');
+    if (link?.token === b.token) await put({ ...(link as any), pk: `PHONE#${r.phone}`, sk: 'META', token: a.token });
+  }
+  for (const r of await query<any>(`TRIP#${b.token}`)) await del(r.pk, r.sk);
+  await del(ACTIVE, b.token);
+  await del(`CODE#${b.code}`, 'META');
+  return { token: a.token, code: a.code, warnings };
 }
 
 export async function addLegs(token: string, input: { text?: string; pnrs?: string[] }) {
   const t = await load(token);
   if (!t) throw new UserError('Trip not found', 404);
   if (t.demo) throw new UserError('Demo trips cannot take real PNRs. Start a new trip.');
-  if (t.legs.length >= 8) throw new UserError('A trip can have up to 8 trains.');
+  if (t.legs.length >= MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
   const more = await legsFromInput(input.text, input.pnrs, t.legs.length);
   const known = new Set(t.legs.map((l) => l.pnr));
   const { legs, warnings } = sortAndCheck([...t.legs, ...more.filter((l) => !known.has(l.pnr))]);
   t.legs = legs.map((l, i) => ({ ...l, id: l.id ?? `L${i + 1}` }));
+  t.trackingFrom = Math.min(t.trackingFrom ?? Infinity, defaultTrackingFrom(t.legs)); // an earlier train moves the start
   await save(t);
   return { warnings };
 }
@@ -100,17 +309,16 @@ export async function observations(t: TripMeta, now: number): Promise<Observatio
 }
 
 export const DATA_NOTE = 'Live data unavailable, showing timetable';
-const FEED_EVERY = 5 * M, H = 60 * M;
+const FEED_EVERY = 5 * M;
 
 /**
- * Live running status for a real trip that is being tracked (from trackingFrom, else 2 h before the first train),
+ * Live running status for a real trip once tracking has started (trackingFrom, else 2 h before the first train),
  * at most every 5 minutes. Never for demo trips. Sets t.dataNote when the source fails, clears it when it works.
  * The caller saves t. Returns true when it asked the feed.
  */
 export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolean> {
   if (t.demo || !t.legs.length) return false;
-  const from = t.trackingFrom ?? Math.min(...t.legs.map((l) => l.schedDep)) - 2 * H;
-  if (now < from || (t.feedAt && now - t.feedAt < FEED_EVERY)) return false;
+  if (!trackingStarted(t, now) || (t.feedAt && now - t.feedAt < FEED_EVERY)) return false; // no live calls before tracking starts (budget)
   t.feedAt = now;
   let failed = false, worked = false;
   await Promise.all(t.legs.map(async (l) => {
@@ -156,14 +364,23 @@ function crowdDelay(l: Leg, progressKm: number, now: number): number {
   return 0;
 }
 
+/** Honest notes for a real trip: live data failed (realdata) and/or times from the 2016 timetable (trips). */
+function dataNote(t: TripMeta): string | undefined {
+  if (t.demo) return undefined;
+  const notes = [t.dataNote, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? OLD_TIMETABLE_NOTE : undefined].filter(Boolean);
+  return notes.length ? notes.join('. ') : undefined;
+}
+
 /** Public view: never includes PNRs or phone numbers. */
 export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
   const latestBy = (trainNo: string) => ev.obs.filter((o) => o.trainNo === trainNo).sort((a, b) => b.at - a.at)[0];
+  const trackingFrom = t.trackingFrom ?? defaultTrackingFrom(t.legs);
   return {
+    tracking: { from: trackingFrom, started: trackingStarted(t) },
+    dataNote: dataNote(t),
     token: t.token, code: t.code, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
     legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined, trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
       scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt }; }),
-    dataNote: t.demo ? undefined : t.dataNote,
     connections: ev.result.connections,
     alerts: t.alerts.slice(-10),
   };

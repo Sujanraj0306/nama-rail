@@ -10,6 +10,7 @@ process.env.LLM_PROVIDER = 'off';
 globalThis.fetch = (async () => { throw new Error('offline in tests'); }) as any;
 const { handler } = await import('./handlers/api');
 const { handler: tick } = await import('./handlers/tick');
+const { useTimetable } = await import('./timetable');
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/railkit/${name}`, import.meta.url), 'utf8'));
 const IST = (s: string) => Date.parse(s + '+05:30');
@@ -39,6 +40,7 @@ async function realTrip() {
 describe('real trips on RailKit data', () => {
   beforeEach(() => {
     store.clear(); vi.clearAllMocks();
+    useTimetable({ trains: {} }); // RailKit only here; the 2016 fallback is tested in trips.test.ts
     vi.stubEnv('RAPIDAPI_KEY', 'test-key-not-real');
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.useFakeTimers({ now: IST('2026-12-19T12:00:00'), toFake: ['Date'] });
@@ -48,7 +50,7 @@ describe('real trips on RailKit data', () => {
     sdk.getAvailability.mockResolvedValue(fx('seats-ok.synthetic.json'));
     sdk.fareLookup.mockResolvedValue(fx('fare-ok.synthetic.json'));
   });
-  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.useRealTimers(); });
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.useRealTimers(); useTimetable(undefined); });
 
   it('demo trips never call RailKit, in the tick or in recovery', async () => {
     const c = await api('POST', '/trips', { demo: true });

@@ -6,3 +6,4 @@ export * from './crowd';
 export * from './pnr';
 export * from './monitor';
 export * from './reply';
+export * from './group';
