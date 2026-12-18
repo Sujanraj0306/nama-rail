@@ -7,7 +7,8 @@
     "sim": "tsx packages/sim/src/run.ts",
     "typecheck": "tsc -b",
     "build:web": "npm -w apps/web run build",
-    "build:api": "npm -w backend run build"
+    "build:api": "npm -w backend run build",
+    "build:lambda": "npm run build:api && npm run build:web && rm -rf backend/dist/api/web && cp -r apps/web/dist backend/dist/api/web"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

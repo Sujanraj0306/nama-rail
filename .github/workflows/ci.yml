@@ -18,7 +18,8 @@ jobs:
       - run: npx vitest run
       - name: Trip simulator (14 scenarios)
         run: npm run sim
-      - run: npm run build:api && npm run build:web
+      # the API bundle carries the web app too (served by the API function when CloudFront is off)
+      - run: npm run build:lambda
       - uses: actions/upload-artifact@v4
         with: { name: build, path: "backend/dist\napps/web/dist" }
   publish:
@@ -65,12 +66,18 @@ jobs:
           WA_TOKEN: ${{ secrets.WA_TOKEN }}
           WA_APP_SECRET: ${{ secrets.WA_APP_SECRET }}
         run: |
-          cp -r apps/web/dist backend/dist/api/web  # served by the API function when CloudFront is off
           P=("LlmProvider=${{ vars.LLM_PROVIDER || 'off' }}")
           [ -n "$ANTHROPIC_API_KEY" ] && P=("AnthropicKey=$ANTHROPIC_API_KEY" "LlmProvider=${{ vars.LLM_PROVIDER || 'anthropic' }}")
           [ -n "$RAPIDAPI_KEY" ] && P+=("RapidApiKey=$RAPIDAPI_KEY")
           [ -n "$WA_TOKEN" ] && P+=("WaToken=$WA_TOKEN")
           [ -n "$WA_APP_SECRET" ] && P+=("WaAppSecret=$WA_APP_SECRET")
+          # missing WhatsApp secrets do not fail the deploy, but they are said out loud
+          [ -z "$WA_TOKEN" ] && echo '::warning::WA_TOKEN not set: no WhatsApp replies or alerts' && echo '- WA_TOKEN not set: no WhatsApp replies or alerts' >> $GITHUB_STEP_SUMMARY
+          [ -z "$WA_APP_SECRET" ] && echo '::warning::WA_APP_SECRET not set: the WhatsApp webhook stays shut (no WhatsApp sign-in, no chat)' && echo '- WA_APP_SECRET not set: the WhatsApp webhook stays shut' >> $GITHUB_STEP_SUMMARY
+          # approved WhatsApp templates are not secrets: repository variables
+          [ -n "${{ vars.WA_TEMPLATE }}" ] && P+=("WaTemplate=${{ vars.WA_TEMPLATE }}")
+          [ -n "${{ vars.WA_OTP_TEMPLATE }}" ] && P+=("WaOtpTemplate=${{ vars.WA_OTP_TEMPLATE }}")
+          [ -n "${{ vars.BEDROCK_MODEL }}" ] && P+=("BedrockModel=${{ vars.BEDROCK_MODEL }}")
           P+=("UseCdn=${{ vars.USE_CDN || 'false' }}")  # set USE_CDN=true once AWS verifies the account for CloudFront
           sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capabilities CAPABILITY_IAM --region $AWS_REGION \
             --no-fail-on-empty-changeset --no-confirm-changeset --parameter-overrides "${P[@]}"
