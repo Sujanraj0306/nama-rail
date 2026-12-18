@@ -11,7 +11,7 @@ createServer(async (req, res) => {
   const url = new URL(req.url!, 'http://x');
   if (url.pathname.startsWith('/api/')) {
     let body = ''; for await (const c of req) body += c;
-    const r: any = await handler({ requestContext: { http: { method: req.method } }, rawPath: url.pathname, body: body || undefined, queryStringParameters: Object.fromEntries(url.searchParams) } as any);
+    const r: any = await handler({ requestContext: { http: { method: req.method } }, headers: req.headers as any, rawPath: url.pathname, body: body || undefined, queryStringParameters: Object.fromEntries(url.searchParams) } as any);
     res.writeHead(r.statusCode, r.headers ?? {}); res.end(r.body); return;
   }
   let f = join(WEB, url.pathname);

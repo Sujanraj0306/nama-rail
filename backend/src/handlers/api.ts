@@ -8,6 +8,8 @@ import { search, searchStations } from '../search';
 import { parseIncoming, sendText } from '../whatsapp';
 import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
+import { authRoutes, handleLoginMessage, meRoutes, rawBody, userFromRequest, verifyWebhookSignature } from '../auth';
+import { linkTrips } from '../accounts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -39,6 +41,7 @@ function record(trainNo: string, rows: { delayMin: number }[]) {
 async function whatsapp(body: any) {
   const APP_URL = await getAppUrl();
   for (const m of parseIncoming(body)) {
+    if (await handleLoginMessage(m.from, m.text)) continue; // "LOGIN 482913": phone sign-in
     const text = m.text.trim();
     const code = text.match(/NR-[A-Z0-9]{4}/i)?.[0]?.toUpperCase();
     if (code) {
@@ -76,14 +79,32 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       const q = e.queryStringParameters ?? {};
       return q['hub.verify_token'] === process.env.WA_VERIFY ? { statusCode: 200, body: q['hub.challenge'] ?? '' } : json(403, { error: 'bad token' });
     }
-    if (path === '/whatsapp' && method === 'POST') { await whatsapp(body); return json(200, { ok: true }); }
+    if (path === '/whatsapp' && method === 'POST') {
+      // With the Meta app secret set, only calls signed by Meta get in.
+      if (process.env.WA_APP_SECRET && !verifyWebhookSignature(rawBody(e), e.headers?.['x-hub-signature-256'])) return json(401, { error: 'bad signature' });
+      await whatsapp(body); return json(200, { ok: true });
+    }
+    if (seg[0] === 'auth') { const r = await authRoutes(method, seg, body, e); if (r) return json(r.status, r.body); }
+    if (seg[0] === 'me') { const r = await meRoutes(method, seg, body, e); if (r) return json(r.status, r.body); }
 
     // trips unit: search, stations, track, split, merge
     if (path === '/search' && method === 'GET') return json(200, await search(e.queryStringParameters ?? {}));
     if (path === '/stations' && method === 'GET') return json(200, { stations: searchStations(e.queryStringParameters?.q ?? '') });
-    if (path === '/trips/merge' && method === 'POST') return json(200, await mergeTrips(body?.tokens));
+    if (path === '/trips/merge' && method === 'POST') {
+      const r = await mergeTrips(body?.tokens);
+      // the merged trip shows in "My trips" of its owner and of whoever merged; the merged-away one drops out by itself
+      const user = await userFromRequest(e), owner = (await load(r.token))?.owner;
+      for (const phone of new Set([owner, user?.phone].filter((x): x is string => !!x))) await linkTrips(phone, [r.token]);
+      return json(200, r);
+    }
 
-    if (seg[0] === 'trips' && seg.length === 1 && method === 'POST') return json(201, await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image }));
+    if (seg[0] === 'trips' && seg.length === 1 && method === 'POST') {
+      // only known fields from the body: the owner comes from a valid sign-in token, never from the client
+      const user = await userFromRequest(e);
+      const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone });
+      if (user) await linkTrips(user.phone, [r.token, ...(r.trips ?? []).map((x) => x.token)]);
+      return json(201, r);
+    }
     if (seg[0] === 'trips' && seg[1]) {
       const t = await load(seg[1]);
       if (!t) return json(404, { error: 'Trip not found' });
@@ -91,7 +112,12 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       if (seg[2] === 'legs' && method === 'POST') return json(200, await addLegs(t.token, body));
       if (seg[2] === 'legs' && seg[3] && method === 'DELETE') { await removeLeg(t.token, seg[3]); return json(200, { ok: true }); }
       if (seg[2] === 'track' && method === 'POST') return json(200, await startTracking(t.token));
-      if (seg[2] === 'split' && method === 'POST') return json(200, await splitTrip(t.token, body?.legId));
+      if (seg[2] === 'split' && method === 'POST') {
+        const r = await splitTrip(t.token, body?.legId);
+        const user = await userFromRequest(e);
+        for (const phone of new Set([t.owner, user?.phone].filter((x): x is string => !!x))) await linkTrips(phone, [r.token]);
+        return json(200, r);
+      }
       if (seg[2] === 'recovery') {
         const ev = await evaluate(t);
         const i = Number(e.queryStringParameters?.i ?? ev.result.connections.findIndex((c) => c.level !== 'green'));

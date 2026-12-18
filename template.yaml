@@ -12,6 +12,10 @@ Parameters:
   WaPhoneId: { Type: String, Default: '1590480854138212' }
   WaNumber: { Type: String, Default: '+15556465795' }
   WaVerify: { Type: String, NoEcho: true, Default: 'nama-rail-verify' }
+  # Meta app secret: signs every webhook call (X-Hub-Signature-256). Without it, WhatsApp sign-in stays off.
+  WaAppSecret: { Type: String, NoEcho: true, Default: '' }
+  # Optional approved WhatsApp authentication template that sends the sign-in code to the phone.
+  WaOtpTemplate: { Type: String, Default: '' }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
   RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
@@ -61,9 +65,28 @@ Resources:
     Properties:
       CodeUri: backend/dist/api
       Handler: index.handler
+      Environment:
+        Variables:
+          COGNITO_POOL_ID: !Ref UserPool
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+          WA_APP_SECRET: !Ref WaAppSecret
+          WA_OTP_TEMPLATE: !Ref WaOtpTemplate
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminCreateUser
+                - cognito-idp:AdminSetUserPassword
+                - cognito-idp:AdminGetUser
+                - cognito-idp:AdminInitiateAuth
+                - cognito-idp:AdminRespondToAuthChallenge
+                - cognito-idp:AdminUserGlobalSignOut
+                - cognito-idp:AdminDeleteUser
+                - cognito-idp:InitiateAuth
+                - cognito-idp:RevokeToken
+              Resource: !GetAtt UserPool.Arn
       Events:
         Any: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: '/api/{proxy+}', Method: ANY } }
         Web: { Type: HttpApi, Properties: { ApiId: !Ref Api, Path: $default, Method: ANY } }
@@ -93,6 +116,56 @@ Resources:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
       Events:
         EveryTwoMinutes: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(2 minutes)' } }
+
+  # Phone sign-in. Username = phone number in E.164. Users are created only by the API (after WhatsApp proves the phone),
+  # so Cognito never sends its own SMS or email. Tokens come from custom auth: AuthTriggerFn checks a one-time nonce.
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub '${AWS::StackName}-users'
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+      AccountRecoverySetting: { RecoveryMechanisms: [{ Name: admin_only, Priority: 1 }] }
+      UsernameConfiguration: { CaseSensitive: false }
+      MfaConfiguration: 'OFF'
+      DeletionProtection: INACTIVE
+      LambdaConfig:
+        DefineAuthChallenge: !GetAtt AuthTriggerFn.Arn
+        CreateAuthChallenge: !GetAtt AuthTriggerFn.Arn
+        VerifyAuthChallengeResponse: !GetAtt AuthTriggerFn.Arn
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: web
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_CUSTOM_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      RefreshTokenValidity: 30
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      TokenValidityUnits: { RefreshToken: days, AccessToken: minutes, IdToken: minutes }
+      EnableTokenRevocation: true
+      PreventUserExistenceErrors: ENABLED
+
+  # Must not reference UserPool (the pool references this function). It only needs the table, for the nonce.
+  AuthTriggerFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/dist/authTriggers
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 5
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+
+  AuthTriggerPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt AuthTriggerFn.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !GetAtt UserPool.Arn
 
   WebBucket:
     Condition: HasCdn
@@ -167,3 +240,5 @@ Outputs:
   ApiUrl: { Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com' }
   WebBucketName: { Condition: HasCdn, Value: !Ref WebBucket }
   DistributionId: { Condition: HasCdn, Value: !Ref Cdn }
+  UserPoolId: { Value: !Ref UserPool }
+  UserPoolClientId: { Value: !Ref UserPoolClient }

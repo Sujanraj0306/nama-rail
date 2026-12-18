@@ -63,12 +63,14 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           WA_TOKEN: ${{ secrets.WA_TOKEN }}
+          WA_APP_SECRET: ${{ secrets.WA_APP_SECRET }}
         run: |
           cp -r apps/web/dist backend/dist/api/web  # served by the API function when CloudFront is off
           P=("LlmProvider=${{ vars.LLM_PROVIDER || 'off' }}")
           [ -n "$ANTHROPIC_API_KEY" ] && P=("AnthropicKey=$ANTHROPIC_API_KEY" "LlmProvider=${{ vars.LLM_PROVIDER || 'anthropic' }}")
           [ -n "$RAPIDAPI_KEY" ] && P+=("RapidApiKey=$RAPIDAPI_KEY")
           [ -n "$WA_TOKEN" ] && P+=("WaToken=$WA_TOKEN")
+          [ -n "$WA_APP_SECRET" ] && P+=("WaAppSecret=$WA_APP_SECRET")
           P+=("UseCdn=${{ vars.USE_CDN || 'false' }}")  # set USE_CDN=true once AWS verifies the account for CloudFront
           sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capabilities CAPABILITY_IAM --region $AWS_REGION \
             --no-fail-on-empty-changeset --no-confirm-changeset --parameter-overrides "${P[@]}"
