@@ -1,25 +1,46 @@
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import type { ArrivalView, ConnectionResult, Level } from '@nama/engine';
 
+export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
 export interface LegView {
   id: string; pnr?: string; trainNo: string; trainName?: string; from: string; to: string; fromName?: string; toName?: string;
   schedDep: number; schedArr: number; stops?: { code: string; name: string; lat: number; lon: number; arr?: number; dep?: number }[];
   delayMin?: number; source?: string; dataAt?: number; cancelled?: boolean;
+  /** where the stop times came from, and when live data last answered for this train */
+  scheduleSource?: ScheduleSource; checkedAt?: number;
 }
 export interface TripView { token: string; code: string; demo: boolean; speed: number; now: number; lang: 'en' | 'hi'; level: Level; legs: LegView[]; connections: ConnectionResult[]; alerts: { to: Level; at: string; reason: string; time: number; kind: string; key?: string; arrival?: { code: string; name: string; minutes: number; threshold: number; etaAt: number; final: boolean } }[];
   /** stations ahead where the passenger gets down ("your station is coming") */
-  arrivals?: ArrivalView[] }
+  arrivals?: ArrivalView[];
+  /** live checks start at `from` (2 h before the first train unless the user starts them) */
+  tracking?: { from: number; started: boolean };
+  /** honest note when live data failed or the 2016 timetable was used */
+  dataNote?: string }
+
+/** GET /search (contract shapes) */
+export interface Option {
+  trainNo: string; trainName: string; from: string; to: string; fromName: string; toName: string; dep: number; arr: number; durationMin: number;
+  classes: string[]; runsOnDate: boolean; runningDaysUnknown?: boolean; fare?: { cls: string; perPerson: number; total: number }; seats?: string; bookUrl: string;
+}
+export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin?: number; level: Level; totalFare?: number; perPerson?: number }
+export interface SearchResult { checkedAt: number; source: 'live' | 'timetable'; note?: string; direct: Option[]; oneChange: Route[] }
+export interface Station { code: string; name: string }
+export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string }
+export interface Created { token: string; code: string; warnings: string[]; trips?: { token: string; code: string }[] }
+
+/** An API error with its HTTP status (404: the trip is gone, e.g. merged into another). */
+export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error ?? `Request failed (${r.status})`);
+  if (!r.ok) throw new ApiError(j.error ?? `Request failed (${r.status})`, r.status);
   return j as T;
 }
 
 export const api = {
   config: () => req<{ vapidPublic: string; whatsapp: string }>('GET', '/config'),
-  create: (b: { text?: string; demo?: boolean; lang?: string }) => req<{ token: string; code: string; warnings: string[] }>('POST', '/trips', b),
+  create: (b: { text?: string; demo?: boolean; lang?: string; pnrs?: string[]; trains?: TrainInput[]; image?: string }) => req<Created>('POST', '/trips', b),
   addLegs: (token: string, text: string) => req<{ warnings: string[] }>('POST', `/trips/${token}/legs`, { text }),
   removeLeg: (token: string, id: string) => req('DELETE', `/trips/${token}/legs/${id}`),
   trip: async (token: string): Promise<{ view: TripView; offline: boolean; savedAt?: number }> => {
@@ -34,6 +55,11 @@ export const api = {
       throw e;
     }
   },
+  track: (token: string) => req<{ tracking: { from: number; started: boolean } }>('POST', `/trips/${token}/track`, {}),
+  split: (token: string, legId: string) => req<{ token: string; code: string }>('POST', `/trips/${token}/split`, { legId }),
+  merge: (a: string, b: string) => req<{ token: string; code: string; warnings: string[] }>('POST', '/trips/merge', { tokens: [a, b] }),
+  search: (q: { from: string; to: string; date: string; pax: number; cls: string }) => req<SearchResult>('GET', `/search?${new URLSearchParams({ ...q, pax: String(q.pax) })}`),
+  stations: (q: string) => req<{ stations: Station[] }>('GET', `/stations?q=${encodeURIComponent(q)}`),
   recovery: (token: string, i?: number) => req<any>('GET', `/trips/${token}/recovery${i !== undefined ? `?i=${i}` : ''}`),
   hotels: (code: string, night: number) => req<{ hotels: any[]; pending: boolean }>('GET', `/hotels/${code}?night=${night}`),
   record: (trainNo: string) => req<any>('GET', `/trains/${trainNo}/record`),
@@ -42,7 +68,26 @@ export const api = {
   review: (token: string, b: { legId: string; stars: number; tags: string[] }) => req('POST', `/trips/${token}/review`, b),
 };
 
+/** Trips saved on this phone (newest first). firstDep/lastArr are filled in when the trip is opened, for ordering. */
+export interface MyTrip { token: string; title: string; added: number; firstDep?: number; lastArr?: number; demo?: boolean }
 const MY = 'nama:trips';
-export const myTrips = (): { token: string; title: string; added: number }[] => JSON.parse(localStorage.getItem(MY) ?? '[]');
-export const rememberTrip = (token: string, title: string) => localStorage.setItem(MY, JSON.stringify([{ token, title, added: Date.now() }, ...myTrips().filter((t) => t.token !== token)].slice(0, 20)));
+export const myTrips = (): MyTrip[] => { try { return JSON.parse(localStorage.getItem(MY) ?? '[]'); } catch { return []; } };
+export const rememberTrip = (token: string, title: string, extra: Partial<Omit<MyTrip, 'token' | 'title' | 'added'>> = {}) => {
+  const old = myTrips().find((t) => t.token === token);
+  localStorage.setItem(MY, JSON.stringify([{ ...old, ...extra, token, title, added: old?.added ?? Date.now() }, ...myTrips().filter((t) => t.token !== token)].slice(0, 30)));
+};
 export const forgetTrip = (token: string) => localStorage.setItem(MY, JSON.stringify(myTrips().filter((t) => t.token !== token)));
+
+/** Title and times of a trip view, as saved in My trips. */
+export function tripSummary(v: TripView, pretty: (n: string | undefined, code: string) => string) {
+  const a = v.legs[0], z = v.legs[v.legs.length - 1];
+  const title = a && z ? `${v.demo ? 'Demo: ' : ''}${pretty(a.fromName, a.from)} → ${pretty(z.toName, z.to)}` : v.code;
+  return { title, firstDep: a?.schedDep, lastArr: z?.schedArr, demo: v.demo };
+}
+
+/** Save every trip a create call made and tell the rest of the app (the account unit listens for 'nama:ticket-added'). */
+export function tripsAdded(r: Created, title: string, via: 'search' | 'ticket' | 'train') {
+  const all = r.trips?.length ? r.trips : [{ token: r.token, code: r.code }];
+  for (const x of [...all].reverse()) rememberTrip(x.token, title);
+  window.dispatchEvent(new CustomEvent('nama:ticket-added', { detail: { tokens: all.map((x) => x.token), via } }));
+}

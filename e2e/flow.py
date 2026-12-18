@@ -1,7 +1,10 @@
-# End-to-end: real UI in a phone-sized browser against the local server. Exit 1 on failure.
+# End-to-end: real UI in a phone-sized browser against the local server, then laptop screenshots. Exit 1 on failure.
 import os, re, sys
+from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
 BASE = os.environ.get('BASE', 'http://localhost:3001'); OUT = os.environ.get('SHOTS', 'e2e/shots')
+os.makedirs(OUT, exist_ok=True)
+TOMORROW = (datetime.now(timezone.utc) + timedelta(hours=5.5) + timedelta(days=1)).strftime('%Y-%m-%d')  # IST
 errs = []
 with sync_playwright() as pw:
     b = pw.chromium.launch()
@@ -12,13 +15,21 @@ with sync_playwright() as pw:
     def step(name, fn):
         try: fn(); print('PASS', name)
         except Exception as e: print('FAIL', name, str(e).split('\n')[0]); errs.append(name)
+    def no_sideways(where):
+        w = p.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]')
+        if w[0] > w[1] + 1: raise Exception(f'{where}: page is {w[0]} px wide in a {w[1]} px window')
+    def pick_station(name, text, code):
+        p.fill(f'input[name={name}]', text)
+        p.get_by_role('option', name=re.compile(code)).first.click()
     def lvl(): return p.locator('.level h1').first.inner_text()
-    step('home loads', lambda: (p.goto(BASE), p.get_by_text('Paste your ticket').wait_for(), shot('01-home')))
-    step('bad PNR shows a clear error', lambda: (p.fill('textarea', 'hello'), p.get_by_role('button', name='Watch my trip').click(), p.locator('.error').wait_for()))
+
+    # ---- the judges' path: demo trip, alerts, recovery, offline, family (11 steps)
+    step('home loads', lambda: (p.goto(BASE), p.get_by_role('heading', name='Search trains').wait_for(), p.get_by_text('Add your tickets').wait_for(), no_sideways('home'), shot('01-home')))
+    step('bad PNR shows a clear error', lambda: (p.fill('textarea', 'hello'), p.get_by_role('button', name='Watch my trip').click(), p.locator('.add .error').wait_for()))
     step('demo trip starts green', lambda: (p.get_by_role('button', name=re.compile('demo trip')).click(), p.locator('.level h1').wait_for(), p.wait_for_timeout(800), shot('02-status-green')))
-    step('level worsens during the fog night', lambda: (p.wait_for_function("() => /At risk|Missed/.test(document.querySelector('.level h1')?.textContent ?? '')", timeout=120000), shot('03-status-worse')))
+    step('level worsens during the fog night', lambda: (p.wait_for_function("() => /At risk|Missed/.test(document.querySelector('.level h1')?.textContent ?? '')", timeout=120000), no_sideways('live'), shot('03-status-worse')))
     step('alerts history listed', lambda: p.wait_for_function("() => /Alerts \\(\\d+\\)/.test(document.body.innerText)", timeout=60000))
-    step('recovery: trains with fares', lambda: (p.get_by_role('button', name=re.compile('See my options')).click(), p.locator('.fare').first.wait_for(), shot('04-recovery-trains')))
+    step('recovery: trains with fares', lambda: (p.get_by_role('button', name=re.compile('See my options')).click(), p.locator('.fare').first.wait_for(), p.get_by_text('sample', exact=True).first.wait_for(), shot('04-recovery-trains')))
     step('recovery: stay tab', lambda: (p.get_by_role('button', name=re.compile('Stay the night')).click(), p.get_by_text('Station retiring room').wait_for(), shot('05-recovery-stay')))
     step('recovery: refund countdown', lambda: (p.get_by_role('button', name=re.compile('money back')).click(), p.locator('.countdown').wait_for(), shot('06-recovery-refund')))
     step('Hindi switch', lambda: (p.get_by_role('button', name='हिंदी').click(), p.get_by_text('पैसे वापस पाएँ').first.wait_for(), p.get_by_role('button', name='English').click()))
@@ -29,9 +40,95 @@ with sync_playwright() as pw:
     step('offline keeps estimating', offline)
     def family():
         tok = re.search(r'/t/([A-Za-z0-9]+)', p.url).group(1); p.goto(f'{BASE}/f/{tok}'); p.get_by_text(re.compile('view only')).wait_for()
-        if p.get_by_role('button', name=re.compile('See my options')).count(): raise Exception('actions shown')
+        if p.get_by_role('button', name=re.compile('See my options|Start tracking')).count(): raise Exception('actions shown')
         shot('08-family')
     step('family view is read-only', family)
+
+    # ---- new trip flow: search, track a searched route, add a train by number, my trips
+    def search():
+        p.goto(BASE); p.get_by_role('heading', name='Search trains').wait_for()
+        pick_station('from', 'NDLS', 'NDLS')
+        # typing over a picked station keeps every key (the first one used to be lost)
+        p.click('input[name=from]'); p.locator('input[name=from]').press_sequentially('LKO', delay=40)
+        if p.input_value('input[name=from]') != 'LKO': raise Exception('station field lost a key: ' + p.input_value('input[name=from]'))
+        p.get_by_role('option', name=re.compile('LKO')).first.click()
+        pick_station('to', 'darbhanga', 'DBG')
+        p.fill('input[name=date]', TOMORROW)
+        p.get_by_role('button', name='More passengers').click()
+        p.get_by_role('radio', name=re.compile('3A')).click()
+        p.get_by_role('button', name='Search trains', exact=True).click()
+        p.locator('.results').wait_for(timeout=30000)
+        p.get_by_text(re.compile('2016 timetable')).first.wait_for()  # local mode: honest note, no live data
+        if not p.locator('.results .opt').count(): raise Exception('no results')
+        p.locator('.results h3', has_text='With one change').wait_for()
+        no_sideways('search results'); shot('09-search-results')
+    step('search LKO to DBG shows trains with the honest 2016 note', search)
+    def track_route():
+        card = p.locator('.route').first if p.locator('.route').count() else p.locator('.opt').first
+        card.get_by_role('button', name='Track this trip').click()
+        p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
+        p.locator('.departs').filter(has_text=re.compile('Departs in|Starts in')).wait_for()
+        p.get_by_text(re.compile(r'Old timetable \(2016\)')).first.wait_for()
+        p.locator('.level h1').first.wait_for()
+        if p.get_by_role('button', name='Start tracking').count():
+            p.get_by_role('button', name='Start tracking').click()
+        p.locator('.status .tracking.on').wait_for()
+        no_sideways('tracked trip'); shot('10-tracked-trip')
+    step('Track this trip creates a trip with a countdown', track_route)
+    def add_by_number():
+        p.goto(BASE); p.get_by_role('tab', name=re.compile('Train no')).click()
+        p.fill('input[name=trainNo]', '19165'); p.fill('input[name=trainDate]', TOMORROW)
+        pick_station('boardAt', 'lucknow', 'LKO'); pick_station('getOffAt', 'DBG', 'DBG')
+        shot('11-add-by-number')
+        p.get_by_role('button', name='Add this train').click()
+        p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+'), timeout=30000)
+        p.get_by_text('Is this your whole trip?').wait_for()
+        p.get_by_text(re.compile('Sabarmati', re.I)).first.wait_for()
+        p.get_by_role('button', name='That is my whole trip').click()
+    step('add a train by number and date', add_by_number)
+    def screenshot_ticket():
+        img = p.screenshot()  # any picture will do: local mode has the AI reader switched off, so this must fail clearly
+        p.goto(BASE); p.get_by_role('tab', name=re.compile('Screenshot')).click()
+        p.set_input_files('.add input[type=file]', files=[{'name': 'ticket.png', 'mimeType': 'image/png', 'buffer': img}])
+        p.locator('.add .error').filter(has_text=re.compile('not available right now')).wait_for(timeout=20000)
+    step('ticket screenshot is shrunk and sent; a clear error when reading is off', screenshot_ticket)
+    def my_trips():
+        p.get_by_role('link', name='My trips').click(); p.wait_for_url(re.compile('/trips$'))
+        p.locator('.trip').filter(has_text='19165').wait_for(timeout=20000)
+        if p.locator('.trip').count() < 3: raise Exception(f'expected 3 trips, saw {p.locator(".trip").count()}')
+        p.locator('.trip .departs').first.wait_for()
+        no_sideways('my trips'); shot('12-my-trips')
+    step('My trips shows the trips in time order with countdowns', my_trips)
+    step('My trips in Hindi', lambda: (p.get_by_role('button', name='हिंदी').click(), p.get_by_role('heading', name='आपकी यात्राएँ').wait_for(), p.get_by_text(re.compile('में रवाना|में शुरू')).first.wait_for(), shot('12b-my-trips-hindi'), p.get_by_role('button', name='English').click()))
+    def fix_grouping():
+        n = p.locator('.trip').count()
+        p.get_by_role('button', name='Join with the next trip').first.click()
+        p.wait_for_function(f"() => document.querySelectorAll('.trip').length === {n - 1}", timeout=20000)
+        shot('13-joined')
+        p.get_by_role('button', name='Split here').last.click()
+        p.wait_for_function(f"() => document.querySelectorAll('.trip').length === {n}", timeout=20000)
+    step('join two trips, then split them again', fix_grouping)
+
+    # ---- laptop layout
+    lap = b.new_context(viewport={'width': 1280, 'height': 800}, geolocation={'latitude': 27.3, 'longitude': 79.1}, permissions=['geolocation'])
+    q = lap.new_page(); q.on('pageerror', lambda e: errs.append(str(e)))
+    def laptop():
+        q.goto(BASE); q.get_by_role('heading', name='Search trains').wait_for(); q.screenshot(path=f'{OUT}/20-laptop-home.png')
+        q.fill('input[name=from]', 'NDLS'); q.get_by_role('option', name=re.compile('NDLS')).first.click()
+        q.fill('input[name=to]', 'LKO'); q.get_by_role('option', name=re.compile('LKO')).first.click()
+        q.fill('input[name=date]', TOMORROW); q.get_by_role('button', name='Search trains', exact=True).click()
+        q.locator('.results .opt').first.wait_for(timeout=30000); q.wait_for_timeout(600)
+        q.screenshot(path=f'{OUT}/21-laptop-search.png', full_page=True)
+        q.locator('.opt').first.get_by_role('button', name='Track this trip').click(); q.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
+        q.locator('.departs').first.wait_for()
+        try: q.locator('.mk-stop').first.wait_for(timeout=15000)  # map tiles come from the internet; the page works without them
+        except Exception: print('  (map markers not drawn yet)')
+        q.wait_for_timeout(1500); q.screenshot(path=f'{OUT}/22-laptop-trip.png')
+        q.get_by_role('link', name='My trips').click(); q.locator('.trip').first.wait_for(); q.wait_for_timeout(800)
+        q.screenshot(path=f'{OUT}/23-laptop-mytrips.png', full_page=True)
+        w = q.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]')
+        if w[0] > w[1] + 1: raise Exception(f'laptop page is {w[0]} px wide')
+    step('laptop layout: search, trip, my trips', laptop)
     b.close()
 real = [e for e in errs if not re.search(r'maplibre|tiles|Failed to fetch|NetworkError|AJAXError|openfreemap', e, re.I)]
 print(f'\n{len(real)} failure(s): {real}' if real else '\nE2E passed'); sys.exit(1 if real else 0)
