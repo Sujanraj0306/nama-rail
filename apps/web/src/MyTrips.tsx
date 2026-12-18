@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { accountTrips, isSignedIn } from './accountBridge';
+import { accountTrips, onAccountChange } from './accountBridge';
 import { api, ApiError, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
 import { changeGap, countdown, dur, orderTrips, pretty, TripItem } from './flow';
 import { dayTime, Dict, Lang, LEVEL_UI } from './i18n';
@@ -22,7 +22,7 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
   async function load() {
     const map = new Map<string, Item>();
     for (const d of myTrips()) map.set(d.token, { token: d.token, title: d.title, firstDep: d.firstDep, lastArr: d.lastArr, demo: d.demo, device: true });
-    if (isSignedIn()) for (const a of await accountTrips().catch(() => [])) {
+    for (const a of await accountTrips()) { // [] when signed out
       const x = map.get(a.token);
       map.set(a.token, x ? { ...x, firstDep: x.firstDep ?? a.firstDep, lastArr: x.lastArr ?? a.lastArr } : { token: a.token, title: a.title, firstDep: a.firstDep, lastArr: a.lastArr, device: false });
     }
@@ -46,7 +46,8 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
     const i = setInterval(() => tick((x) => x + 1), 30_000); // countdowns
     const f = () => load();
     addEventListener('nama:ticket-added', f);
-    return () => { clearInterval(i); removeEventListener('nama:ticket-added', f); };
+    const off = onAccountChange(f); // signed in: the account's trips join the list; signed out: they leave it
+    return () => { clearInterval(i); removeEventListener('nama:ticket-added', f); off(); };
   }, []);
 
   async function act(key: string, fn: () => Promise<string | void>) {

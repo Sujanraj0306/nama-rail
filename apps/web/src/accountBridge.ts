@@ -1,7 +1,27 @@
 /**
- * Bridge to the account unit (session.ts, built in parallel). These no-op defaults keep My trips working with
- * device trips only; the integrator re-exports the real isSignedIn / accountTrips from './session' here.
+ * My trips ↔ the account (session.ts). Signing in is optional: signed out, My trips shows the trips saved on this phone only.
+ * accountTrips waits for the stored session to load (IndexedDB), so a reload of /trips still lists the account's trips.
  */
-export interface AccountTrip { token: string; title: string; firstDep: number; lastArr: number; legs: number }
-export const isSignedIn = (): boolean => false;
-export const accountTrips = async (): Promise<AccountTrip[]> => [];
+import { session, type AccountTrip, type createSession } from './session';
+
+export type { AccountTrip };
+type S = Pick<ReturnType<typeof createSession>, 'ready' | 'isSignedIn' | 'accountTrips' | 'subscribe'>;
+
+export function makeBridge(s: S) {
+  return {
+    isSignedIn: (): boolean => s.isSignedIn(),
+    /** The account's trips (GET /me/trips), or [] when signed out or offline. */
+    async accountTrips(): Promise<AccountTrip[]> {
+      await s.ready;
+      if (!s.isSignedIn()) return [];
+      return s.accountTrips().catch(() => []);
+    },
+    /** Calls `f` when the phone signs in or out (not on a silent token refresh). Returns the unsubscribe. */
+    onAccountChange(f: () => void): () => void {
+      let was = s.isSignedIn();
+      return s.subscribe(() => { const now = s.isSignedIn(); if (now !== was) { was = now; f(); } });
+    },
+  };
+}
+
+export const { isSignedIn, accountTrips, onAccountChange } = makeBridge(session);
