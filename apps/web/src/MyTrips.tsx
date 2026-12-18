@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { accountTrips, onAccountChange } from './accountBridge';
 import { api, ApiError, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
-import { changeGap, countdown, dur, orderTrips, pretty, TripItem, tripsConnect as connects } from './flow';
+import { changeGap, countdown, dur, impossibleChange, orderTrips, pretty, TripItem, tripsConnect as connects } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI } from './i18n';
 import { Icon } from './Icon';
 import { linkTo } from './nav';
@@ -113,7 +113,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
                     {c && ui ? (
                       <span className="change-chip" style={{ color: ui.ink, background: ui.tint }}><span className="dot" style={{ background: ui.color }} />
                         {/* the level word always, not only the colour: a red chip must say Missed */}
-                        {lang === 'hi' ? `${pretty(l.toName, l.to)} पर बदलें` : `Change at ${pretty(l.toName, l.to)}`} · <b>{ui[lang]}</b>{changeGap(c) >= 0 ? ` · ${dur(changeGap(c), lang)} ${t.changeTime}` : ''}</span>
+                        {lang === 'hi' ? `${pretty(l.toName, l.to)} पर बदलें` : `Change at ${pretty(l.toName, l.to)}`} · <b>{impossibleChange(c) ? t.diffCities : ui[lang]}</b>{!impossibleChange(c) && changeGap(c) >= 0 ? ` · ${dur(changeGap(c), lang)} ${t.changeTime}` : ''}</span>
                     ) : <span />}
                     {!v.demo && <button className="link small" disabled={!!busy} onClick={() => onSplit(x, v.legs[i + 1].id)}><Icon name="split" size={15} />{t.splitHere}</button>}
                   </li>
