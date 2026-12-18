@@ -19,6 +19,10 @@ Parameters:
   # Optional approved WhatsApp template for alerts sent outside the 24-hour reply window (notify.ts). Empty: push only.
   WaTemplate: { Type: String, Default: '' }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
+  # Optional Google Maps Platform key (Places API New) for the in-app hotel list. Empty: OpenStreetMap list only.
+  GoogleMapsKey: { Type: String, NoEcho: true, Default: '' }
+  # Google Places calls allowed per IST day; after that, OpenStreetMap only.
+  GooglePlacesDailyCap: { Type: Number, Default: 200, MinValue: 1 }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
   RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
@@ -26,6 +30,7 @@ Parameters:
 
 Conditions:
   HasCdn: !Equals [!Ref UseCdn, 'true']
+  HasGoogleMaps: !Not [!Equals [!Ref GoogleMapsKey, '']]
 
 Globals:
   Function:
@@ -34,7 +39,7 @@ Globals:
     MemorySize: 512
     Timeout: 29
     # Secrets (ANTHROPIC_API_KEY, RAPIDAPI_KEY, VAPID_PRIVATE, WA_TOKEN) are set on ApiFn and TickFn only, not here:
-    # HotelsFn and AuthTriggerFn need none of them.
+    # HotelsFn and AuthTriggerFn need none of them. GOOGLE_MAPS_KEY only on the functions that call Places: ApiFn, HotelsFn.
     Environment:
       Variables:
         TABLE: !Ref Table
@@ -46,6 +51,7 @@ Globals:
         WA_TEMPLATE: !Ref WaTemplate
         LLM_PROVIDER: !Ref LlmProvider
         RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
+        GOOGLE_PLACES_DAILY_CAP: !Ref GooglePlacesDailyCap
 
 Resources:
   Table:
@@ -76,6 +82,7 @@ Resources:
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           WA_APP_SECRET: !Ref WaAppSecret
           WA_OTP_TEMPLATE: !Ref WaOtpTemplate
+          GOOGLE_MAPS_KEY: !Ref GoogleMapsKey
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
@@ -110,6 +117,8 @@ Resources:
           RAPIDAPI_KEY: !Ref RapidApiKey
           VAPID_PRIVATE: !Ref VapidPrivate
           WA_TOKEN: !Ref WaToken
+          # The tick never calls Places (no key here); it only needs to know whether to queue Google place-ID prefetches.
+          GOOGLE_PLACES_ON: !If [HasGoogleMaps, '1', '0']
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
@@ -117,12 +126,16 @@ Resources:
         EveryMinute: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(1 minute)' } }
 
   # Hotels near change stations from OpenStreetMap: slow public servers, so its own function, never inside a request.
+  # With a Google key it also prefetches Google place IDs (IDs only, as Google's terms allow).
   HotelsFn:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: backend/dist/hotels
       Handler: index.handler
       Timeout: 120
+      Environment:
+        Variables:
+          GOOGLE_MAPS_KEY: !Ref GoogleMapsKey
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
       Events:

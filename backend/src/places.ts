@@ -26,6 +26,8 @@ const FAIL_MIN = 10; // after a failure, skip Google for this station for a whil
 const DAY = 86_400_000;
 
 export const placesKey = () => process.env.GOOGLE_MAPS_KEY?.trim() || undefined;
+/** Google hotels are on: the key is here, or (tick function, which never calls Places) the stack says it is set elsewhere. */
+export const placesOn = () => !!placesKey() || process.env.GOOGLE_PLACES_ON === '1';
 export const placesDailyCap = () => Number(process.env.GOOGLE_PLACES_DAILY_CAP) || 200;
 const istDate = (t: number) => new Date(t + 5.5 * 3_600_000).toISOString().slice(0, 10);
 const PK = (code: string) => `GPLACES#${code}`;

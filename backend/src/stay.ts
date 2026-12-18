@@ -9,7 +9,7 @@
  */
 import { get, put } from './db';
 import { istYmd, StationInfo, stationAsync } from './rail';
-import { PlaceHit, placeIdsKnown, placesKey, placesNow, stationLabel, stationQuery } from './places';
+import { PlaceHit, placeIdsKnown, placesNow, placesOn, stationLabel, stationQuery } from './places';
 
 const DAY = 86_400_000;
 export type HotelSource = 'google' | 'osm';
@@ -92,12 +92,12 @@ export async function hotelsCached(code: string, night: number): Promise<Hotel[]
 
 /**
  * Ask the hotels function to look up this station: the OpenStreetMap list unless cached, and with `google` (a
- * connection is no longer green) the Google place IDs too, when a key is set and they are not known yet.
+ * connection is no longer green) the Google place IDs too, when Google hotels are on and the IDs are not known yet.
  */
 export async function queueHotels(code: string, opts: { google?: boolean } = {}) {
   if (!(await stationAsync(code))) return;
   const osm = !(await get(`HOTELS#${code}`, 'LIST'));
-  const google = !!opts.google && !!placesKey() && !(await placeIdsKnown(code));
+  const google = !!opts.google && placesOn() && !(await placeIdsKnown(code));
   if (!osm && !google) return;
   await put({ pk: 'HOTELQ', sk: code, ...(google ? { google: true } : {}), ttl: Math.floor(Date.now() / 1000) + 86400 });
 }

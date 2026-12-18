@@ -158,5 +158,9 @@ describe('stay the night: any station in India', () => {
     expect(store.has('HOTELQ|MAS')).toBe(false); // trip creation alone does not spend Google calls
     await queueHotels('MAS', { google: true });
     expect(store.get('HOTELQ|MAS').google).toBe(true);
+    // the tick function has no key (it never calls Places); the stack tells it Google is on
+    store.delete('HOTELQ|MAS'); delete process.env.GOOGLE_MAPS_KEY; process.env.GOOGLE_PLACES_ON = '1';
+    try { await queueHotels('MAS', { google: true }); } finally { delete process.env.GOOGLE_PLACES_ON; }
+    expect(store.get('HOTELQ|MAS').google).toBe(true);
   });
 });
