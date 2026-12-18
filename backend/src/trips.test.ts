@@ -221,3 +221,13 @@ describe('search and stations routes', () => {
     expect(JSON.parse(s.body).stations[0]).toEqual({ code: 'DBG', name: 'DARBHANGA JN' });
   });
 });
+
+// web-account unit: the privacy page says trips are kept until 30 days after the journey
+describe('retention', () => {
+  it('a trip is stored with a TTL 30 days after its last arrival (+6 h)', async () => {
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '15211', date: D1, from: 'LJN', to: 'DBG' }, { trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }] });
+    const t: any = await load(c.body.token);
+    expect(t.ttl).toBe(Math.floor((istToEpoch(D1, '21:40') + 6 * H) / 1000) + 30 * 86400);
+    expect((await call('GET', `/trips/${c.body.token}`)).body.ttl).toBeUndefined(); // not part of the view
+  });
+});
