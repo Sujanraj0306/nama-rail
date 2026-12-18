@@ -14,8 +14,27 @@ export const addDays = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T0
 /** Whole calendar days (India) between two instants: 1 when a train arrives the next day. */
 export const dayDiff = (a: number, b: number) => Math.round((Date.parse(istYmd(b)) - Date.parse(istYmd(a))) / DAY);
 
+/** A bracket that only repeats words already in the name goes: 'MGR Chennai Central (Chennai Central)' -> 'MGR Chennai Central'. */
+const dropEcho = (s: string) => s.split(' → ').map((part) => {
+  const outside = ` ${part.replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+  return part.replace(/\s*\(([^)]*)\)/g, (m, inner: string) => {
+    const words = inner.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+    return words.length && words.every((w) => outside.includes(` ${w} `)) ? '' : m;
+  });
+}).join(' → ');
+
 /** 'LUCKNOW' -> 'Lucknow', 'DARBHANGA JN' -> 'Darbhanga JN'. Missing names fall back to the code. */
-export const pretty = (name: string | undefined, code = '') => (name ? prettyStation(name).replace(/\(([a-z]{2,5})\)/g, (_, x: string) => `(${x.toUpperCase()})`) : code);
+export const pretty = (name: string | undefined, code = '') => (name ? dropEcho(prettyStation(name)).replace(/\(([a-z]{2,5})\)/g, (_, x: string) => `(${x.toUpperCase()})`) : code);
+
+/**
+ * The name for tight places (train rows, timelines, change chips): without the bracketed old or local name, which the
+ * picker still shows and search still finds ('KSR Bengaluru (Bangalore City)' -> 'KSR Bengaluru').
+ */
+export const short = (name: string | undefined, code = '') =>
+  pretty(name, code).split(' → ').map((p) => p.replace(/\s*\([^)]*\)\s*$/, '').trim() || p).join(' → ');
+
+/** The first train of an option or route has already left (a search for today, late in the day): not trackable. */
+export const departed = (legs: { dep: number }[], now = Date.now()) => legs.length > 0 && legs[0].dep < now;
 
 /** '18 h 10 min' / '45 min' (no sign) */
 export function dur(min: number, lang: Lang = 'en'): string {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ArrivalState, type ConnectionResult, type Level, type MonitorState } from '@nama/engine';
 import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
-import { checkedText, countdown, impossibleChange, istYmd, pretty, riskLine } from './flow';
+import { checkedText, countdown, impossibleChange, istYmd, pretty, riskLine, short } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
 import { localArrivals, localEvaluate } from './offline';
 import { RouteMap, StopList } from './RouteMap';
@@ -252,7 +252,7 @@ function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: Connection
               {/* no reading is not "on time": a grey pill that says so */}
               <div className={`delay ${l.cancelled ? 'bad' : l.delayMin === undefined ? 'unknown' : l.delayMin > 15 ? 'late' : 'ok'}`}>{l.cancelled ? t.cancelled : l.delayMin === undefined ? t.noLive : l.delayMin <= 0 ? (lang === 'hi' ? 'समय पर' : 'on time') : '+' + mins(l.delayMin, lang)}</div>
             </div>
-            <div className="when"><span>{pretty(l.fromName, l.from)}</span><span>{dayTime(l.schedDep, lang)}</span><span>{pretty(l.toName, l.to)}</span><span>{dayTime(l.schedArr, lang)}</span></div>
+            <div className="when"><span>{short(l.fromName, l.from)}</span><span>{dayTime(l.schedDep, lang)}</span><span>{short(l.toName, l.to)}</span><span>{dayTime(l.schedArr, lang)}</span></div>
             {(l.scheduleSource || l.checkedAt) && (
               <div className="leg-src small">
                 {l.scheduleSource && <span className={`src-tag ${l.scheduleSource}`}>{t.schedSrc[l.scheduleSource] ?? l.scheduleSource}</span>}
@@ -263,7 +263,7 @@ function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: Connection
             {c && (
               <div className="chip" style={{ color: LEVEL_UI[c.level].ink, background: LEVEL_UI[c.level].tint }}>
                 <span className="dot" style={{ background: LEVEL_UI[c.level].color }} />
-                {pretty(l.toName, c.at)} · {impossibleChange(c) ? t.diffCities : c.marginMin >= 0 ? mins(c.marginMin, lang) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin, lang)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
+                {short(l.toName, c.at)} · {impossibleChange(c) ? t.diffCities : c.marginMin >= 0 ? mins(c.marginMin, lang) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin, lang)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
               </div>
             )}
           </div>

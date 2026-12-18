@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, Option, Route, SearchResult, Station, tripsAdded } from './api';
-import { addDays, checkedText, dayDiff, dur, impossibleChange, istYmd, offerChanges, pretty, rupees, trainsFor } from './flow';
+import { addDays, checkedText, dayDiff, departed, dur, impossibleChange, istYmd, offerChanges, pretty, rupees, short, trainsFor } from './flow';
 import { Dict, errText, Lang, LEVEL_UI, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
@@ -82,7 +82,13 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
   const [, tick] = useState(0);
   useEffect(() => { const i = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(i); }, []);
   const day = new Date(Date.parse(r.date + 'T12:00:00+05:30')).toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
-  const direct = all ? r.direct : r.direct.slice(0, 5);
+  // a search for today: trains that already left are marked, cannot be tracked and go last
+  const now = Date.now();
+  const left = (opts: Option[]) => departed(opts, now);
+  const sorted = [...r.direct].sort((a, b) => Number(left([a])) - Number(left([b])));
+  const routes = [...r.oneChange].sort((a, b) => Number(left(a.legs)) - Number(left(b.legs)));
+  const allGone = sorted.length + routes.length > 0 && sorted.every((o) => left([o])) && routes.every((x) => left(x.legs));
+  const direct = all ? sorted : sorted.slice(0, 5);
 
   async function track(key: string, opts: Option[]) {
     setBusy(key); setErr('');
@@ -95,7 +101,7 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
   const actions = (key: string, opts: Option[], bookUrl: string) => (
     <div className="opt-actions">
       <a className="btn secondary" href={bookUrl} target="_blank" rel="noopener">{t.book}<Icon name="external" size={15} /></a>
-      {opts.every((o) => o.runsOnDate || o.runningDaysUnknown) && <button className="primary" disabled={!!busy} onClick={() => track(key, opts)}>{busy === key ? '…' : t.trackTrip}</button>}
+      {opts.every((o) => o.runsOnDate || o.runningDaysUnknown) && !left(opts) && <button className="primary" disabled={!!busy} onClick={() => track(key, opts)}>{busy === key ? '…' : t.trackTrip}</button>}
     </div>
   );
 
@@ -104,7 +110,7 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
     try { await onChanges(); } catch (e: any) { setErr(errText(e, lang)); } finally { setMore(false); }
   }
   // change places by name: where a route shows it, else the name the server sent, else the station code
-  const placeName = (code: string, i: number) => { const rt = r.oneChange.find((x) => x.changeAt === code); return pretty(rt ? rt.legs[0].toName : r.meta?.changePlaceNames?.[i], code); };
+  const placeName = (code: string, i: number) => { const rt = r.oneChange.find((x) => x.changeAt === code); return short(rt ? rt.legs[0].toName : r.meta?.changePlaceNames?.[i], code); };
   const places = r.meta?.changesSearched && r.meta.changePlaces?.length ? r.meta.changePlaces.map(placeName).join(', ') : '';
   const skipped = r.meta?.changesSearched === false && !r.oneChange.length;
 
@@ -116,12 +122,13 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
         {r.source === 'live' && (r.direct.length > 0 || r.oneChange.length > 0) && <span className="small muted"><span className="dot" />{checkedText(r.checkedAt, Date.now(), (x) => time(x, lang), lang)}</span>}
       </div>
       {r.note && <div className="banner note"><Icon name="info" size={18} /><span>{noteText(r.noteCode, r.note, lang)}</span></div>}
+      {allGone && <div className="banner note"><Icon name="clock" size={18} /><span>{t.allDeparted}</span></div>}
       {err && <p className="error" role="alert">{err}</p>}
 
       <h3 className="over">{t.direct} · {r.direct.length}</h3>
       {r.direct.length ? direct.map((o) => (
         <article className="card slim opt" key={`${o.trainNo}-${o.dep}`}>
-          <TrainRow o={o} t={t} lang={lang} cls={r.cls} />
+          <TrainRow o={o} t={t} lang={lang} cls={r.cls} gone={left([o])} />
           <Price fare={o.fare && { total: o.fare.total, per: o.fare.perPerson }} pax={r.pax} known={r.source === 'live'} t={t} />
           {actions(`d${o.trainNo}${o.dep}`, [o], o.bookUrl)}
         </article>
@@ -131,7 +138,7 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
       {/* two stations of one city: no one-change routes are looked for, so no such section */}
       {!r.meta?.sameCity && <>
         <h3 className="over" id="one-change">{t.oneChange} · {r.oneChange.length}</h3>
-        {r.oneChange.length ? r.oneChange.map((rt) => <RouteCard key={`${rt.legs[0].trainNo}-${rt.legs[1].trainNo}-${rt.legs[1].dep}`} rt={rt} r={r} t={t} lang={lang} actions={actions} />)
+        {routes.length ? routes.map((rt) => <RouteCard key={`${rt.legs[0].trainNo}-${rt.legs[1].trainNo}-${rt.legs[1].dep}`} rt={rt} r={r} t={t} lang={lang} actions={actions} gone={left(rt.legs)} />)
           : <p className="muted small empty">{skipped ? t.changesSkipped : t.noChange}</p>}
       </>}
       {places && <p className="small muted meta-line">{t.changesVia(places)}</p>}
@@ -144,7 +151,7 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
   );
 }
 
-function RouteCard({ rt, r, t, lang, actions }: { rt: Route; r: SearchResult & { pax: number; cls: string }; t: Dict; lang: Lang; actions: (k: string, o: Option[], url: string) => JSX.Element }) {
+function RouteCard({ rt, r, t, lang, actions, gone }: { rt: Route; r: SearchResult & { pax: number; cls: string }; t: Dict; lang: Lang; actions: (k: string, o: Option[], url: string) => JSX.Element; gone?: boolean }) {
   const ui = LEVEL_UI[rt.level];
   const [a, b] = rt.legs;
   // two cities (train 1 ends in one, train 2 starts in another): red, with the reason, never a level colour
@@ -152,17 +159,17 @@ function RouteCard({ rt, r, t, lang, actions }: { rt: Route; r: SearchResult & {
     <div className="change-chip impossible" role="note">
       <Icon name="warn" size={16} />
       <b>{t.diffCities}</b>
-      <span className="why">{rt.reason || t.diffCitiesWhy(pretty(a.toName, a.to), pretty(b.fromName, b.from))}</span>
+      <span className="why">{rt.reason || t.diffCitiesWhy(short(a.toName, a.to), short(b.fromName, b.from))}</span>
     </div>
   ) : (
     <div className="change-chip" style={{ color: ui.ink, background: ui.tint }}>
       <span className="dot" style={{ background: ui.color }} />
-      <span><b>{lang === 'hi' ? `${pretty(rt.changeName, rt.changeAt)} पर बदलें` : `Change at ${pretty(rt.changeName, rt.changeAt)}`}</b> · {dur(rt.changeMin, lang)} {t.changeTime} · {ui[lang]}</span>
+      <span><b>{lang === 'hi' ? `${short(rt.changeName, rt.changeAt)} पर बदलें` : `Change at ${short(rt.changeName, rt.changeAt)}`}</b> · {dur(rt.changeMin, lang)} {t.changeTime} · {ui[lang]}</span>
     </div>
   );
   return (
     <article className="card slim opt route">
-      <TrainRow o={rt.legs[0]} t={t} lang={lang} cls={r.cls} n={1} />
+      <TrainRow o={rt.legs[0]} t={t} lang={lang} cls={r.cls} n={1} gone={gone} />
       {chip}
       <TrainRow o={rt.legs[1]} t={t} lang={lang} cls={r.cls} n={2} />
       <Price fare={rt.totalFare && rt.perPerson ? { total: rt.totalFare, per: rt.perPerson } : undefined} pax={r.pax} known={r.source === 'live'} t={t} />
@@ -171,18 +178,19 @@ function RouteCard({ rt, r, t, lang, actions }: { rt: Route; r: SearchResult & {
   );
 }
 
-function TrainRow({ o, t, lang, cls, n }: { o: Option; t: Dict; lang: Lang; cls: string; n?: number }) {
+function TrainRow({ o, t, lang, cls, n, gone }: { o: Option; t: Dict; lang: Lang; cls: string; n?: number; gone?: boolean }) {
   const plus = dayDiff(o.dep, o.arr);
   return (
     <div className="train-row">
       <div className="tr-name">{n && <span className="leg-n">{n}</span>}<span><b>{o.trainName || o.trainNo}</b> <span className="muted small">{o.trainNo}</span></span></div>
       <div className="tr-times">
-        <div><strong>{time(o.dep)}</strong><small>{pretty(o.fromName, o.from)}</small></div>
+        <div><strong>{time(o.dep)}</strong><small>{short(o.fromName, o.from)}</small></div>
         <div className="tr-dur"><small>{dur(o.durationMin, lang)}</small><span /></div>
-        <div className="end"><strong>{time(o.arr)}{plus > 0 && <sup title={t.nextDay}>+{plus}</sup>}</strong><small>{pretty(o.toName, o.to)}</small></div>
+        <div className="end"><strong>{time(o.arr)}{plus > 0 && <sup title={t.nextDay}>+{plus}</sup>}</strong><small>{short(o.toName, o.to)}</small></div>
       </div>
       <div className="tr-meta">
         {o.classes.map((c) => <span key={c} className={`cls ${c === cls ? 'on' : ''}`}>{c}</span>)}
+        {gone && <span className="flag bad">{t.departed}</span>}
         {!o.runsOnDate && (o.runningDaysUnknown ? <span className="flag">{t.daysUnknown}</span> : <span className="flag bad">{t.notRunning}</span>)}
         {o.seats && <span className="seat">{o.seats}</span>}
       </div>

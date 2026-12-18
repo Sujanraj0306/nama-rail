@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionResult } from '@nama/engine';
-import { addDays, changeGap, checkedText, countdown, dayDiff, dur, fitWithin, istYmd, orderTrips, pretty, riskLine, rupees, trainsFor, tripsConnect } from './flow';
+import { addDays, changeGap, checkedText, countdown, dayDiff, departed, dur, fitWithin, istYmd, orderTrips, pretty, riskLine, rupees, short, trainsFor, tripsConnect } from './flow';
 import { dict } from './i18n';
 
 const M = 60_000, H = 3_600_000, DAY = 86_400_000;
@@ -111,6 +111,23 @@ describe('small helpers', () => {
     expect(pretty('DARBHANGA JN', 'DBG')).toBe('Darbhanga JN');
     expect(pretty(undefined, 'DBG')).toBe('DBG');
     expect(pretty('LUCKNOW WEST (ALH)', 'LNWT')).toBe('Lucknow West (ALH)');
+  });
+  it('station names: a bracket that repeats the name goes; tight places drop the old name (review, 19 Dec)', () => {
+    expect(pretty('MGR Chennai Central (Chennai Central)', 'MAS')).toBe('MGR Chennai Central');
+    expect(pretty('KSR Bengaluru (Bangalore City)', 'SBC')).toBe('KSR Bengaluru (Bangalore City)'); // the picker keeps the old name
+    expect(pretty('Chennai Egmore → MGR Chennai Central (Chennai Central)')).toBe('Chennai Egmore → MGR Chennai Central');
+    expect(short('KSR Bengaluru (Bangalore City)', 'SBC')).toBe('KSR Bengaluru');
+    expect(short('Thiruvananthapuram Central (Trivandrum)', 'TVC')).toBe('Thiruvananthapuram Central');
+    expect(short('Chennai Egmore → Yesvantpur Jn (Bengaluru)')).toBe('Chennai Egmore → Yesvantpur Jn');
+    expect(short('MADURAI JN', 'MDU')).toBe('Madurai JN');
+    expect(short(undefined, 'MDU')).toBe('MDU');
+  });
+  it('a train that already left today cannot be tracked (search at 23:41 for today)', () => {
+    const now = Date.UTC(2026, 11, 18, 18, 11); // 23:41 IST
+    expect(departed([{ dep: now - 60_000 }], now)).toBe(true);
+    expect(departed([{ dep: now - 6 * 3_600_000 }, { dep: now + 3_600_000 }], now)).toBe(true); // a route: its first train
+    expect(departed([{ dep: now + 60_000 }], now)).toBe(false);
+    expect(departed([], now)).toBe(false);
   });
 });
 
