@@ -87,7 +87,8 @@ export interface TrainOption {
   dep: number; arr: number; durationMin?: number; classes: string[]; runsOnDate?: boolean;
   fares?: Record<string, number>; seats?: Record<string, string>;
 }
-export interface Schedule { stops: Stop[]; source: 'railkit'; runDate: string; trainName?: string }
+/** runningDays: '1111100' Mon..Sun, the days a run starts from the train's origin (when RailKit gives them). */
+export interface Schedule { stops: Stop[]; source: 'railkit'; runDate: string; trainName?: string; runningDays?: string }
 
 /** "24-12-2026" or "2026-12-24" + "22:30" in IST -> epoch ms */
 export function istToEpoch(date: string, time: string): number {
@@ -185,7 +186,8 @@ export function parseSchedule(d: any, dateYmd: string, at?: string): Schedule | 
     stops.push({ code, name: s?.name ?? String(r?.stnName ?? code), lat, lon, arr: arr === undefined ? undefined : start + arr * M, dep: dep === undefined ? undefined : start + dep * M });
   }
   const trainName = String(d?.trainInfo?.train_name ?? '').trim() || undefined;
-  return stops.length >= 2 ? { stops, source: 'railkit', runDate: istYmd(start), ...(trainName ? { trainName } : {}) } : null;
+  const days = String(d?.trainInfo?.running_days ?? '').trim();
+  return stops.length >= 2 ? { stops, source: 'railkit', runDate: istYmd(start), ...(trainName ? { trainName } : {}), ...(/^[01]{7}$/.test(days) ? { runningDays: days } : {}) } : null;
 }
 
 export async function schedule(trainNo: string, dateYmd: string, at?: string): Promise<Schedule | null> {

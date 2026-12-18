@@ -186,9 +186,32 @@ function sliceTrip(stops: Stop[] | null | undefined, from: string, to: string, d
 
 export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string }
 const CLASS_RE = /^(SL|3A|2A|1A|CC|3E|2S|EC)$/;
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayName = (ymd: string) => { const d = new Date(ymd + 'T00:00:00Z'); return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`; };
+/** running_days is Mon..Sun for the day a run starts from the train's origin. */
+const runsOn = (days: string, runYmd: string) => days[(new Date(runYmd + 'T00:00:00Z').getUTCDay() + 6) % 7] === '1';
+
+/**
+ * Stops from `from` to `to` on dateYmd; when the train does not stop at a station the user picked, a station of the same
+ * city on its route (LKO for LJN, ~30 km) is used instead and named in a warning.
+ */
+function sliceNear(trainNo: string, stops: Stop[] | null | undefined, from: string, to: string, dateYmd: string): { got: ReturnType<typeof sliceTrip>; from: string; to: string; warning?: string } {
+  const exact = sliceTrip(stops, from, to, dateYmd);
+  if (exact || !stops?.length) return { got: exact, from, to };
+  const at = (c: string) => station(c) ?? stops.find((s) => s.code === c);
+  const near = (c: string) => [c, ...stops.map((s) => s.code).filter((x) => x !== c && sameCity(c, x, at))];
+  for (const f of near(from)) for (const t of near(to)) {
+    const got = sliceTrip(stops, f, t, dateYmd);
+    if (!got) continue;
+    const nm = (c: string) => stops.find((s) => s.code === c)?.name ?? station(c)?.name ?? c;
+    const moved = [[from, f], [to, t]].filter(([a, b]) => a !== b).map(([a, b]) => `${nm(b)} (${b}), not ${nm(a)} (${a})`);
+    return { got, from: f, to: t, warning: `Train ${trainNo} stops at ${moved.join(' and ')}. We used ${moved.length > 1 ? 'those stations' : 'that station'}.` };
+  }
+  return { got: null, from, to };
+}
 
 /** Track a train without a PNR (e.g. a searched route): current timetable (RailKit) first, then the 2016 timetable. */
-async function legsFromTrains(trains: unknown): Promise<TripLeg[]> {
+async function legsFromTrains(trains: unknown): Promise<{ legs: TripLeg[]; warnings: string[] }> {
   if (!Array.isArray(trains) || !trains.length) throw new UserError('Add at least one train.');
   if (trains.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
   const today = istDate(Date.now());
@@ -203,18 +226,30 @@ async function legsFromTrains(trains: unknown): Promise<TripLeg[]> {
     return { trainNo, date, from, to, cls, trainName: x?.trainName };
   });
   const started = Date.now();
-  return Promise.all(inputs.map(async ({ trainNo, date, from, to, cls, trainName }, n) => {
+  const warnings: string[] = [];
+  const legs = await Promise.all(inputs.map(async ({ trainNo, date, from, to, cls, trainName }, n) => {
     let source: ScheduleSource = 'railkit';
     const live = await within(schedule(trainNo, date, from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
-    let got = live ? sliceTrip(live.stops, from, to, date) : null;
-    if (!got) { got = sliceTrip(oldSchedule(trainNo, date), from, to, date); source = 'timetable2016'; }
-    if (!got) throw new UserError(`Could not find train ${trainNo} going from ${from} to ${to}. Check the train number and stations.`);
-    const { stops, runDate } = got;
+    let s = sliceNear(trainNo, live?.stops, from, to, date);
+    if (s.got && live?.runningDays && !runsOn(live.runningDays, s.got.runDate)) {
+      // the current timetable says no run starts that day: never save times for a train that does not run
+      const k = [1, 2, 3, 4, 5, 6, 7].find((i) => runsOn(live.runningDays!, addDays(s.got!.runDate, i)));
+      throw new UserError(`Train ${trainNo} does not run from ${s.from} on ${dayName(date)}.${k ? ` The next one leaves on ${dayName(addDays(date, k))}.` : ''}`);
+    }
+    if (!s.got) { s = sliceNear(trainNo, oldSchedule(trainNo, date), from, to, date); source = 'timetable2016'; }
+    if (!s.got) {
+      const on = (live?.stops ?? oldSchedule(trainNo, date) ?? []).map((x) => x.code);
+      const hint = on.length ? ` It stops at ${on.length > 12 ? `${on.slice(0, 12).join(', ')}, …` : on.join(', ')}.` : ' Check the train number.';
+      throw new UserError(`Could not find train ${trainNo} going from ${from} to ${to}.${hint}`);
+    }
+    if (s.warning) warnings.push(s.warning);
+    const { stops, runDate } = s.got;
     const name = typeof trainName === 'string' && trainName.trim() ? trainName.trim().slice(0, 80) : (live?.trainName ?? oldTrainName(trainNo));
-    const leg: TripLeg = { id: `L${n + 1}`, trainNo, trainName: name, from, to, schedDep: stops[0].dep!, schedArr: stops[stops.length - 1].arr!, stops, runDate, scheduleSource: source };
+    const leg: TripLeg = { id: `L${n + 1}`, trainNo, trainName: name, from: s.from, to: s.to, schedDep: stops[0].dep!, schedArr: stops[stops.length - 1].arr!, stops, runDate, scheduleSource: source };
     if (cls) leg.cls = cls;
     return leg;
   }));
+  return { legs, warnings };
 }
 
 /** Ticket screenshot -> PNRs. */
@@ -287,11 +322,11 @@ export async function createTrip(input: CreateInput) {
   }
   const started = Date.now();
   let legs: TripLeg[];
-  if (input.trains !== undefined) legs = await legsFromTrains(input.trains);
+  const warnings: string[] = [];
+  if (input.trains !== undefined) { const r = await legsFromTrains(input.trains); legs = r.legs; warnings.push(...r.warnings); }
   else if (input.image !== undefined) legs = await legsFromPnrs(await pnrsFromPicture(input.image), 0, started);
   else legs = await legsFromInput(input.text, input.pnrs, 0, started);
   const groups = groupLegs(legs, station) as TripLeg[][];
-  const warnings: string[] = [];
   if (groups.length > 1) warnings.push(`These tickets do not connect, so they are saved as ${groups.length} separate trips.`);
   const trips: { token: string; code: string }[] = [];
   for (const g of groups) {

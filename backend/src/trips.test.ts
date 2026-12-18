@@ -86,6 +86,24 @@ describe('trips from trains (no PNR)', () => {
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(msg);
   });
+  it('a train is not tracked on a day it does not run (current timetable), and the error names the next day it leaves', async () => {
+    const dow = (new Date(D + 'T00:00:00Z').getUTCDay() + 6) % 7; // Mon..Sun index of the run date
+    const days = Array.from({ length: 7 }, (_, i) => (i === dow ? '0' : '1')).join('');
+    schedule.mockImplementation(async (no: string, date: string) => (no === '12554' ? { ...vaishali(date), runningDays: days } : null));
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }] });
+    expect(c.status).toBe(400);
+    expect(c.body.error).toMatch(new RegExp(`^Train 12554 does not run from NDLS on \\w{3} \\d+ \\w{3}\\. The next one leaves on \\w{3} \\d+ \\w{3}\\.$`));
+    expect((await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D1, from: 'NDLS', to: 'LJN' }] })).status).toBe(201);
+  });
+  it('a station of the same city the train does not stop at: the one it does stop at is used, and named', async () => {
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LKO' }] }); // 12554 stops at LJN
+    expect(c.status).toBe(201);
+    expect(c.body.warnings.join(' ')).toMatch(/Train 12554 stops at Lucknow Jn \(LJN\), not .+ \(LKO\)\. We used that station\./);
+    expect((await load(c.body.token))!.legs[0].to).toBe('LJN');
+    const far = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'CNB' }] });
+    expect(far.status).toBe(400);
+    expect(far.body.error).toMatch(/It stops at NDLS, LJN, DBG\./);
+  });
   it('the request body cannot set the owner; createTrip can (auth unit)', async () => {
     const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }], owner: 'someone' });
     expect((await load(c.body.token))!.owner).toBeUndefined();
