@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BIG_JUNCTIONS, currentCode, distKm, Stop } from '@nama/engine';
+import { BIG_JUNCTIONS, CITIES, cityCodes, cityOf, currentCode, distKm, Stop } from '@nama/engine';
 import { istToEpoch, station } from './rail';
 
 const M = 60_000;
@@ -84,39 +84,62 @@ export function oldTrainsBetween(from: string, to: string, dateYmd: string): Old
 /** Stations with this many trains count as big junctions, besides the engine's list. */
 const HUB_TRAINS = 150;
 const km = (a: string, b: string) => { const x = station(a), y = station(b); return x && y ? distKm(x.lat, x.lon, y.lat, y.lon) : Infinity; };
+/** A change city: the city's id for listed cities (all its stations count), else the station code itself. */
+const placeOf = (code: string) => cityOf(code)?.id ?? code;
+const mainOf = (place: string) => CITIES.find((c) => c.id === place)?.codes[0] ?? place;
+
+export interface Candidate { code: string; place: string; big: boolean; n1: number; n2: number; detourKm: number; score: number }
 
 /**
- * Stations B where some train runs from -> B and another B -> to, best first: big junctions, then the number of
- * trains each way (the smaller side), then the shortest detour. Same-city stations of either end are skipped.
+ * Places B (a city, or a station outside the listed cities) where some train runs from -> B and another B -> to, using
+ * every station of the start, change and destination cities (a train into Chennai Egmore and one out of Chennai Central
+ * meet at "Chennai"). The code is the city's main station, which live searches use (RailKit also lists trains from the
+ * other stations of that city). The whole network counts: any station or city in any zone can be a change place.
+ *
+ * Score: trains each way (the smaller side) shrunk by the detour, (1 + detour / trip)^2, halved for stations that are not
+ * big junctions. Detours up to 40% of the trip (150 km at least) are kept; a big hub with 5+ trains each way may take a
+ * detour up to 1.2 times the trip, and the best such hub (trains / (1 + detour / trip)) is always in the top 4, so
+ * Madurai -> Bengaluru offers Chennai next to Erode and Salem.
  */
-export function changeCandidates(from: string, to: string, limit = 5): string[] {
+export function rankCandidates(from: string, to: string): Candidate[] {
   const tab = timetable();
   if (!tab) return [];
-  const direct = new Set(trainsAt(from).filter(([no, i]) => tab.trains[no][2].some((s, k) => k > i && s[0] === to)).map(([no]) => no));
-  const reach = (code: string, after: boolean) => {
+  const fromSet = cityCodes(from), toSet = new Set(cityCodes(to));
+  const fromPlace = placeOf(from), toPlace = placeOf(to);
+  const direct = new Set<string>();
+  for (const f of fromSet) for (const [no, i] of trainsAt(f)) if (tab.trains[no][2].some((s, k) => k > i && toSet.has(s[0]))) direct.add(no);
+  const reach = (codes: Iterable<string>, after: boolean) => {
     const n = new Map<string, Set<string>>();
-    for (const [no, i] of trainsAt(code)) {
+    for (const code of codes) for (const [no, i] of trainsAt(code)) {
       if (direct.has(no)) continue; // the same train all the way is not a change
       const stops = tab.trains[no][2];
-      for (let k = after ? i + 1 : 0; after ? k < stops.length : k < i; k++) { const c = stops[k][0]; (n.get(c) ?? n.set(c, new Set()).get(c)!).add(no); }
+      for (let k = after ? i + 1 : 0; after ? k < stops.length : k < i; k++) { const p = placeOf(stops[k][0]); (n.get(p) ?? n.set(p, new Set()).get(p)!).add(no); }
     }
     return n;
   };
-  const out1 = reach(from, true), in2 = reach(to, false);
-  const directKm = km(from, to);
-  const all = [...out1.keys()].filter((b) => in2.has(b) && b !== from && b !== to && km(from, b) > 30 && km(b, to) > 30 && station(b))
-    .map((b) => {
-      const n1 = out1.get(b)!, n2 = in2.get(b)!;
-      const big = BIG_JUNCTIONS.has(b) || trainsAt(b).length >= HUB_TRAINS;
-      // at least two different trains, else it is one train passing through
-      const ok = n1.size + n2.size > 1 && !(n1.size === 1 && n2.size === 1 && [...n1][0] === [...n2][0]);
-      return { b, big, n: Math.min(n1.size, n2.size), detour: km(from, b) + km(b, to) - directKm, ok };
-    })
-    .filter((c) => c.ok);
+  const out1 = reach(fromSet, true), in2 = reach(toSet, false);
+  const directKm = Math.max(1, km(from, to));
+  const all = [...out1.keys()].filter((p) => in2.has(p) && p !== fromPlace && p !== toPlace)
+    .flatMap((place) => {
+      const code = mainOf(place), n1 = out1.get(place)!, n2 = in2.get(place)!;
+      // a real place, not next to either end, and at least two different trains (else it is one train passing through)
+      if (!station(code) || !(km(from, code) > 30 && km(code, to) > 30) || n1.size + n2.size < 2 || (n1.size === 1 && n2.size === 1 && [...n1][0] === [...n2][0])) return [];
+      const big = (cityOf(code)?.codes ?? [code]).some((c) => BIG_JUNCTIONS.has(c) || trainsAt(c).length >= HUB_TRAINS);
+      const detourKm = Math.round(km(from, code) + km(code, to) - directKm), r = Math.max(0, detourKm) / directKm;
+      return [{ code, place, big, n1: n1.size, n2: n2.size, detourKm, score: (Math.min(n1.size, n2.size) / (1 + r) ** 2) * (big ? 1 : 0.5) }];
+    });
+  const hub = (c: Candidate) => c.big && Math.min(c.n1, c.n2) >= 5 && c.detourKm <= 1.2 * directKm;
+  const near = (c: Candidate) => c.detourKm <= Math.max(150, 0.4 * directKm) || hub(c);
   // keep sensible detours when there are any
-  const near = all.filter((c) => c.detour <= Math.max(150, 0.4 * directKm));
-  return (near.length ? near : all)
-    .sort((x, y) => Number(y.big) - Number(x.big) || y.n - x.n || x.detour - y.detour)
-    .slice(0, limit)
-    .map((c) => c.b);
+  const kept = all.some(near) ? all.filter(near) : all;
+  const out = kept.sort((x, y) => y.score - x.score || Number(y.big) - Number(x.big) || x.detourKm - y.detourKm);
+  const hubScore = (c: Candidate) => Math.min(c.n1, c.n2) / (1 + Math.max(0, c.detourKm) / directKm);
+  const best = out.filter(hub).sort((x, y) => hubScore(y) - hubScore(x))[0];
+  if (best && out.indexOf(best) > 3) { out.splice(out.indexOf(best), 1); out.splice(3, 0, best); }
+  return out;
+}
+
+/** Codes of the best change places (see rankCandidates). */
+export function changeCandidates(from: string, to: string, limit = 5): string[] {
+  return rankCandidates(from, to).slice(0, limit).map((c) => c.code);
 }
