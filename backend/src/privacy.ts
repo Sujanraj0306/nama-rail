@@ -1,0 +1,27 @@
+/** Phone numbers: one E.164 form everywhere, and only the last 4 digits in logs and on screen. */
+
+/**
+ * Normalise a phone number to E.164 (+<country><number>), or null if it is not one.
+ * Indian mobile numbers may be typed without the country code: 98765 43210, 098765 43210, 91 98765 43210.
+ * Other countries need the leading + (or 00).
+ */
+export function normalisePhone(input: unknown): string | null {
+  if (typeof input !== 'string' && typeof input !== 'number') return null;
+  let s = String(input).trim().replace(/[\s().\-\u00a0]/g, '');
+  if (s.startsWith('00')) s = '+' + s.slice(2);
+  if (!/^\+?\d+$/.test(s)) return null;
+  if (!s.startsWith('+')) {
+    if (/^[6-9]\d{9}$/.test(s)) return '+91' + s; // 10-digit Indian mobile
+    if (/^0[6-9]\d{9}$/.test(s)) return '+91' + s.slice(1); // with the trunk 0
+    if (/^91[6-9]\d{9}$/.test(s)) return '+' + s; // country code without + (WhatsApp sends numbers like this)
+    return null;
+  }
+  if (s.startsWith('+91')) return /^\+91[6-9]\d{9}$/.test(s) ? s : null;
+  return /^\+[1-9]\d{6,14}$/.test(s) ? s : null;
+}
+
+/** "••••••3210": safe for logs and screens. */
+export function maskPhone(phone: string | null | undefined): string {
+  const d = String(phone ?? '').replace(/\D/g, '');
+  return d.length < 4 ? '••••' : '••••••' + d.slice(-4);
+}
