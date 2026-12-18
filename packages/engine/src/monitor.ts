@@ -11,10 +11,13 @@ export interface Alert {
   at: string;
   from: Level | null;
   to: Level;
-  kind: 'worse' | 'better';
+  /** 'arrival' = "your station is coming" (see arrival.ts); from/to then both carry the level shown beside it */
+  kind: 'worse' | 'better' | 'arrival';
   reason: string;
   decideBy?: number;
   time: number;
+  /** only on kind 'arrival' */
+  arrival?: { code: string; name: string; minutes: number; threshold: number; etaAt: number; final: boolean };
 }
 
 export const emptyState = (): MonitorState => ({ conn: {} });
