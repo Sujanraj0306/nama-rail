@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, ArrivalState, cityOf, cityRelation, currentCode, defaultTransfer, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, sameCity, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
+import { Alert, aggregate, ArrivalState, cityOf, cityRelation, currentCode, defaultTransfer, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, prettyStation, sameCity, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
 import { ACTIVE, del, get, put, putIf, query, ttl } from './db';
 import { DEMO_SPEED, demoClock, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
@@ -309,7 +309,7 @@ async function pnrsFromPicture(image: unknown): Promise<string[]> {
 
 /** Where a station is: the station list, else the legs' own stop lists. */
 const coordsIn = (legs: Leg[]) => (code: string) => station(code) ?? legs.flatMap((l) => l.stops ?? []).find((s) => s.code === code);
-const stationName = (code: string) => station(code)?.name ?? code;
+const stationName = (code: string) => prettyStation(station(code)?.name ?? code); // 'PERAMBUR' -> 'Perambur'
 
 /**
  * Trains in time order, with a warning for each change between different stations. `broken` lists changes that

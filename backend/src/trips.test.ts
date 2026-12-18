@@ -118,7 +118,7 @@ describe('trips from trains (no PNR)', () => {
     const c = await call('POST', '/trips', { trains: route, route: true });
     expect(c.status).toBe(201);
     expect(c.body.trips).toHaveLength(1);
-    expect(c.body.warnings.join(' ')).toMatch(/You change stations in Chennai \(Chennai Egmore → PERAMBUR\)/);
+    expect(c.body.warnings.join(' ')).toMatch(/You change stations in Chennai \(Chennai Egmore → Perambur\)/);
     const v = (await call('GET', `/trips/${c.body.token}`)).body;
     expect(v.legs.map((l: any) => [l.trainNo, l.from, l.to, l.schedDep, l.schedArr, l.scheduleSource])).toEqual([
       ['12651', 'MDU', 'MS', t(D, '01:05'), t(D, '08:25'), 'railkit'], // 70 min off the 2016 run: the searched times
