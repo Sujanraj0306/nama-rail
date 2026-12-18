@@ -93,6 +93,11 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   retiring room first. `Hotel = { name, source: 'google'|'osm', rating?, ratingCount?, priceLevel? (0-4), openNow?, phone?,
   distM, walkMin, lat?, lon?, kind? (OpenStreetMap only), mapsUrl, directionsUrl (walking, from the station), bookingUrl,
   mmtUrl, partnerId: null, commissionPct: null, bookUrl: null }` (partner slots for later; no payments code).
+  `:code` is any station in India through rail.ts `stationAsync` (bundled, renamed, learned, or one RailKit lookup); old codes
+  work (`/hotels/CSTM` = CSMT) and every cache row (`HOTELS#`, `HOTELQ`, `GPLACES#`) uses the current code. Search text for
+  Google, Booking.com and MakeMyTrip: the current name without the bracketed old name, `Junction` for `Jn`, plus the city
+  group's name when the name lacks it in every spelling (`Hazrat Nizamuddin railway station, Delhi`,
+  `MGR Chennai Central railway station`); a hotel's own booking links search `<hotel>, <city>` (else the station's name).
 - Auth (phone number = identity; Cognito user pool, custom auth, tokens issued by the backend):
   - `POST /auth/start { phone }` (E.164 or 10-digit Indian) → `{ loginId, waLink, waText: 'LOGIN 482913', codeSent: boolean }`
   - `POST /auth/verify { loginId, code? }` → 200 `{ idToken, accessToken, refreshToken, expiresIn, phoneMasked }`,
