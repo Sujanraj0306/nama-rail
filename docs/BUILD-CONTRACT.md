@@ -41,6 +41,8 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 - **Budget**: plan limit `RAILKIT_MONTHLY_LIMIT` (default 10000). Count every SDK call per day and per month in DynamoDB
   (`pk: 'RAILKIT', sk: 'D#YYYY-MM-DD'` and `'M#YYYY-MM'`, atomic ADD). At 90% of the monthly limit stop calling and fall back
   to cache/timetable with an honest note. Log one line per call: `railkit <fn> <ms> ok|fail month=<n>` (no keys, no PNRs).
+  An answer saying the quota is used up (or the key is not subscribed) pauses every call for an hour, a plain 429 for a
+  minute (`pk: 'RAILKIT', sk: 'OFF'`, log `railkit off quota|rate <n>m`); paused calls fail as `budget` and cost nothing.
 - **Cache** (DynamoDB, `pk: 'RKCACHE#<fn>#<args>'`): PNR 10 min, live status 5 min, between/fares/seats 15 min, train info 30 days.
 - **Old open timetable** (datameet 2016, CC0) only for: (1) suggesting candidate change stations for one-change routes,
   (2) last-resort schedule when RailKit is unavailable, labelled `"Old timetable (2016), check times"`.
@@ -79,6 +81,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
     then 429; cached searches cost nothing.
   - `changes`: omitted = look for one-change routes only when fewer than 3 direct trains run that day; `1` = always (the UI's
     "Show routes with one change"); `0` = never. `fares=0` skips fare and seat lookups (default 1). Anything else → 400.
+  - `meta.directFailed: true` (new): the live direct search failed (an empty `direct` is not "no train"); then
+    `meta.directSource: 'timetable2016'` when the 2016 timetable's direct trains fill `direct` (running days unknown, no fares).
+    Routes where a train lacks the class asked for (classes known) are ranked after the others.
   - `meta = { railkitCalls, changesSearched, changePlaces, changePlaceNames, faresSearched }`: `railkitCalls` = RailKit SDK
     calls this search made (cache hits not counted); `changePlaces` = main station of each change city asked about (best
     first, up to 4); `changePlaceNames` = their current names, same order.
@@ -94,6 +99,12 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 - `POST /trips` accepts any of (backward compatible): `{ demo: true }`, `{ text }`, `{ pnrs: [] }`,
   `{ trains: [{ trainNo, date: 'YYYY-MM-DD', from, to }] }` (track a searched route or a train without PNR),
   `{ image: 'data:image/...;base64,...' }` (ticket screenshot → PNRs via llm.ts vision; LLM off → clear error).
+  New, optional (live-fix, 19 Dec): each `trains[]` item may carry the searched `dep`/`arr` (epoch ms) and `source`
+  (`'live'|'timetable'`); without a current timetable they pick the 2016 run leaving within 60 min of `dep` (exact stations),
+  else they are the leg's times (labelled `railkit` when the search was live). `route: true` (search → Track this trip):
+  the trains stay one trip in the given order, with warnings, never split. A body that is not JSON, or `pnrs`/`text` of the
+  wrong type → 400. `{ demo: true }`: 20 per client address an hour; a demo opens at trip minute 120 (`DEMO_START_MIN`).
+  Recovery takes `?lang=en|hi` for the plan B text.
   Response: `{ token, code, warnings, trips?: [{ token, code }] }`: when several tickets do not connect they become
   several trips (`trips` lists all; `token` is the first). If the request carries a valid `Authorization: Bearer <idToken>`
   the trips are linked to the user's account.
@@ -116,7 +127,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `lookupFailed: true` (optional, new): the OpenStreetMap servers failed (not "no hotels"); kept 1 hour, the app says the
   list could not be loaded. `GET /hotels/:code?google=0`: no live Google call (polls).
   Both also carry `web: { results: WebResult[], pending: boolean, source: 'tavily'|'serper'|'none', checkedAt? }` with
-  `WebResult = { title, url, domain, iconUrl?, snippet, price?: { amount, text, night } }`: at most 8, booking sites first, no social
+  `WebResult = { title, url, domain, iconUrl?, snippet, price?: { amount, text, night } }`: at most 8 (2 per site unless
+  that leaves fewer than 3), no pages about train/flight/bus tickets, entities decoded, booking-page clutter left out of
+  snippets; booking sites first, no social
   media or video, blogs only when fewer than 3 listings; `price` only when the result shows a rupee price (₹, Rs., INR;
   200–50,000; not a bound like "under ₹1,000", a tax, a price per month/hour/person/bed, or one in a sentence about
   flights, fares or tickets), `text` like "from ₹684 (as shown on the site)", with "/ night" and `night: true` only when the
@@ -130,7 +143,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - `POST /auth/verify { loginId, code? }` → 200 `{ idToken, accessToken, refreshToken, expiresIn, phoneMasked }`,
      202 `{ pending: true }` while waiting for the WhatsApp message, 4xx with a clear error (wrong code, locked, expired).
   - `POST /auth/refresh { refreshToken }` → `{ idToken, accessToken, expiresIn }`. `POST /auth/signout` (revokes refresh token).
-  - Limits: max 3 starts per number per 10 min; 4 wrong codes → locked 15 min; codes stored only as hashes, TTL 5 min.
+  - Limits: 10 starts per client address per 10 min; codes sent by template 3 per number per 10 min and `WA_OTP_DAILY_CAP`
+    a day; 4 wrong codes end that login (the number is never locked, so a stranger cannot lock someone out); codes stored
+    only as HMACs, TTL 5 min. Client addresses are keyed with an HMAC under a secret salt (`CONFIG/LIMITS` or `LIMITS_SALT`).
   - `GET /me` → `{ phoneMasked, waOptIn, onboarded }`; `GET /me/trips` → `{ trips: [{ token, title, firstDep, lastArr, legs: n }] }`;
     `POST /me/claim { tokens }` (device trips into the account); `POST /me/prefs { waOptIn?, onboarded? }`;
     `DELETE /me` (delete profile, unlink trips, stop WhatsApp alerts).
