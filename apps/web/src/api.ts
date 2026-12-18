@@ -1,12 +1,14 @@
 import { get as idbGet, set as idbSet } from 'idb-keyval';
-import type { ConnectionResult, Level } from '@nama/engine';
+import type { ArrivalView, ConnectionResult, Level } from '@nama/engine';
 
 export interface LegView {
   id: string; pnr?: string; trainNo: string; trainName?: string; from: string; to: string; fromName?: string; toName?: string;
   schedDep: number; schedArr: number; stops?: { code: string; name: string; lat: number; lon: number; arr?: number; dep?: number }[];
   delayMin?: number; source?: string; dataAt?: number; cancelled?: boolean;
 }
-export interface TripView { token: string; code: string; demo: boolean; speed: number; now: number; lang: 'en' | 'hi'; level: Level; legs: LegView[]; connections: ConnectionResult[]; alerts: { to: Level; at: string; reason: string; time: number; kind: string }[] }
+export interface TripView { token: string; code: string; demo: boolean; speed: number; now: number; lang: 'en' | 'hi'; level: Level; legs: LegView[]; connections: ConnectionResult[]; alerts: { to: Level; at: string; reason: string; time: number; kind: string; key?: string; arrival?: { code: string; name: string; minutes: number; threshold: number; etaAt: number; final: boolean } }[];
+  /** stations ahead where the passenger gets down ("your station is coming") */
+  arrivals?: ArrivalView[] }
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });

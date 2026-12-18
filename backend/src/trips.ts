@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, Stop, tick, Trip } from '@nama/engine';
+import { Alert, aggregate, ArrivalState, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
 import { ACTIVE, del, get, put, query, ttl } from './db';
 import { DEMO_SPEED, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
@@ -22,6 +22,8 @@ export interface TripMeta {
   feedAt?: number; dataNote?: string;
   /** account id when the trip belongs to a signed-in user (set by the auth unit) */
   owner?: string;
+  /** "your station is coming" alerts already sent, and the next ETA with one still due (see arrivals.ts) */
+  arrival?: ArrivalState & { next?: number };
 }
 
 const B62 = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -375,6 +377,7 @@ function dataNote(t: TripMeta): string | undefined {
 export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
   const latestBy = (trainNo: string) => ev.obs.filter((o) => o.trainNo === trainNo).sort((a, b) => b.at - a.at)[0];
   const trackingFrom = t.trackingFrom ?? defaultTrackingFrom(t.legs);
+  const arr = planArrivals({ id: t.token, legs: t.legs }, ev.obs, ev.now, ev.result.connections, (c) => station(c)?.name);
   return {
     tracking: { from: trackingFrom, started: trackingStarted(t) },
     dataNote: dataNote(t),
@@ -383,5 +386,7 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
       scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt }; }),
     connections: ev.result.connections,
     alerts: t.alerts.slice(-10),
+    /** stations still ahead where the passenger gets down (none after a missed change) */
+    arrivals: upcomingArrivals(arr.targets, arr.etas, ev.now),
   };
 }

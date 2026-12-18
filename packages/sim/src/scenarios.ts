@@ -66,6 +66,14 @@ export interface Scenario {
     crowdSharers?: number;
     decideByBeforeArr?: boolean;
     whatsapp?: boolean;
+    /** "your station is coming": ordered CODE:threshold alerts from the server, checked every minute */
+    arrivals?: string[];
+    /** the same on the phone: feed while online, GPS ETA while offline */
+    phoneArrivals?: string[];
+    /** each arrival alert fires within this many minutes of (actual arrival - threshold); alerts at the start minute excepted */
+    arrivalWithinMin?: number;
+    /** at least one phone arrival alert came from the GPS ETA while offline */
+    arrivalFromGps?: boolean;
   };
 }
 
@@ -98,4 +106,37 @@ export const SCENARIOS: Scenario[] = [
     endMin: 200, expect: { crowdSharers: 2 },
   },
   { id: 14, name: 'WhatsApp: status reply has no personal details', trip: { id: 'wa', legs: [{ ...legA(), pnr: '2412345691' }, legB()] }, feed: feed('11111', 0, 300, fogDelay), endMin: 300, expect: { whatsapp: true } },
+  // ---- "Your station is coming" (arrival alerts about 20 and 10 minutes before each get-down station)
+  {
+    id: 15, name: 'Arrival: on-time trip, 20 and 10 min alerts at Lucknow and Darbhanga', trip: twoLegs(),
+    feed: [...feed('11111', 0, 450, constant(0), 5), ...feed('22222', 400, 1060, constant(0), 5)], endMin: 1070,
+    expect: { arrivals: ['LKO:20', 'LKO:10', 'DBG:20', 'DBG:10'], arrivalWithinMin: 1, final: 'green' },
+  },
+  {
+    id: 16, name: 'Arrival: fog delay and a jittery feed, alerts follow the new ETA once each', trip: twoLegs(),
+    feed: [...feed('11111', 0, 600, jitteryFog, 5), ...feed('22222', 400, 1060, constant(0), 5)], endMin: 1070,
+    expect: { arrivals: ['LKO:20', 'LKO:10', 'DBG:20', 'DBG:10'], arrivalWithinMin: 4 },
+  },
+  {
+    id: 17, name: 'Arrival: change at Lucknow missed, Lucknow alerts at the late ETA, none for Darbhanga', trip: twoLegs(),
+    feed: feed('11111', 0, 700, fogDelay, 5), endMin: 1080, expect: { arrivals: ['LKO:20', 'LKO:10'], arrivalWithinMin: 3, final: 'red' },
+  },
+  {
+    id: 18, name: 'Arrival: phone offline near Lucknow uses its GPS for the ETA, no duplicate after reconnect', trip: twoLegs(),
+    feed: feed('11111', 0, 700, fogDelay, 5), offline: [[560, 625]],
+    gps: Array.from({ length: 13 }, (_, i) => { const min = 560 + i * 5; return { min, ...gpsAt(min - fogDelay(min)) }; }),
+    endMin: 700, expect: { arrivals: ['LKO:20', 'LKO:10'], phoneArrivals: ['LKO:20', 'LKO:10'], arrivalWithinMin: 4, arrivalFromGps: true },
+  },
+  {
+    id: 19, name: 'Arrival: tracking starts 7 min before Lucknow, only the 10 min alert there', trip: twoLegs(),
+    feed: [...feed('11111', 0, 450, constant(0), 5), ...feed('22222', 400, 1060, constant(0), 5)], startMin: 443, endMin: 1070,
+    expect: { arrivals: ['LKO:10', 'DBG:20', 'DBG:10'], arrivalWithinMin: 1 },
+  },
 ];
+
+/** About 60 min late by Kanpur, then the feed flips between 57 and 63 every reading. */
+function jitteryFog(min: number): number {
+  if (min < 120) return 0;
+  if (min < 300) return Math.round((min - 120) / 3);
+  return 60 + ((min / 5) % 2 ? 3 : -3);
+}

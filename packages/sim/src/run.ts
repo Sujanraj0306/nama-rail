@@ -1,4 +1,4 @@
-import { aggregate, delayFromGps, emptyState, Observation, scrub, statusLine, tick, TripResult } from '@nama/engine';
+import { aggregate, arrivalStep, delayFromGps, emptyArrivalState, emptyState, etaFromGps, evaluateTrip, Observation, planArrivals, scrub, statusLine, tick, TripResult } from '@nama/engine';
 import { M, SCENARIOS, T0, Scenario } from './scenarios';
 
 interface Outcome { id: number; name: string; pass: boolean; notes: string[]; alerts: string[] }
@@ -67,7 +67,50 @@ export function runScenario(s: Scenario): Outcome {
     const msg = scrub(statusLine({ level: c.level, at: c.at, reason: c.reason + ` (PNR ${pnr}, B2 34)`, decideBy: c.decideBy, link: 'https://namarail.app/t/abc' }));
     if (msg.includes(pnr) || /B2 34/.test(msg)) fail('personal details leaked'); else notes.push(msg.split('\n')[0]);
   }
+  if (e.arrivals || e.phoneArrivals) {
+    const server = arrivalRun(s, false);
+    const phone = e.phoneArrivals ? arrivalRun(s, true) : undefined;
+    const ids = (r: ArrivalRun) => r.fired.map((f) => f.id);
+    if (e.arrivals && JSON.stringify(ids(server)) !== JSON.stringify(e.arrivals)) fail(`arrivals ${JSON.stringify(ids(server))} != ${JSON.stringify(e.arrivals)}`);
+    if (phone && JSON.stringify(ids(phone)) !== JSON.stringify(e.phoneArrivals)) fail(`phone arrivals ${JSON.stringify(ids(phone))} != ${JSON.stringify(e.phoneArrivals)}`);
+    for (const r of [server, phone]) if (r && new Set(ids(r)).size !== r.fired.length) fail(`duplicate arrival alerts ${ids(r).join(', ')}`);
+    if (e.arrivalWithinMin !== undefined) for (const f of [...server.fired, ...(phone?.fired ?? [])]) {
+      const [code, th] = f.id.split(':'); const actual = server.arrivedAt[code];
+      if (f.min === start) continue;
+      if (actual === undefined || Math.abs(actual - f.min - Number(th)) > e.arrivalWithinMin) fail(`${f.id} at ${f.min} min, train in at ${actual}`);
+    }
+    if (e.arrivalFromGps && !phone?.fired.some((f) => f.offline)) fail('no arrival alert from GPS while offline');
+    notes.push(`arrivals: ${server.fired.map((f) => `${f.id}@${f.min}`).join(', ') || 'none'} (in at ${Object.entries(server.arrivedAt).map(([c, m]) => `${c} ${m}`).join(', ')})`);
+    if (phone) notes.push(`phone: ${phone.fired.map((f) => `${f.id}@${f.min}${f.offline ? ' gps' : ''}`).join(', ')}`);
+  }
   return { id: s.id, name: s.name, pass, notes, alerts };
+}
+
+interface ArrivalRun { fired: { id: string; min: number; offline: boolean }[]; arrivedAt: Record<string, number> }
+
+/** Arrival alerts checked every minute. Server: the whole feed. Phone: feed while online, GPS ETA while offline. */
+function arrivalRun(s: Scenario, phone: boolean): ArrivalRun {
+  let st = emptyArrivalState();
+  const fired: ArrivalRun['fired'] = [];
+  const arrivedAt: Record<string, number> = {};
+  const obs: Observation[] = [];
+  let fix: { min: number; lat: number; lon: number } | undefined;
+  for (let m = s.startMin ?? 0; m <= s.endMin; m++) {
+    const now = T0 + m * M;
+    const off = phone && (s.offline ?? []).some(([a, b]) => m >= a && m < b);
+    if (phone && !off) for (const o of s.feed) if (o.at <= now && o.at > now - M) obs.push(o);
+    if (phone) fix = s.gps?.find((g) => g.min === m) ?? fix;
+    const seen = phone ? obs : s.feed;
+    const { targets, etas } = planArrivals(s.trip, seen, now, evaluateTrip(s.trip, seen, now).connections);
+    if (off && fix && m - fix.min <= 10) targets.forEach((t, i) => {
+      const g = t.leg.stops ? etaFromGps(t.leg.stops, fix!.lat, fix!.lon, undefined, T0 + fix!.min * M, t.code) : null;
+      if (g) etas[i] = g.etaAt;
+    });
+    targets.forEach((t, i) => { if (arrivedAt[t.code] === undefined && etas[i] !== undefined && etas[i]! <= now) arrivedAt[t.code] = m; });
+    const r = arrivalStep(st, targets, etas, now); st = r.state;
+    for (const a of r.alerts) fired.push({ id: `${a.code}:${a.threshold}`, min: m, offline: off });
+  }
+  return { fired, arrivedAt };
 }
 
 const only = process.argv[2] ? Number(process.argv[2]) : undefined;

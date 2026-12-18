@@ -13,6 +13,7 @@ import { store } from './testing/memdb';
 
 const rail = await import('./rail');
 const { handler } = await import('./handlers/api');
+const { handler: tick } = await import('./handlers/tick');
 const { load } = await import('./trips');
 const { addDays, istDate } = await import('./search');
 const { istToEpoch } = rail;
@@ -36,6 +37,8 @@ const stop = (code: string, lat: number, lon: number, date: string, arr?: string
 const sched: Record<string, (d: string) => any> = {
   '12554': (d) => ({ source: 'railkit', runDate: d, stops: [stop('NDLS', 28.64, 77.22, d, undefined, '19:50'), stop('LJN', 26.83, 80.92, addDays(d, 1), '03:45', '04:05')] }),
   '15211': (d) => ({ source: 'railkit', runDate: d, stops: [stop('LJN', 26.83, 80.92, d, undefined, '10:00'), stop('DBG', 26.16, 85.91, d, '21:40', undefined)] }),
+  // leaves Lucknow 10 min after 12554 arrives: a change that is already tight on paper
+  '15000': (d) => ({ source: 'railkit', runDate: d, stops: [stop('LJN', 26.83, 80.92, d, undefined, '03:55'), stop('DBG', 26.16, 85.91, d, '13:00', undefined)] }),
 };
 const NDLS_LJN = { trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' };
 
@@ -74,5 +77,20 @@ describe('trips and accounts', () => {
     expect((await call('DELETE', '/me', undefined, a)).status).toBe(200);
     expect((await load(t))!.owner).toBeUndefined();
     expect(JSON.stringify([...store.values()].filter((r) => r.pk.startsWith('TRIP#')))).not.toContain('9876543210');
+  });
+
+  it('tick: no live calls and no alerts before tracking starts; after POST /track the level alert goes out', async () => {
+    vi.mocked(rail.liveFeed).mockReset().mockResolvedValue({ obs: null, failed: false });
+    const c = await call('POST', '/trips', { trains: [NDLS_LJN, { trainNo: '15000', date: D1, from: 'LJN', to: 'DBG' }] });
+    expect(c.body.trips).toHaveLength(1);
+    await tick();
+    let t = (await load(c.body.token))!;
+    expect(t.alerts).toEqual([]);
+    expect(rail.liveFeed).not.toHaveBeenCalled();
+    await call('POST', `/trips/${c.body.token}/track`);
+    await tick();
+    t = (await load(c.body.token))!;
+    expect(t.alerts.map((a) => [a.at, a.kind])).toEqual([['LJN', 'worse']]);
+    expect(rail.liveFeed).not.toHaveBeenCalled(); // tracking, but the trains are days away: outside their live window
   });
 });
