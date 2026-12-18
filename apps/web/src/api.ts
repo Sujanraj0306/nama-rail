@@ -1,5 +1,6 @@
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import type { ArrivalView, ConnectionResult, Level } from '@nama/engine';
+import { authHeader, refreshSession } from './session';
 
 export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
 export interface LegView {
@@ -31,8 +32,10 @@ export interface Created { token: string; code: string; warnings: string[]; trip
 /** An API error with its HTTP status (404: the trip is gone, e.g. merged into another). */
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+async function req<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
+  const auth = await authHeader(); // signed in (optional): trips created now are linked to the account
+  const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401 && auth.authorization && !retried && (await refreshSession())) return req<T>(method, path, body, true);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError(j.error ?? `Request failed (${r.status})`, r.status);
   return j as T;

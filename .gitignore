@@ -5,3 +5,4 @@ dist
 .aws-sam
 *.log
 e2e/shots
+__pycache__

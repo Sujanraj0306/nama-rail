@@ -109,6 +109,10 @@ with sync_playwright() as pw:
         p.wait_for_function(f"() => document.querySelectorAll('.trip').length === {n}", timeout=20000)
     step('join two trips, then split them again', fix_grouping)
 
+    # ---- account (web-account unit): privacy, station banner, sign-in
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import account_steps; account_steps.run(p, ctx, BASE, step, lambda n: shot('a' + n))
+
     # ---- laptop layout
     lap = b.new_context(viewport={'width': 1280, 'height': 800}, geolocation={'latitude': 27.3, 'longitude': 79.1}, permissions=['geolocation'])
     q = lap.new_page(); q.on('pageerror', lambda e: errs.append(str(e)))

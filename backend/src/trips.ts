@@ -31,10 +31,14 @@ const rnd = (n: number) => Array.from(randomBytes(n), (b) => B62[b % B62.length]
 const M = 60_000, H = 3_600_000, DAY = 86_400_000;
 export const MAX_LEGS = 8;
 export const OLD_TIMETABLE_NOTE = 'Old timetable (2016), check times';
+/** Days a trip is kept after its last arrival (stated on /privacy). */
+export const TRIP_KEEP_DAYS = 30;
 
 async function save(t: TripMeta) {
-  await put(t as any);
   const end = Math.max(...t.legs.map((l) => l.schedArr), t.createdAt) + 6 * 3_600_000;
+  // Privacy page: a trip is kept until 30 days after the journey, then DynamoDB's TTL deletes it (web-account unit).
+  (t as TripMeta & { ttl?: number }).ttl = Math.floor(end / 1000) + TRIP_KEEP_DAYS * 86400;
+  await put(t as any);
   await put({ pk: ACTIVE, sk: t.token, end, ttl: Math.floor(end / 1000) + 86400 });
   for (const l of t.legs.slice(0, -1)) await queueHotels(l.to); // hotels near each change station, fetched by the hotels function
 }
