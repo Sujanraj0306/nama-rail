@@ -90,7 +90,7 @@ export async function trainsBetween(from: string, to: string, date: string): Pro
   }));
 }
 
-export async function fare(trainNo: string, from: string, to: string): Promise<Record<string, number> | undefined> {
+export async function fare(trainNo: string, from: string, to: string, _dateYmd?: string, _cls?: string): Promise<Record<string, number> | undefined> {
   const d = await rapid('/api/v2/getFare', { trainNo, fromStationCode: from, toStationCode: to });
   const rows: any[] = d?.general ?? d ?? [];
   if (!Array.isArray(rows)) return undefined;
