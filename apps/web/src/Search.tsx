@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, Option, Route, SearchResult, Station, tripsAdded } from './api';
-import { addDays, checkedText, dayDiff, departed, dur, impossibleChange, istYmd, offerChanges, pretty, rupees, short, trainsFor } from './flow';
+import { addDays, checkedText, dayDiff, departed, dur, impossibleChange, istYmd, offerChanges, pretty, rupees, seatText, short, trainsFor } from './flow';
 import { Dict, errText, Lang, LEVEL_UI, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
@@ -160,6 +160,8 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
 function RouteCard({ rt, r, t, lang, actions, gone }: { rt: Route; r: SearchResult & { pax: number; cls: string }; t: Dict; lang: Lang; actions: (k: string, o: Option[], url: string) => JSX.Element; gone?: boolean }) {
   const ui = LEVEL_UI[rt.level];
   const [a, b] = rt.legs;
+  // the change place from the trains' own stations, each tidied like the train rows ('Chennai Egmore → Perambur')
+  const place = `${short(a.toName, a.to)}${a.to !== b.from ? ` → ${short(b.fromName, b.from)}` : ''}`;
   // two cities (train 1 ends in one, train 2 starts in another): red, with the reason, never a level colour
   const chip = impossibleChange(rt) ? (
     <div className="change-chip impossible" role="note">
@@ -170,7 +172,7 @@ function RouteCard({ rt, r, t, lang, actions, gone }: { rt: Route; r: SearchResu
   ) : (
     <div className="change-chip" style={{ color: ui.ink, background: ui.tint }}>
       <span className="dot" style={{ background: ui.color }} />
-      <span><b>{lang === 'hi' ? `${short(rt.changeName, rt.changeAt)} पर बदलें` : `Change at ${short(rt.changeName, rt.changeAt)}`}</b> · {dur(rt.changeMin, lang)} {t.changeTime} · {ui[lang]}</span>
+      <span><b>{lang === 'hi' ? `${place} पर बदलें` : `Change at ${place}`}</b> · {dur(rt.changeMin, lang)} {t.changeTime} · {ui[lang]}</span>
     </div>
   );
   return (
@@ -199,7 +201,8 @@ function TrainRow({ o, t, lang, cls, n, gone, old }: { o: Option; t: Dict; lang:
         {gone && <span className="flag bad">{t.departed}</span>}
         {old && <span className="flag">{t.schedSrc.timetable2016}</span>}
         {!o.runsOnDate && (o.runningDaysUnknown ? <span className="flag">{t.daysUnknown}</span> : <span className="flag bad">{t.notRunning}</span>)}
-        {o.seats && <span className="seat">{o.seats}</span>}
+        {o.classes.length > 0 && !o.classes.includes(cls) && <span className="flag bad">{t.noClass(cls)}</span>}
+        {o.seats && <span className="seat">{seatText(o.seats, lang)}</span>}
       </div>
     </div>
   );

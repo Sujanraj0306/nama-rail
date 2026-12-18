@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionResult } from '@nama/engine';
-import { addDays, changeGap, checkedText, countdown, dayDiff, departed, dur, fitWithin, istYmd, orderTrips, pretty, riskLine, rupees, short, trainsFor, tripsConnect } from './flow';
+import { addDays, changeGap, checkedText, countdown, dayDiff, departed, dur, fitWithin, istYmd, orderTrips, pretty, riskLine, rupees, seatText, short, trainsFor, tripsConnect } from './flow';
 import { dict } from './i18n';
 
 const M = 60_000, H = 3_600_000, DAY = 86_400_000;
@@ -97,6 +97,18 @@ describe('track a searched trip', () => {
     ]);
     // a 2016 train in a live answer (the direct search failed) is sent as from the timetable
     expect(trainsFor([{ trainNo: '16731', from: 'MDU', to: 'SBC', dep: T0, arr, runningDaysUnknown: true }], 'SL', 'live')[0].source).toBe('timetable');
+  });
+});
+
+describe('seat status in Hindi', () => {
+  it('translates the words and keeps the numbers and IRCTC codes', () => {
+    expect(seatText('Available', 'hi')).toBe('उपलब्ध');
+    expect(seatText('Few left', 'hi')).toBe('कुछ ही बचे');
+    expect(seatText('AVAILABLE-0042', 'hi')).toBe('उपलब्ध 42');
+    expect(seatText('GNWL12/WL8', 'hi')).toBe('वेटिंग 12/वेटिंग 8');
+    expect(seatText('RAC 4', 'hi')).toBe('RAC 4');
+    expect(seatText('NOT AVAILABLE', 'hi')).toBe('उपलब्ध नहीं');
+    expect(seatText('Few left', 'en')).toBe('Few left');
   });
 });
 

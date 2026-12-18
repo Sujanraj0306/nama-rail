@@ -111,6 +111,17 @@ describe('search: direct trains', () => {
     expect(r0.meta.directFailed).toBe(true);
     expect(r0.meta.directSource).toBeUndefined();
   });
+  it('a route with a train that has no seat in the class asked for comes after the others', async () => {
+    lists[`LKO-GKP-${DATE}`] = [tr('20001', 'LKO', 'GKP', DATE, '10:00', 300, { classes: ['CC', '2S'] }), tr('20003', 'LKO', 'GKP', DATE, '08:00', 300)];
+    lists[`GKP-DBG-${DATE}`] = [tr('20002', 'GKP', 'DBG', DATE, '16:00', 340), tr('20004', 'GKP', 'DBG', DATE, '17:00', 340)];
+    const r = await search({ from: 'LKO', to: 'DBG', date: DATE, changes: '1', fares: '0' }, NOW);
+    // 20001 has no SL: the route through it arrives first but is listed after the bookable one
+    expect(r.oneChange.map((x) => x.legs.map((o) => o.trainNo))).toEqual([['20003', '20002'], ['20003', '20004']]);
+    // classes unknown (empty list): never counted against a route
+    lists[`LKO-GKP-${DATE}`] = [tr('20001', 'LKO', 'GKP', DATE, '10:00', 300, { classes: [] }), tr('20003', 'LKO', 'GKP', DATE, '08:00', 300)];
+    const unknown = await search({ from: 'LKO', to: 'DBG', date: DATE, changes: '1', fares: '0', cls: '3A' }, NOW);
+    expect(unknown.oneChange.flatMap((x) => x.legs.map((o) => o.trainNo))).toContain('20002');
+  });
   it('the seat answer carries the fare: one RailKit call per option, no fareLookup', async () => {
     lists[`LKO-DBG-${DATE}`] = [tr('11001', 'LKO', 'DBG', DATE, '06:00', 600)];
     avail.mockImplementation(async () => ({ seats: 'RAC 4', fare: 455 }));

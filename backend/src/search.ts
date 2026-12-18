@@ -160,9 +160,15 @@ export function pairRoutes(first: Option[], second: Option[]): Route[] {
   return out;
 }
 
-/** Earliest final arrival first; one route per second train (the safest change, then the shortest wait). */
-export function bestRoutes(routes: Route[], n = 3): Route[] {
-  const sorted = [...routes].sort((x, y) => x.legs[1].arr - y.legs[1].arr || rank(x.level) - rank(y.level) || y.legs[0].dep - x.legs[0].dep);
+/** A train without the class asked for (when its classes are known) cannot be booked in it. */
+const lacks = (o: Option, cls?: string) => !!cls && o.classes.length > 0 && !o.classes.includes(cls);
+/**
+ * Earliest final arrival first; one route per second train (the safest change, then the shortest wait). With `cls`,
+ * routes where a train has no such class (when known) come after the others.
+ */
+export function bestRoutes(routes: Route[], n = 3, cls?: string): Route[] {
+  const noCls = (r: Route) => Number(r.legs.some((o) => lacks(o, cls)));
+  const sorted = [...routes].sort((x, y) => noCls(x) - noCls(y) || x.legs[1].arr - y.legs[1].arr || rank(x.level) - rank(y.level) || y.legs[0].dep - x.legs[0].dep);
   const seen = new Set<string>();
   const out: Route[] = [];
   for (const r of sorted) {
@@ -248,7 +254,7 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   directOpts.sort((a, b) => Number(b.runsOnDate) - Number(a.runsOnDate) || a.dep - b.dep);
   // a route using a train that also runs direct is pointless: board that train at the start instead
   const directNos = new Set(directOpts.filter(usable).map((o) => o.trainNo));
-  const oneChange = bestRoutes(routes.filter((r) => !directNos.has(r.legs[0].trainNo) && !directNos.has(r.legs[1].trainNo)), 3);
+  const oneChange = bestRoutes(routes.filter((r) => !directNos.has(r.legs[0].trainNo) && !directNos.has(r.legs[1].trainNo)), 3, q.cls);
   const faresSearched = source === 'live' && q.fares;
   if (faresSearched) {
     // fares and seats for the top 3 options only: running direct trains first, then routes

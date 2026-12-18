@@ -136,6 +136,16 @@ export function checkedText(at: number, now: number, time: (t: number) => string
   return m < 1 ? 'Checked just now' : m < 60 ? `Checked ${m} min ago` : `Checked at ${time(at)}`;
 }
 
+/**
+ * Seat status as RailKit or the sample trains word it ('Available', 'AVAILABLE-0042', 'Few left', 'GNWL12/WL8', 'RAC 4',
+ * 'REGRET/WL'), in Hindi when the app is: the quota codes stay as IRCTC shows them, the words are translated.
+ */
+export function seatText(s: string, lang: Lang = 'en'): string {
+  if (lang !== 'hi') return s;
+  return s.replace(/\bNOT\s+AVAILABLE\b/gi, 'उपलब्ध नहीं').replace(/\bAVAILABLE\b[-\s]*0*(\d+)/gi, 'उपलब्ध $1').replace(/\bAvailable\b/gi, 'उपलब्ध')
+    .replace(/\bFew left\b/gi, 'कुछ ही बचे').replace(/\bREGRET\b/gi, 'सीट नहीं').replace(/\b(?:GN|PQ|RL|TQ|RS|CK)?WL\s*(\d+)/g, 'वेटिंग $1');
+}
+
 /** Indian rupees with grouping: 12,345. */
 export const rupees = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
 

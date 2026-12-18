@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
-import { checkedText, pretty } from './flow';
+import { checkedText, pretty, seatText } from './flow';
 import { dayTime, Dict, Lang, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
@@ -51,7 +51,7 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
     <div className="card slim">
       <div className="row"><b>{tm(o.dep)} · {o.trainName}</b>{o.trainNo === 'SAMPLE' ? <span className="pill">{t.sample}</span> : <span className="muted small">{o.trainNo}</span>}</div>
       <div className="small muted">{pretty(o.fromName, o.from)} → {pretty(o.toName, o.to)} · {t.arrives} {dayTime(o.arr, lang)}</div>
-      {o.fares && <div className="fares">{Object.entries(o.fares).map(([k, v]) => <span key={k} className="fare">{k} ₹{String(v)}{o.seats?.[k] ? ` · ${o.seats[k]}` : ''}</span>)}</div>}
+      {o.fares && <div className="fares">{Object.entries(o.fares).map(([k, v]) => <span key={k} className="fare">{k} ₹{String(v)}{o.seats?.[k] ? ` · ${seatText(o.seats[k], lang)}` : ''}</span>)}</div>}
     </div>
   );
   // honest source line: any note (nothing found, source down), and when the listed trains were checked (not shown with no trains)
