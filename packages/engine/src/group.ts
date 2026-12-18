@@ -1,17 +1,10 @@
+import { Coords, sameCity } from './cities';
 import { Leg } from './types';
 
 const HOUR = 3_600_000;
-export type Coords = (code: string) => { lat: number; lon: number } | undefined;
-
-/** Two stations are one city (e.g. LKO and LJN) when they are within about 0.3 degrees, roughly 30 km. */
-export function sameCity(a: string, b: string, coords?: Coords): boolean {
-  if (a === b) return true;
-  const pa = coords?.(a), pb = coords?.(b);
-  return !!pa && !!pb && Math.hypot(pa.lat - pb.lat, pa.lon - pb.lon) <= 0.3;
-}
 
 /**
- * Train b continues the journey of train a: same station or same city, leaving after a arrives and within 24 h.
+ * Train b continues the journey of train a: same station or same city (cities.ts), leaving after a arrives and within 24 h.
  * When a time is unknown (0, e.g. no schedule could be found) only the stations decide.
  */
 export function connects(a: Leg, b: Leg, coords?: Coords): boolean {
