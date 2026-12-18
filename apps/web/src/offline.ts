@@ -48,7 +48,7 @@ export function localArrivals(v: TripView, r: ReturnType<typeof localEvaluate>, 
   for (const [k, list] of Object.entries(state?.fired ?? {})) fired[k] = [...new Set([...(fired[k] ?? []), ...list])];
   const trip: Trip = { id: v.token, legs: v.legs };
   const { targets, etas } = planArrivals(trip, r.obs, r.now, r.result.connections, (c) => v.legs.find((l) => l.to === c)?.toName);
-  if (fix && !v.demo) targets.forEach((t, i) => {
+  if (fix && !v.demo && r.now - fix.at <= 10 * 60_000) targets.forEach((t, i) => { // only a recent fix
     if (t.legId !== r.runningLegId || !t.leg.stops?.length) return;
     const g = etaFromGps(t.leg.stops, fix.lat, fix.lon, fix.speedKmh, fix.at, t.code);
     if (g) etas[i] = g.etaAt;

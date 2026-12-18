@@ -33,6 +33,9 @@ describe('offline arrival alerts on the phone', () => {
     expect(at(440, 440, a.state).alerts.map((x) => x.threshold)).toEqual([10]);
     // GPS says 25 min late: no alert yet, though the timetable alone would say 5 min to go
     expect(at(445, 420).alerts).toEqual([]);
+    // an old fix is ignored: back to the last known delay (on time, 5 min to go)
+    const now = T0 + 445 * M, old = fixAt(420, now - 30 * M);
+    expect(localArrivals(v, localEvaluate(v, now, T0 + 300 * M, null), old).alerts.map((x) => x.threshold)).toEqual([10]);
   });
   it('uses the GPS speed when known', () => {
     const v = cached();
