@@ -9,6 +9,8 @@ import { Icon } from './Icon';
 import { Login } from './Login';
 import { AccountMenu } from './Menu';
 import { Onboarding } from './Onboarding';
+import { Privacy } from './Privacy';
+import { acct } from './i18n-account';
 
 // ---------- tiny router
 export function navigate(to: string) { history.pushState({}, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }
@@ -30,11 +32,13 @@ export default function App() {
         </div>
       </div></header>
       {path === '/login' && <Login lang={lang} />}
-      {!m && path !== '/login' && <Home t={t} lang={lang} />}
+      {path === '/privacy' && <Privacy lang={lang} />}
+      {!m && path !== '/login' && path !== '/privacy' && <Home t={t} lang={lang} />}
       {m && m[1] === 't' && !m[3] && <Live token={m[2]} t={t} lang={lang} />}
       {m && m[1] === 't' && m[3] && <Recovery token={m[2]} t={t} lang={lang} />}
       {m && m[1] === 'f' && <Live token={m[2]} t={t} lang={lang} family />}
       <Onboarding lang={lang} />
+      {path !== '/privacy' && <footer className="foot"><a href="/privacy" onClick={(e) => { e.preventDefault(); navigate('/privacy'); }}>{acct(lang).privacy}</a><span>{acct(lang).footer}</span></footer>}
     </div>
   );
 }
