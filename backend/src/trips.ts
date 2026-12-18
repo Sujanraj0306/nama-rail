@@ -104,10 +104,14 @@ export async function loadFamily(fam: string): Promise<TripMeta | undefined> {
   return t?.family === fam ? t : undefined;
 }
 
-async function legsFromInput(text: string | undefined, pnrs: string[] | undefined, startIdx: number, started = Date.now()): Promise<TripLeg[]> {
-  let list = pnrs?.filter((p) => /^\d{10}$/.test(p)) ?? [];
-  if (!list.length && text) list = extractPnrs(text);
-  if (!list.length && text && text.length > 20) list = await pnrsFromText(text);
+async function legsFromInput(text: unknown, pnrs: unknown, startIdx: number, started = Date.now()): Promise<TripLeg[]> {
+  // fields of the wrong type are the caller's mistake: a clear 400, never a crash
+  if (text !== undefined && text !== null && typeof text !== 'string') throw new UserError('Send the ticket as text.');
+  if (pnrs !== undefined && pnrs !== null && !Array.isArray(pnrs)) throw new UserError('Send the PNRs as a list of 10-digit numbers.');
+  let list = Array.isArray(pnrs) ? pnrs.filter((p): p is string => typeof p === 'string' && /^\d{10}$/.test(p)) : [];
+  const txt = typeof text === 'string' ? text : '';
+  if (!list.length && txt) list = extractPnrs(txt);
+  if (!list.length && txt.length > 20) list = await pnrsFromText(txt);
   if (!list.length) throw new UserError('No 10-digit PNR found. Paste the booking SMS or type the PNR.', 400, 'no-pnr');
   return legsFromPnrs(list, startIdx, started);
 }

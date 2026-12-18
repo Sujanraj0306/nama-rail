@@ -48,6 +48,16 @@ function record(trainNo: string, rows: { delayMin: number }[]) {
   return { trainNo, runs: delays.length, typicalDelayMin: sorted[Math.floor(sorted.length / 2)], onTime: delays.filter((d) => d <= 15).length, last: delays.slice(-14), sample };
 }
 
+const BAD_BODY = 'Bad request body (JSON expected).';
+/** The request body as an object: none, `null` or a list read as {}; text that is not JSON is `ok: false`. */
+function parseBody(e: APIGatewayProxyEventV2): { ok: boolean; body: any } {
+  if (!e.body) return { ok: true, body: {} };
+  try {
+    const p = JSON.parse(rawBody(e).toString('utf8'));
+    return { ok: true, body: p && typeof p === 'object' && !Array.isArray(p) ? p : {} };
+  } catch { return { ok: false, body: {} }; }
+}
+
 let warned = false;
 const warnNoSecret = () => { if (!warned) { warned = true; console.warn('whatsapp: webhook refused until WA_APP_SECRET is set (signatures cannot be checked)'); } };
 
@@ -64,7 +74,12 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     return { statusCode: 200, headers: w.headers, body: w.body.toString('base64'), isBase64Encoded: true };
   }
   const path = e.rawPath.replace(/^\/api/, '');
-  const body = e.body ? JSON.parse(e.isBase64Encoded ? Buffer.from(e.body, 'base64').toString() : e.body) : {};
+  // A body that is not JSON is the caller's mistake (400), never a crash. The WhatsApp webhook checks Meta's signature
+  // on the raw bytes first, so an unsigned call gets its 401 before anything is read from the body.
+  const parsed = parseBody(e);
+  const webhook = path === '/whatsapp' && method === 'POST';
+  if (!parsed.ok && !webhook) return json(400, { error: BAD_BODY });
+  const body = parsed.body;
   const seg = path.split('/').filter(Boolean);
   try {
     if (path === '/health') return json(200, { ok: true, time: Date.now() });
@@ -79,6 +94,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       if (!process.env.WA_APP_SECRET) {
         if (!process.env.LOCAL_DB) { warnNoSecret(); return json(503, { error: 'WhatsApp is not set up' }); }
       } else if (!verifyWebhookSignature(rawBody(e), e.headers?.['x-hub-signature-256'])) return json(401, { error: 'bad signature' });
+      if (!parsed.ok) return json(400, { error: BAD_BODY });
       await whatsapp(body); return json(200, { ok: true });
     }
     if (seg[0] === 'auth') { const r = await authRoutes(method, seg, body, e); if (r) return json(r.status, r.body); }

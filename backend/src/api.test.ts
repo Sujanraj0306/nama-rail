@@ -100,6 +100,26 @@ describe('api', () => {
     expect(h.hotels[0].directionsUrl).toContain('travelmode=walking');
     expect((await call('GET', `/trips/${c.body.token}/recovery`)).body.stay.hotelsPending).toBe(false);
   });
+  it('a body that is not JSON, or fields of the wrong type, get a clear 400, never a crash', async () => {
+    const raw = async (method: string, path: string, body: string, headers: Record<string, string> = {}) => {
+      const r: any = await handler({ requestContext: { http: { method } }, headers, rawPath: '/api' + path, body, queryStringParameters: {} } as any);
+      return { status: r.statusCode, body: JSON.parse(r.body) };
+    };
+    for (const [m, p] of [['POST', '/auth/start'], ['POST', '/trips'], ['POST', '/auth/verify'], ['GET', '/health']]) {
+      const r = await raw(m, p, '{"phone":');
+      expect(r.status).toBe(400);
+      expect(r.body.error).toMatch(/JSON expected/);
+    }
+    // the webhook checks the signature before it reads anything: unsigned is 401 even with a broken body
+    process.env.WA_APP_SECRET = 'test-secret';
+    try { expect((await raw('POST', '/whatsapp', '{not json')).status).toBe(401); } finally { delete process.env.WA_APP_SECRET; }
+    const c = await call('POST', '/trips', { demo: true });
+    expect((await raw('POST', `/trips/${c.body.token}/position`, 'null')).status).toBe(400);
+    expect((await raw('POST', `/trips/${c.body.token}/review`, 'null')).status).toBe(400);
+    expect((await raw('POST', '/trips', '[1,2]')).status).toBe(400); // a list is no trip: "No 10-digit PNR found"
+    expect((await call('POST', '/trips', { pnrs: 'x' })).status).toBe(400);
+    expect((await call('POST', '/trips', { text: 12345 })).status).toBe(400);
+  });
   it('tick runs over active trips without throwing', async () => {
     await call('POST', '/trips', { demo: true });
     const r = await tick();
