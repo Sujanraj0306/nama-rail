@@ -37,12 +37,18 @@ export function validYmd(s: string): boolean {
   return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
 }
 
+const code = (x?: string) => String(x ?? '').trim().toUpperCase();
+
 export function parseSearch(q: Record<string, string | undefined>, now = Date.now()): SearchQuery {
-  const code = (x?: string) => String(x ?? '').trim().toUpperCase();
   const from = code(q.from), to = code(q.to);
   if (!from || !to) throw new UserError('Choose where you start and where you are going.');
   for (const c of [from, to]) if (!station(c)) throw new UserError(/^[A-Z0-9]{1,8}$/.test(c) ? `Unknown station code ${c}. Pick a station from the list.` : 'Unknown station. Pick a station from the list.');
   if (from === to) throw new UserError('Start and destination are the same station.');
+  return { from, to, ...parseRest(q, now) };
+}
+
+/** Date, passengers and class: checked before any station lookup, so a bad search never costs a RailKit call. */
+function parseRest(q: Record<string, string | undefined>, now: number): Omit<SearchQuery, 'from' | 'to'> {
   const date = String(q.date ?? '').trim();
   if (!validYmd(date)) throw new UserError('Date must look like 2026-12-24.');
   const today = istDate(now), last = addDays(today, 120);
@@ -51,7 +57,7 @@ export function parseSearch(q: Record<string, string | undefined>, now = Date.no
   if (!Number.isInteger(pax) || pax < 1 || pax > 20) throw new UserError('Passengers must be a whole number from 1 to 20.');
   const cls = code(q.cls) || 'SL';
   if (!CLASSES.includes(cls)) throw new UserError(`Class must be one of ${CLASSES.join(', ')}.`);
-  return { from, to, date, pax, cls };
+  return { date, pax, cls };
 }
 
 /** What the live provider may add to a TrainOption (field names from the RailKit unit). */
@@ -124,10 +130,12 @@ async function price(o: Option, cls: string, pax: number) {
 }
 
 export async function search(raw: Record<string, string | undefined>, now = Date.now()): Promise<SearchResult> {
+  const started = Date.now(); // the whole request counts toward the price deadline, lookups included
+  parseRest(raw, now);
+  if (!code(raw.from) || !code(raw.to) || code(raw.from) === code(raw.to)) parseSearch(raw, now); // the clear error, no lookup
   // Stations newer than the bundled list (anywhere in India) are looked up once so parseSearch knows them.
-  await Promise.all([raw.from, raw.to].map((c) => stationAsync(String(c ?? '')).catch(() => undefined)));
+  await Promise.all([raw.from, raw.to].map((c) => within(stationAsync(String(c ?? '')).catch(() => undefined), 8_000)));
   const q = parseSearch(raw, now);
-  const started = Date.now();
   const next = addDays(q.date, 1);
   const cands = changeCandidates(q.from, q.to, 3);
   const [direct, ...legs] = await Promise.all([
@@ -176,9 +184,10 @@ export function searchStations(q: string, max = 8): { code: string; name: string
 }
 
 /** Picker across all of India: the bundled list first; when it has few matches, RailKit's station search (new stations). */
-export async function searchStationsAll(q: string, max = 8): Promise<{ code: string; name: string }[]> {
+/** `mayAsk` is checked only when RailKit would be asked (the caller's share of lookups, see api.ts). */
+export async function searchStationsAll(q: string, max = 8, mayAsk: () => Promise<boolean> = async () => true): Promise<{ code: string; name: string }[]> {
   const local = searchStations(q, max);
-  if (local.length >= 3) return local;
+  if (local.length >= 3 || String(q ?? '').trim().length < 4 || !(await mayAsk())) return local;
   const live = await stationsByNameLive(String(q ?? '').slice(0, 40)).catch(() => []);
   const seen = new Set(local.map((s) => s.code));
   return [...local, ...live.filter((s) => !seen.has(s.code) && seen.add(s.code))].slice(0, max);

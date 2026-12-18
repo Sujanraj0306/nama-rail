@@ -51,6 +51,17 @@ describe('railkit wrapper', () => {
     expect(await call('fareLookup', fareArgs('10-12-2026'), 900)).toMatchObject({ ok: true, cached: true });
   });
 
+  it('budget: a day can use at most RAILKIT_DAILY_LIMIT calls (default a tenth of the month), so one bad day cannot use up the month', async () => {
+    vi.stubEnv('RAILKIT_DAILY_LIMIT', '3');
+    sdk.fareLookup.mockResolvedValue(fx('fare-ok.synthetic.json'));
+    for (let d = 10; d < 13; d++) expect((await call('fareLookup', fareArgs(`${d}-12-2026`), 900))?.ok).toBe(true);
+    expect(await call('fareLookup', fareArgs('20-12-2026'), 900)).toMatchObject({ ok: false, reason: 'budget' });
+    expect(sdk.fareLookup).toHaveBeenCalledTimes(3);
+    vi.unstubAllEnvs(); vi.stubEnv('RAPIDAPI_KEY', 'test-key-not-real');
+    const { dailyCap } = await import('./budget');
+    expect(dailyCap()).toBe(900); // 10000 a month: 9000 usable, 900 a day
+  });
+
   it('timeouts and thrown errors fail soft', async () => {
     sdk.trackTrainV2.mockReturnValue(new Promise(() => {}));
     expect(await call('trackTrainV2', ['12554', '17-12-2026'], 300, { timeoutMs: 20 })).toMatchObject({ ok: false, reason: 'timeout' });

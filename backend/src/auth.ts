@@ -5,6 +5,7 @@ import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { ddb, del, get, incr, put, query } from './db';
 import { cognito, deleteUser, getUser, linkTrips, myTrips, poolId, setPrefs, upsertUser } from './accounts';
 import { nonceKey } from './handlers/authTriggers';
+import { allows, clientIp } from './limits';
 import { maskPhone, normalisePhone } from './privacy';
 import { UserError } from './trips';
 import { sendTemplate, sendText } from './whatsapp';
@@ -26,7 +27,7 @@ import { sendTemplate, sendText } from './whatsapp';
  *   AUTH#<phone> / OTP#<10 min>  template codes sent to the number in that 10-minute window (3 at most)
  *   AUTH#<phone> / FAILS#<key>   wrong codes for that login (atomic counter, 4 at most)
  *   AUTHOTP / D#<day>            template codes sent to all numbers that day (WA_OTP_DAILY_CAP)
- *   AUTHIP#<hash> / S#…, V#…     starts and typed codes per client address
+ *   IP#<hash> / AUTHS#…, AUTHV#… starts and typed codes per client address (limits.ts)
  *   AUTHRT#<hash> / META         local-mode refresh token { phone, exp }, indexed under USER#<phone> / RT#<hash>
  *   AUTHREVOKED#<origin_jti>     signed-out sessions; their id tokens stop working at once
  */
@@ -77,17 +78,7 @@ async function loadSecret(): Promise<Buffer> {
 const mac = async (label: string, ...parts: string[]) => createHmac('sha256', await serverSecret()).update([label, ...parts].join('|')).digest('base64url');
 
 // ---- limits (each one atomic: incr is a single conditional write, so parallel requests never get past it) ----
-/** The caller's address: behind CloudFront (BEHIND_CDN) the viewer's, else API Gateway's source IP. Hashed in keys. */
-export function clientIp(e: { headers?: Record<string, string | undefined> | null; requestContext?: { http?: { sourceIp?: string } } }): string | undefined {
-  const viewer = process.env.BEHIND_CDN ? Object.entries(e?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cloudfront-viewer-address')?.[1] : undefined;
-  return viewer?.replace(/:\d+$/, '') || e?.requestContext?.http?.sourceIp || undefined;
-}
-/** One more request of `kind` from this address in the current window; false once over `max`. No address: no limit. */
-async function ipAllows(ip: string | undefined, kind: 'S' | 'V', max: number, windowMs: number): Promise<boolean> {
-  if (!ip) return true;
-  const now = Date.now();
-  return (await incr(`AUTHIP#${sha(ip).slice(0, 24)}`, `${kind}#${Math.floor(now / windowMs)}`, { below: max, ttl: sec(now + 2 * windowMs) })) !== null;
-}
+const ipAllows = (ip: string | undefined, kind: 'S' | 'V', max: number, windowMs: number) => allows(ip, `AUTH${kind}`, max, windowMs);
 /** A login that had too many wrong codes is gone: the user starts again. The number itself is never locked. */
 async function dropLogin(phone: string, key: string) {
   await del(`LOGIN#${key}`, 'META');

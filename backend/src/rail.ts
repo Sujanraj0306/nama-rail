@@ -6,6 +6,7 @@
 import stations from '../../packages/engine/data/stations.json';
 import { Leg, Observation, Stop } from '@nama/engine';
 import { call, RkFail } from './railkit';
+import { takeStationLookup } from './budget';
 import { get, put } from './db';
 
 const IST = 5.5 * 3_600_000, DAY = 86_400_000, M = 60_000;
@@ -42,23 +43,33 @@ const toInfo = (x: any): StationInfo | undefined => {
   return code && name && lat !== undefined && lon !== undefined ? { code, name, lat, lon } : undefined;
 };
 
-/** Any station code in India: the bundled list, renamed codes, stations learned before, then one RailKit lookup (90 days). */
+const NOT_FOUND_DAYS = 7;
+/**
+ * Any station code in India: the bundled list, renamed codes, stations learned before, then one RailKit lookup (90 days).
+ * Station codes are letters only (1 to 5). Anyone can ask for any code, so a code RailKit does not know is remembered
+ * as unknown for a week, and lookups have their own daily share of the budget (budget.ts).
+ */
 export async function stationAsync(code: string): Promise<StationInfo | undefined> {
   code = String(code ?? '').trim().toUpperCase();
-  if (!/^[A-Z0-9]{1,8}$/.test(code)) return undefined;
-  const known = station(code);
+  const known = /^[A-Z0-9]{1,8}$/.test(code) ? station(code) : undefined;
   if (known) return known;
-  const saved = await get<StationInfo>(`STATION#${code}`, 'META').catch(() => undefined);
+  if (!/^[A-Z]{1,5}$/.test(code)) return undefined;
+  const saved = await get<StationInfo & { missing?: boolean; exp?: number }>(`STATION#${code}`, 'META').catch(() => undefined);
   if (saved?.lat !== undefined) { learned.set(code, { code, name: saved.name, lat: saved.lat, lon: saved.lon }); return learned.get(code); }
+  if (saved?.missing && (saved.exp ?? 0) > Date.now()) return undefined;
+  if (!(await takeStationLookup().catch(() => false))) return undefined;
   const r = await call('stationByCode', [code], 90 * 86400);
   const s = r?.ok ? toInfo(r.data?.station ?? r.data) : undefined;
   if (s && s.code === code) { rememberStation(s); return s; }
+  // a definite "no such station" (not a timeout or the budget): do not ask again for a week
+  if (r && (r.ok || r.reason === 'api')) await put({ pk: `STATION#${code}`, sk: 'META', missing: true, exp: Date.now() + NOT_FOUND_DAYS * 86_400_000, ttl: Math.floor(Date.now() / 1000) + NOT_FOUND_DAYS * 86400 }).catch(() => {});
   return undefined;
 }
 
 /** Station names from RailKit for the picker, when the bundled list has few matches (new stations). Cached 30 days. */
 export async function stationsByNameLive(q: string): Promise<{ code: string; name: string }[]> {
-  if (q.trim().length < 3) return [];
+  if (q.trim().length < 4) return [];
+  if (!(await takeStationLookup().catch(() => false))) return [];
   const r = await call('stationsByName', [q.trim().toLowerCase()], 30 * 86400);
   const list: any[] = r?.ok ? (r.data?.stations ?? []) : [];
   return list.map(toInfo).filter((s): s is StationInfo => !!s).map((s) => { rememberStation(s); return { code: s.code, name: s.name }; });

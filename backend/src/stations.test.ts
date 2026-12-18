@@ -41,6 +41,22 @@ describe('stations across India', () => {
     expect(await stationAsync('QQQQQ')).toBeUndefined();
   });
 
+  it('RailKit budget: codes that cannot be stations are never looked up; an unknown code is asked once a week; lookups have a daily share', async () => {
+    answer = (fn) => (fn === 'stationByCode' ? { ok: false, reason: 'api', at: 1, error: 'not found' } : null);
+    for (const c of ['QX1', 'Q-X', 'TOOLONG', '']) expect(await stationAsync(c)).toBeUndefined();
+    expect(calls).toHaveLength(0);
+    expect(await stationAsync('QXYZ')).toBeUndefined();
+    expect(await stationAsync('qxyz')).toBeUndefined();
+    expect(calls).toHaveLength(1); // remembered as unknown
+    expect(store.get('STATION#QXYZ|META')?.missing).toBe(true);
+    store.set(`RAILKIT|S#${new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)}`, { pk: 'RAILKIT', sk: 'S#x', n: 200 });
+    expect(await stationAsync('QABC')).toBeUndefined();
+    expect(calls).toHaveLength(1); // today's share is used up: no call
+    const { search } = await import('./search');
+    await expect(search({ from: 'QDEF', to: 'QGHI', date: 'not a date' })).rejects.toThrow(/Date must look like/);
+    expect(calls).toHaveLength(1); // a bad search never costs a lookup
+  });
+
   it('the picker asks RailKit only when the bundled list has few matches', async () => {
     answer = (fn) => (fn === 'stationsByName' ? { ok: true, at: 1, cached: false, data: { stations: [{ code: 'ZZQH', name: 'ZZQ NEW HALT', lat: 26.85, lon: 81.0 }] } } : null);
     const many = await searchStationsAll('chennai');

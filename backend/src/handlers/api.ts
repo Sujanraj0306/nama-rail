@@ -11,6 +11,7 @@ import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
 import { authRoutes, meRoutes, rawBody, userFromRequest, verifyWebhookSignature } from '../auth';
 import { linkTrips } from '../accounts';
+import { allows, clientIp } from '../limits';
 import { stepArrivals } from '../arrivals';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -79,9 +80,18 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     if (seg[0] === 'auth') { const r = await authRoutes(method, seg, body, e); if (r) return json(r.status, r.body); }
     if (seg[0] === 'me') { const r = await meRoutes(method, seg, body, e); if (r) return json(r.status, r.body); }
 
-    // trips unit: search, stations, track, split, merge
-    if (path === '/search' && method === 'GET') return json(200, await search(e.queryStringParameters ?? {}));
-    if (path === '/stations' && method === 'GET') return json(200, { stations: await searchStationsAll(e.queryStringParameters?.q ?? '') });
+    // trips unit: search, stations, track, split, merge. Searches and new trips spend RailKit calls, which every user
+    // shares: limited per client address (limits.ts; local runs have none).
+    const H = 3_600_000;
+    if (path === '/search' && method === 'GET') {
+      if (!(await allows(clientIp(e), 'SEARCH', 60, H))) throw new UserError('Too many searches from this network. Try again in an hour.', 429);
+      return json(200, await search(e.queryStringParameters ?? {}));
+    }
+    if (path === '/stations' && method === 'GET') {
+      const q = e.queryStringParameters?.q ?? '';
+      // the bundled list always answers; RailKit's station search only within the address's share
+      return json(200, { stations: await searchStationsAll(q, 8, () => allows(clientIp(e), 'STATIONS', 100, H)) });
+    }
     if (path === '/trips/merge' && method === 'POST') {
       const user = await userFromRequest(e);
       const r = await mergeTrips(body?.tokens, user?.phone); // trips of an account: only that account may merge them
@@ -92,6 +102,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     }
 
     if (seg[0] === 'trips' && seg.length === 1 && method === 'POST') {
+      if (!body?.demo && !(await allows(clientIp(e), 'TRIPS', 30, H))) throw new UserError('Too many new trips from this network. Try again in an hour.', 429);
       // only known fields from the body: the owner comes from a valid sign-in token, never from the client
       const user = await userFromRequest(e);
       const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone });
