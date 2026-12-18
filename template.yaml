@@ -16,6 +16,8 @@ Parameters:
   WaAppSecret: { Type: String, NoEcho: true, Default: '' }
   # Optional approved WhatsApp authentication template that sends the sign-in code to the phone.
   WaOtpTemplate: { Type: String, Default: '' }
+  # Optional approved WhatsApp template for alerts sent outside the 24-hour reply window (notify.ts). Empty: push only.
+  WaTemplate: { Type: String, Default: '' }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
   RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
@@ -31,18 +33,17 @@ Globals:
     Architectures: [arm64]
     MemorySize: 512
     Timeout: 29
+    # Secrets (ANTHROPIC_API_KEY, RAPIDAPI_KEY, VAPID_PRIVATE, WA_TOKEN) are set on ApiFn and TickFn only, not here:
+    # HotelsFn and AuthTriggerFn need none of them.
     Environment:
       Variables:
         TABLE: !Ref Table
-        ANTHROPIC_API_KEY: !Ref AnthropicKey
-        RAPIDAPI_KEY: !Ref RapidApiKey
         RAPIDAPI_HOST: !Ref RapidApiHost
         VAPID_PUBLIC: !Ref VapidPublic
-        VAPID_PRIVATE: !Ref VapidPrivate
-        WA_TOKEN: !Ref WaToken
         WA_PHONE_ID: !Ref WaPhoneId
         WA_NUMBER: !Ref WaNumber
         WA_VERIFY: !Ref WaVerify
+        WA_TEMPLATE: !Ref WaTemplate
         LLM_PROVIDER: !Ref LlmProvider
         RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
 
@@ -67,6 +68,10 @@ Resources:
       Handler: index.handler
       Environment:
         Variables:
+          ANTHROPIC_API_KEY: !Ref AnthropicKey
+          RAPIDAPI_KEY: !Ref RapidApiKey
+          VAPID_PRIVATE: !Ref VapidPrivate
+          WA_TOKEN: !Ref WaToken
           COGNITO_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           WA_APP_SECRET: !Ref WaAppSecret
@@ -98,7 +103,13 @@ Resources:
       Handler: index.handler
       Timeout: 55
       # APP_URL only here: on ApiFn it would make a cycle (Api -> ApiFn -> Cdn -> Api). Tick stores it for the API.
-      Environment: { Variables: { APP_URL: !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'] } }
+      Environment:
+        Variables:
+          APP_URL: !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com']
+          ANTHROPIC_API_KEY: !Ref AnthropicKey
+          RAPIDAPI_KEY: !Ref RapidApiKey
+          VAPID_PRIVATE: !Ref VapidPrivate
+          WA_TOKEN: !Ref WaToken
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - Statement: [{ Effect: Allow, Action: ['bedrock:InvokeModel'], Resource: '*' }]
