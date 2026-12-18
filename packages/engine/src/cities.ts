@@ -33,6 +33,12 @@ export interface City {
   names: string[];
   /** minutes to cross town between two different stations of this city (default CROSS_TOWN_MIN) */
   crossTownMin?: number;
+  /**
+   * Metro-area stations outside the city proper (Thane, Kalyan, Ghaziabad, Mughalsarai): the same city for changes
+   * (cross-town time) and for train searches, listed after the city's own stations in the picker, and a change place
+   * and a hotel search place of their own (a train through Kalyan is not a train to Mumbai CSMT).
+   */
+  area?: string[];
 }
 
 /** Different station in the same city: get out, travel across town, find the platform. */
@@ -53,16 +59,19 @@ export const CITIES: City[] = [
   { id: 'chennai', name: 'Chennai', codes: ['MAS', 'MS', 'TBM', 'MSB', 'PER', 'MBM'], names: ['chennai', 'madras'] },
   { id: 'bengaluru', name: 'Bengaluru', codes: ['SBC', 'YPR', 'SMVB', 'BNC', 'KJM', 'YNK', 'BNCE', 'BAND'], names: ['bengaluru', 'bangalore', 'bengalooru'] },
   { id: 'hyderabad', name: 'Hyderabad', codes: ['SC', 'HYB', 'KCG', 'LPI', 'CHZ'], names: ['hyderabad'] },
-  { id: 'mumbai', name: 'Mumbai', codes: ['CSMT', 'LTT', 'MMCT', 'DR', 'BDTS', 'BVI', 'ADH', 'PNVL'], names: ['mumbai', 'bombay'], crossTownMin: 120 },
+  // Thane, Kalyan and Vasai Road: long-distance trains to and from Mumbai stop there, and RailKit lists them for Mumbai
+  { id: 'mumbai', name: 'Mumbai', codes: ['CSMT', 'LTT', 'MMCT', 'DR', 'BDTS', 'BVI', 'ADH', 'PNVL'], area: ['TNA', 'KYN', 'BSR'], names: ['mumbai', 'bombay'], crossTownMin: 120 },
   { id: 'kolkata', name: 'Kolkata', codes: ['HWH', 'SDAH', 'KOAA', 'SRC', 'SHM'], names: ['kolkata', 'calcutta'], crossTownMin: 90 },
-  { id: 'delhi', name: 'Delhi', codes: ['NDLS', 'DLI', 'NZM', 'ANVT', 'DEE', 'DSA', 'DEC'], names: ['delhi', 'new delhi', 'dilli'], crossTownMin: 90 },
+  // Ghaziabad, Faridabad and Shakur Basti: National Capital Region stations where Delhi trains start, end or stop
+  { id: 'delhi', name: 'Delhi', codes: ['NDLS', 'DLI', 'NZM', 'ANVT', 'DEE', 'DSA', 'DEC'], area: ['GZB', 'FDB', 'SSB'], names: ['delhi', 'new delhi', 'dilli'], crossTownMin: 90 },
   { id: 'lucknow', name: 'Lucknow', codes: ['LKO', 'LJN', 'LC', 'GTNR', 'ASH', 'BNZ', 'UTR'], names: ['lucknow', 'lakhnau'] },
   { id: 'patna', name: 'Patna', codes: ['PNBE', 'RJPB', 'PPTA', 'DNR', 'PNC'], names: ['patna'] },
   { id: 'pune', name: 'Pune', codes: ['PUNE', 'SVJR', 'HDP', 'KK'], names: ['pune', 'poona'] },
   { id: 'ahmedabad', name: 'Ahmedabad', codes: ['ADI', 'SBIB', 'SBI', 'MAN', 'ASV', 'GG'], names: ['ahmedabad', 'amdavad'] },
-  { id: 'kochi', name: 'Kochi', codes: ['ERS', 'ERN'], names: ['kochi', 'cochin', 'ernakulam'] },
+  { id: 'kochi', name: 'Kochi', codes: ['ERS', 'ERN'], area: ['AWY'], names: ['kochi', 'cochin', 'ernakulam'] },
   { id: 'thiruvananthapuram', name: 'Thiruvananthapuram', codes: ['TVC', 'TVCN'], names: ['thiruvananthapuram', 'trivandrum'] },
-  { id: 'varanasi', name: 'Varanasi', codes: ['BSB', 'BSBS', 'BCY'], names: ['varanasi', 'banaras', 'benares'] },
+  // Pt. Deen Dayal Upadhyaya Jn (Mughalsarai) is 17 km from Varanasi Jn, across the Ganga: Varanasi's main-line junction
+  { id: 'varanasi', name: 'Varanasi', codes: ['BSB', 'BSBS', 'BCY'], area: ['DDU'], names: ['varanasi', 'banaras', 'benares'] },
   { id: 'prayagraj', name: 'Prayagraj', codes: ['PRYJ', 'PRRB', 'NYN', 'SFG'], names: ['prayagraj', 'allahabad'] },
   { id: 'kanpur', name: 'Kanpur', codes: ['CNB', 'CPA', 'GOY'], names: ['kanpur', 'cawnpore'] },
   { id: 'nagpur', name: 'Nagpur', codes: ['NGP', 'AJNI', 'ITR'], names: ['nagpur'] },
@@ -99,16 +108,22 @@ export const REGIONS: Omit<City, 'crossTownMin'>[] = [
   { id: 'goa', name: 'Goa', codes: ['MAO', 'VSG', 'THVM', 'KRMI'], names: ['goa'] },
 ];
 
-const BY_CODE = new Map<string, City>();
-for (const c of CITIES) for (const code of c.codes) BY_CODE.set(code, c);
+/** Every station of a city: its own, then its metro area. */
+export const cityStations = (c: City): string[] => [...c.codes, ...(c.area ?? [])];
 
-/** The listed city a station belongs to (old codes work too), or undefined. */
+const BY_CODE = new Map<string, City>();
+for (const c of CITIES) for (const code of cityStations(c)) BY_CODE.set(code, c);
+
+/** The listed city a station belongs to, metro area included (old codes work too), or undefined. */
 export const cityOf = (code: string): City | undefined => BY_CODE.get(currentCode(code));
 
-/** All stations of the station's city, the station itself first (just the station when its city is not listed). */
+/** The city a station is in proper (not its metro area): Kalyan is Mumbai for changes but a place of its own. */
+export const cityProper = (code: string): City | undefined => { const c = cityOf(code); return c?.codes.includes(currentCode(code)) ? c : undefined; };
+
+/** All stations of the station's city, metro area included, the station itself first (just the station when not listed). */
 export function cityCodes(code: string): string[] {
   const c = currentCode(code), city = cityOf(c);
-  return city ? [c, ...city.codes.filter((x) => x !== c)] : [c];
+  return city ? [c, ...cityStations(city).filter((x) => x !== c)] : [c];
 }
 
 export type CityRelation = 'same-station' | 'same-city' | 'different' | 'unknown';
@@ -116,15 +131,22 @@ export type CityRelation = 'same-station' | 'same-city' | 'different' | 'unknown
 /**
  * How two stations relate: the same station (after renames), two stations of one city (listed group, or within
  * SAME_CITY_KM when a station is not in a group), different cities, or unknown (no coordinates to tell).
+ * A listed station against one that is not: the distance to the NEAREST station of the listed one's city, so the
+ * answer is the same whichever station of that city it is (Ghaziabad is as near New Delhi as it is to Anand Vihar).
  */
 export function cityRelation(a: string, b: string, coords?: Coords): CityRelation {
   const x = currentCode(a), y = currentCode(b);
   if (x === y) return 'same-station';
   const cx = BY_CODE.get(x), cy = BY_CODE.get(y);
   if (cx && cy) return cx === cy ? 'same-city' : 'different';
-  const px = coords?.(x) ?? coords?.(a), py = coords?.(y) ?? coords?.(b);
-  if (!px || !py || !Number.isFinite(px.lat) || !Number.isFinite(py.lat)) return 'unknown';
-  return distKm(px.lat, px.lon, py.lat, py.lon) <= SAME_CITY_KM ? 'same-city' : 'different';
+  const at = (code: string, asked: string) => { const p = coords?.(code) ?? coords?.(asked); return p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? p : undefined; };
+  const px = at(x, a), py = at(y, b);
+  if (!px || !py) return 'unknown';
+  const city = cx ?? cy, other = cx ? py : px;
+  const near = city
+    ? Math.min(...[cx ? x : y, ...cityStations(city)].map((c) => at(c, c)).filter((p): p is { lat: number; lon: number } => !!p).map((p) => distKm(p.lat, p.lon, other.lat, other.lon)))
+    : distKm(px.lat, px.lon, py.lat, py.lon);
+  return near <= SAME_CITY_KM ? 'same-city' : 'different';
 }
 
 /** Two stations are one city (e.g. LKO and LJN, MS and MAS). Unknown positions are not the same city. */

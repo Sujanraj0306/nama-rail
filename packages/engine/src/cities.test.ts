@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { CITIES, cityCodes, cityOf, cityRelation, crossTownMin, currentCode, oldCodes, REGIONS, sameCity } from './cities';
+import { CITIES, cityCodes, cityOf, cityProper, cityRelation, crossTownMin, currentCode, oldCodes, REGIONS, sameCity } from './cities';
 import stations from '../data/stations.json';
 import overrides from '../data/station-overrides.json';
 import { distKm } from './geo';
+import { defaultTransfer } from './risk';
 
 const LOCAL = stations as unknown as Record<string, [number, number, string]>;
 const OVR = overrides.stations as Record<string, { name: string; coordsOf?: string; lat?: number; lon?: number }>;
@@ -38,17 +39,18 @@ describe('city groups', () => {
     for (const c of [...CITIES, ...REGIONS]) {
       const main = pos(c.codes[0])!;
       expect(main, c.id).toBeDefined();
-      for (const code of c.codes) {
+      for (const code of [...c.codes, ...(c.area ?? [])]) {
         const p = pos(code);
         expect(p, `${c.id} ${code}`).toBeDefined();
-        // one metro area (Goa is a region for the picker only, its stations are further apart)
-        expect(distKm(main.lat, main.lon, p!.lat, p!.lon), `${c.id} ${code}`).toBeLessThan(c.id === 'goa' ? 60 : 40);
+        // one metro area (Goa is a region for the picker only, its stations are further apart); Mumbai's area reaches
+        // Kalyan (45 km) and Vasai Road (49 km), which RailKit lists for Mumbai
+        expect(distKm(main.lat, main.lon, p!.lat, p!.lon), `${c.id} ${code}`).toBeLessThan(c.id === 'goa' ? 60 : c.id === 'mumbai' ? 55 : 40);
       }
     }
   });
   it('a station is in at most one city and codes are current codes', () => {
     const seen = new Map<string, string>();
-    for (const c of CITIES) for (const code of c.codes) {
+    for (const c of CITIES) for (const code of [...c.codes, ...(c.area ?? [])]) {
       expect(seen.get(code), code).toBeUndefined();
       seen.set(code, c.id);
       expect(currentCode(code)).toBe(code);
@@ -77,6 +79,32 @@ describe('city groups', () => {
     expect(sameCity('GZB', 'MTC', pos)).toBe(false); // Ghaziabad and Meerut City, about 45 km
     expect(cityRelation('QQQ', 'ZZZ')).toBe('unknown');
     expect(sameCity('QQQ', 'ZZZ')).toBe(false);
+  });
+  it('metro-area changes main accepted stay possible: Thane, Ghaziabad, DDU and Aluva are in their cities (review, 19 Dec)', () => {
+    for (const [a, b, min] of [['TNA', 'LTT', 120], ['GZB', 'NDLS', 90], ['DDU', 'BSB', 75], ['MGS', 'BSB', 75], ['AWY', 'ERS', 75], ['KYN', 'CSMT', 120], ['BSR', 'BDTS', 120], ['FDB', 'NZM', 90]] as const) {
+      expect(cityRelation(a, b, pos), `${a} ${b}`).toBe('same-city');
+      expect(defaultTransfer(a, b, pos), `${a} ${b}`).toBe(min);
+    }
+  });
+  it('metro-area stations: one city for changes and searches, but not the city proper (own change place and hotel search)', () => {
+    expect(cityOf('KYN')?.name).toBe('Mumbai');
+    expect(cityProper('KYN')).toBeUndefined();
+    expect(cityProper('LTT')?.name).toBe('Mumbai');
+    expect(cityProper('MGS')).toBeUndefined(); // old code of DDU
+    expect(cityCodes('CSMT')).toEqual(expect.arrayContaining(['LTT', 'KYN', 'TNA', 'BSR']));
+    expect(cityCodes('CSMT').indexOf('KYN')).toBeGreaterThan(cityCodes('CSMT').indexOf('PNVL')); // the city's own first
+  });
+  it('a station in no group against a city: the nearest station of that city decides, whichever station of it is named', () => {
+    // Sahibabad (not listed) is 6 km from Ghaziabad: Delhi, whether the other train uses New Delhi or Anand Vihar
+    for (const d of ['NDLS', 'ANVT', 'NZM', 'GZB']) expect(cityRelation('SBB', d, pos), d).toBe('same-city');
+    for (const d of ['NDLS', 'ANVT']) expect(cityRelation(d, 'SBB', pos), d).toBe('same-city'); // either order
+    expect(defaultTransfer('SBB', 'NDLS', pos)).toBe(90);
+    // Dombivli (not listed) is 5 km from Kalyan: Mumbai, also against CSMT 40 km away
+    expect(cityRelation('DI', 'CSMT', pos)).toBe('same-city');
+    // far from every station of the city: still another city
+    expect(cityRelation('MTC', 'NDLS', pos)).toBe('different'); // Meerut City
+    expect(cityRelation('KJT', 'CSMT', pos)).toBe('different'); // Karjat, over 20 km from Panvel and Kalyan
+    expect(defaultTransfer('MTC', 'GZB', pos)).toBeNull();
   });
   it('cross-town minutes: 75 by default, longer in Mumbai, Kolkata and Delhi', () => {
     expect(crossTownMin('LKO', 'LJN')).toBe(75);

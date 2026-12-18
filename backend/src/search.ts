@@ -322,8 +322,9 @@ export function searchStations(q: string, max = 8): StationHit[] {
   // a city typed in full ("goa", "pune") comes before a station code that happens to match it (GOA is Gohad Road)
   citiesFor(s).forEach((c, ci) => {
     const [main, ...rest] = c.codes.filter((code) => station(code));
+    const area = (c.area ?? []).filter((code) => station(code)); // metro area (Thane, Ghaziabad) after the city's own
     const base = [c.name.toLowerCase(), ...c.names].includes(s) ? -1 : 1;
-    [main, ...rest.sort((a, b) => busy(b) - busy(a))].forEach((code, i) => better(code, base + ci * 0.01 + i * 0.0001));
+    [main, ...rest.sort((a, b) => busy(b) - busy(a)), ...area.sort((a, b) => busy(b) - busy(a))].forEach((code, i) => better(code, base + ci * 0.01 + i * 0.0001));
   });
   for (const st of index()) {
     if (st.code === exact) better(st.code, 0);

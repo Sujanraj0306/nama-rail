@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BIG_JUNCTIONS, CITIES, cityCodes, cityOf, currentCode, distKm, Stop } from '@nama/engine';
+import { BIG_JUNCTIONS, CITIES, cityCodes, cityOf, cityProper, currentCode, distKm, Stop } from '@nama/engine';
 import { istToEpoch, station } from './rail';
 
 const M = 60_000;
@@ -84,8 +84,9 @@ export function oldTrainsBetween(from: string, to: string, dateYmd: string): Old
 /** Stations with this many trains count as big junctions, besides the engine's list. */
 const HUB_TRAINS = 150;
 const km = (a: string, b: string) => { const x = station(a), y = station(b); return x && y ? distKm(x.lat, x.lon, y.lat, y.lon) : Infinity; };
-/** A change city: the city's id for listed cities (all its stations count), else the station code itself. */
-const placeOf = (code: string) => cityOf(code)?.id ?? code;
+/** A change city: the city's id for listed cities (all its own stations count), else the station code itself (also a
+ *  metro-area station such as Kalyan or Mughalsarai: trains through it do not reach the city's main station). */
+const placeOf = (code: string) => cityProper(code)?.id ?? code;
 const mainOf = (place: string) => CITIES.find((c) => c.id === place)?.codes[0] ?? place;
 
 export interface Candidate { code: string; place: string; big: boolean; n1: number; n2: number; detourKm: number; score: number }
@@ -124,7 +125,7 @@ export function rankCandidates(from: string, to: string): Candidate[] {
       const code = mainOf(place), n1 = out1.get(place)!, n2 = in2.get(place)!;
       // a real place, not next to either end, and at least two different trains (else it is one train passing through)
       if (!station(code) || !(km(from, code) > 30 && km(code, to) > 30) || n1.size + n2.size < 2 || (n1.size === 1 && n2.size === 1 && [...n1][0] === [...n2][0])) return [];
-      const big = (cityOf(code)?.codes ?? [code]).some((c) => BIG_JUNCTIONS.has(c) || trainsAt(c).length >= HUB_TRAINS);
+      const big = (cityProper(code)?.codes ?? [code]).some((c) => BIG_JUNCTIONS.has(c) || trainsAt(c).length >= HUB_TRAINS);
       const detourKm = Math.round(km(from, code) + km(code, to) - directKm), r = Math.max(0, detourKm) / directKm;
       return [{ code, place, big, n1: n1.size, n2: n2.size, detourKm, score: (Math.min(n1.size, n2.size) / (1 + r) ** 2) * (big ? 1 : 0.5) }];
     });

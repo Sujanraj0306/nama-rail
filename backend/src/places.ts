@@ -11,7 +11,7 @@
  * Every call is counted per IST day in DynamoDB (atomic, conditional): at the cap (200) we stop and use OpenStreetMap.
  * The key goes only in the X-Goog-Api-Key header; it is never logged or returned.
  */
-import { cityOf, currentCode, distKm, REGIONS } from '@nama/engine';
+import { cityProper, currentCode, distKm, REGIONS } from '@nama/engine';
 import { get, incr, put } from './db';
 
 export const NEARBY_URL = 'https://places.googleapis.com/v1/places:searchNearby';
@@ -53,8 +53,11 @@ const center = (s: Station) => ({ latitude: s.lat, longitude: s.lon });
  */
 export const stationLabel = (name: string) =>
   (name.replace(/\s*\([^)]*\)/g, ' ').replace(/\bJN\b\.?/gi, 'Junction').replace(/\s+/g, ' ').trim() || name.trim());
-/** The city or region of a station from the engine's city groups (old codes work too), e.g. NZM -> Delhi, MAO -> Goa. */
-const cityGroup = (code: string) => cityOf(code) ?? REGIONS.find((r) => r.codes.includes(currentCode(code)));
+/**
+ * The city or region of a station from the engine's city groups (old codes work too), e.g. NZM -> Delhi, MAO -> Goa.
+ * Metro-area stations (Kalyan, Ghaziabad, Mughalsarai) are searched under their own name, not the big city's.
+ */
+const cityGroup = (code: string) => cityProper(code) ?? REGIONS.find((r) => r.codes.includes(currentCode(code)));
 export const stationCity = (code: string): string | undefined => cityGroup(code)?.name;
 /**
  * '<station> railway station', plus the city when the name does not already say it in any spelling:
