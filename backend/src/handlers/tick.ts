@@ -1,6 +1,6 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notifyOnce } from '../notify';
-import { evaluate, load, refreshFeed, saveEvaluated, trackingStarted } from '../trips';
+import { evaluate, fillHistory, load, refreshFeed, refreshPositions, runningRuns, saveEvaluated, trackingStarted } from '../trips';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
 
@@ -25,6 +25,7 @@ export async function handler() {
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
   const active = tickOrder(await query<{ sk: string; end: number; demo?: boolean }>(ACTIVE));
   let sent = 0, done = 0;
+  const runs = new Set<string>(); // trains running on tracked trips: one Live Train Map call after the loop
   for (const a of active) {
     if (Date.now() - started > RUN_BUDGET_MS) { console.log(`tick out of time: ${active.length - done} trips left for the next run`); break; }
     done++;
@@ -32,8 +33,11 @@ export async function handler() {
       const t = await load(a.sk);
       if (!t) { await del(ACTIVE, a.sk); continue; }
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
-      if (!trackingStarted(t)) continue; // before tracking starts: no live calls, no alerts
+      // the train's 3-month delay record, once per leg (shown before departure too)
+      const filled = Date.now() - started < FEED_BUDGET_MS && (await fillHistory(t));
+      if (!trackingStarted(t)) { if (filled) await saveEvaluated(t); continue; } // before tracking starts: no live calls, no alerts
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
+      for (const r of runningRuns(t)) runs.add(r);
       const ev = await evaluate(t);
       t.state = ev.state;
       for (const c of ev.result.connections) if (c.level !== 'green') await queueHotels(c.at, { google: true, web: true }); // ready before the user opens recovery
@@ -46,6 +50,9 @@ export async function handler() {
       if (!(await saveEvaluated(t))) console.log('tick', t.token.slice(0, 4), 'trip changed meanwhile; next run');
     } catch (e) { console.error('tick', a.sk, e); }
   }
+  // where each running train is now (Live Train Map), at most every 5 minutes, for every tracked run at once
+  const found = Date.now() - started < RUN_BUDGET_MS ? await refreshPositions(runs).catch((e) => { console.error('tick positions', e); return null; }) : null;
+  if (found !== null) console.log(`tick positions ${found}/${runs.size}`);
   return { trips: active.length, sent };
 }
 

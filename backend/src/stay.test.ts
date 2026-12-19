@@ -92,7 +92,7 @@ describe('stay the night: any station in India', () => {
     expect(b.mapsUrl).toBe('https://www.google.com/maps/search/?api=1&query=Test+Lodge+Majestic&query_place_id=g-lodge');
     expect(JSON.stringify(r)).not.toContain(KEY);
     // names and ratings are not stored (Google's terms); the OpenStreetMap fallback is still queued
-    expect(JSON.stringify([...store.values()])).not.toMatch(/Test Residency|Test Lodge|912/);
+    expect(JSON.stringify([...store.values()])).not.toMatch(/Test Residency|Test Lodge|ratingCount|"rating"/) // field names, not digits: a timestamp may contain 912;
     expect(store.has('HOTELQ|SBC')).toBe(true);
   });
 

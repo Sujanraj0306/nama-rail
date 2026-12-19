@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { get, put } from './db';
 import { monthlyCap, takeCall } from './budget';
 
-export type RkFn = 'checkPNRStatus' | 'getTrainInfo' | 'trackTrainV2' | 'searchTrainBetweenStations' | 'fareLookup' | 'getAvailability' | 'stationByCode' | 'stationsByName';
+export type RkFn = 'checkPNRStatus' | 'getTrainInfo' | 'trackTrainV2' | 'searchTrainBetweenStations' | 'fareLookup' | 'getAvailability' | 'stationByCode' | 'stationsByName' | 'getLiveTrainMap' | 'getTrainDelays';
 export type RkFail = 'budget' | 'timeout' | 'error' | 'api';
 export type RkResult =
   | { ok: true; data: any; at: number; cached: boolean }
@@ -65,14 +65,15 @@ export async function countCalls<T>(work: () => Promise<T>): Promise<{ value: T;
 /** Calls counted so far in the current piece of work (0 outside countCalls). */
 export const callsSoFar = () => counter.getStore()?.n ?? 0;
 
-export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: { trim?: (data: any) => any; timeoutMs?: number } = {}): Promise<RkResult | null> {
+/** `cache: false`: no cache row (the Live Train Map is ~800 KB; the caller keeps what it needs). */
+export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: { trim?: (data: any) => any; timeoutMs?: number; cache?: boolean } = {}): Promise<RkResult | null> {
   const key = process.env.RAPIDAPI_KEY;
   if (!key) return null;
   const pk = `RKCACHE#${fn}#${keyArgs(fn, args).join('#')}`;
   const now = Date.now();
   let month = 0;
   try {
-    const hit = await get<{ ok: boolean; data?: any; error?: string; at: number; exp: number }>(pk, 'V');
+    const hit = opts.cache === false ? undefined : await get<{ ok: boolean; data?: any; error?: string; at: number; exp: number }>(pk, 'V');
     if (hit && hit.exp > now) return hit.ok ? { ok: true, data: hit.data, at: hit.at, cached: true } : { ok: false, reason: 'api', error: hit.error, at: hit.at };
 
     if (await paused(now)) return { ok: false, reason: 'budget', at: now }; // quota gone or rate-limited: no call, nothing counted
@@ -93,14 +94,14 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
     if (res?.success === true) {
       const data = opts.trim ? opts.trim(res.data) : res.data;
       log(fn, ms, true, month);
-      await put({ pk, sk: 'V', ok: true, data, at: now, exp: now + ttlSeconds * 1000, ttl: Math.floor(now / 1000) + ttlSeconds + 3600 }).catch(() => {});
+      if (opts.cache !== false) await put({ pk, sk: 'V', ok: true, data, at: now, exp: now + ttlSeconds * 1000, ttl: Math.floor(now / 1000) + ttlSeconds + 3600 }).catch(() => {});
       return { ok: true, data, at: now, cached: false };
     }
     const error = String(res?.error ?? 'empty response').slice(0, 200);
     log(fn, ms, false, month, 'api');
     const p = pauseFor(res?.statusCode, error);
     if (p) await pause(now, p);
-    if (cacheableFailure(res?.statusCode)) {
+    if (opts.cache !== false && cacheableFailure(res?.statusCode)) {
       const s = Math.min(ttlSeconds, 600);
       await put({ pk, sk: 'V', ok: false, error, at: now, exp: now + s * 1000, ttl: Math.floor(now / 1000) + s + 3600 }).catch(() => {});
     }
