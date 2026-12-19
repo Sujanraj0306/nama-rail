@@ -412,3 +412,4 @@ ol.card{padding-left:36px;gap:8px}
 .mk-change::after{content:'';position:absolute;inset:0;margin:auto;width:8px;height:8px;border-radius:50%;background:var(--pt,var(--blue))}
 .mk-tag{position:absolute;left:calc(100% + 5px);top:50%;transform:translateY(-50%);white-space:nowrap;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.95);border:1px solid var(--line);box-shadow:0 1px 4px rgba(10,26,51,.18);font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Devanagari',sans-serif;font-size:11px;font-weight:700;line-height:1.5;color:var(--ink);pointer-events:none}
 .mk-change .mk-tag{border-color:color-mix(in srgb,var(--pt,var(--blue)) 45%,#fff);font-size:12px}
+.mk-pt.left .mk-tag{left:auto;right:calc(100% + 5px)}

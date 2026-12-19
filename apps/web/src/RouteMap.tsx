@@ -109,7 +109,8 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
     m.resize(); // the container is taller on laptops; without this the route is framed for the old size
     // frame the route once (and when it changes), not on every GPS fix: the passenger may have zoomed in
     const all = pins?.length ? pins.map((p) => [p.lon, p.lat] as [number, number]) : coords;
-    if (all.length && fitted.current !== frameSig) { fitted.current = frameSig; const b = all.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(all[0], all[0])); m.fitBounds(b, { padding: 36, maxZoom: 14, duration: 0 }); }
+    if (all.length && fitted.current !== frameSig) { fitted.current = frameSig; const b = all.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(all[0], all[0])); m.fitBounds(b, { padding: points ? { top: 56, bottom: 36, left: 36, right: 36 } : 36, maxZoom: 14, duration: 0 }); }
+    flipTags();
   }
   /** The train marker is made once and moved: each new place (a GPS fix, a poll, the clock) moves it at once. */
   function moveTrain() {
@@ -129,9 +130,16 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
   }
   /** The label sits in a top corner, or a bottom one when the train is in the top half (never over the train). */
   function placeLabel() {
+    flipTags();
     const m = map.current, l = labelEl.current;
     if (!m || !l || !pt) return;
     l.classList.toggle('low', m.project(pt).y < m.getContainer().clientHeight / 2);
+  }
+  /** A start/change/end label on the right half of the map goes on the marker's left, so it never runs off the edge. */
+  function flipTags() {
+    const m = map.current; if (!m || !ready.current) return;
+    const w = m.getContainer().clientWidth;
+    for (const mk of markers.current) { const d = mk.getElement().firstElementChild as HTMLElement | null; if (d?.classList.contains('mk-pt')) d.classList.toggle('left', m.project(mk.getLngLat()).x > w * 0.55); }
   }
   const drawRef = useRef(draw);
   drawRef.current = draw;
