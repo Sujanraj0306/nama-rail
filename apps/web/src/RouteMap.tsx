@@ -52,9 +52,12 @@ type Shown = { lat: number; lon: number; km?: number; legId?: string };
  * train in view like navigation until the passenger drags or zooms ("Re-centre" brings it back). Needs no tiles.
  * `junctions`: unlabelled change dots (older callers); `pins`: a map of pins only (hotels near the station).
  */
-export function RouteMap({ legs, now, progress, runningLegId, junctions = [], points, pins, estimated, train, height = 220, follow, lang = 'en' }: {
+export function RouteMap({ legs, now, progress, runningLegId, junctions = [], points, pins, estimated, train, height = 220, follow, lang = 'en', mode, onOpenMap, onOfflineTimes, labels }: {
   legs: LegView[]; now: number; progress?: number; runningLegId?: string; junctions?: { code: string; color: string }[];
   points?: MapPoint[]; pins?: Pin[]; estimated?: boolean; train?: TrainAt | null; height?: number; follow?: boolean; lang?: Lang;
+  /** trip screen: 'preview' (Overview: small, "Open map" on top) or 'full' (Map tab: Re-centre / All stops / Offline times under it) */
+  mode?: 'preview' | 'full'; onOpenMap?: () => void; onOfflineTimes?: () => void;
+  labels?: { openMap: string; recentre: string; allStops: string; offlineTimes: string };
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -253,14 +256,33 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
   useEffect(() => moveTrain(), [pt?.[0], pt?.[1], kind, label, train?.bearing]);
   // "Re-centre": back to the train at once
   useEffect(() => { if (following && pt) followTrain(pt); placeLabel(); }, [following]);
+  // the trip screen makes the map taller on the Map tab: redraw at the new size
+  useEffect(() => { map.current?.resize(); }, [height]);
+  /** "All stops": the whole route in view (stops following the train) */
+  function fitAll() {
+    const m = map.current; if (!m || !coords.length) return;
+    setFollowing(false);
+    const b = coords.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
+    m.fitBounds(b, { padding: { top: 56, bottom: 36, left: 36, right: 36 }, maxZoom: 14, duration: reducedMotion() ? 0 : 600 });
+  }
+  /** "Re-centre": follow the train again (no train yet: the whole route) */
+  function recentre() { if (!canFollow) { fitAll(); return; } if (following && pt) followTrain(pt); else setFollowing(true); }
 
   if (fallback && !pins?.length) return null;
   const mt = mapText(lang);
   return (
-    <div ref={box} className="map-box" data-follow={canFollow ? (following ? 'on' : 'off') : undefined}>
+    <div ref={box} className={`map-box ${mode ?? ''}`} data-follow={canFollow ? (following ? 'on' : 'off') : undefined}>
       <div ref={el} className="map" style={{ height }} />
       {label && <div ref={labelEl} className={`map-label ${kind}`} role="status" aria-live="polite"><span className="dot" />{label}</div>}
-      {canFollow && <button type="button" className={`map-follow ${following ? 'on' : ''}`} aria-pressed={following} onClick={() => setFollowing(!following)}><Icon name="navigation" size={15} />{following ? mt.stopFollow : mt.recentre}</button>}
+      {!mode && canFollow && <button type="button" className={`map-follow ${following ? 'on' : ''}`} aria-pressed={following} onClick={() => setFollowing(!following)}><Icon name="navigation" size={15} />{following ? mt.stopFollow : mt.recentre}</button>}
+      {mode === 'preview' && onOpenMap && <button type="button" className="map-open" onClick={onOpenMap}>{labels?.openMap}</button>}
+      {mode === 'full' && labels && (
+        <div className="map-ctrls">
+          <button type="button" className={`map-ctrl ${canFollow && following ? 'on' : ''}`} aria-pressed={canFollow ? following : undefined} onClick={recentre}><Icon name="navigation" size={16} />{labels.recentre}</button>
+          <button type="button" className="map-ctrl" onClick={fitAll}><Icon name="map" size={16} />{labels.allStops}</button>
+          {onOfflineTimes && <button type="button" className="map-ctrl" onClick={onOfflineTimes}><Icon name="wifiOff" size={16} />{labels.offlineTimes}</button>}
+        </div>
+      )}
     </div>
   );
 }
