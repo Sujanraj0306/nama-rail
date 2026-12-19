@@ -4,6 +4,7 @@ import { Alert, arrivalLine, scrub, statusLine } from '@nama/engine';
 import { del, incr, query } from './db';
 import { getUser } from './accounts';
 import { maskPhone } from './privacy';
+import { twilioTripAlert } from './twilio';
 
 import { get, put } from './db';
 let keys: { publicKey: string; privateKey: string } | null = null;
@@ -61,6 +62,7 @@ export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'e
   }
   // a WhatsApp failure must not stop the caller saving the trip (the push would go again next minute)
   results.push(...(await whatsappAlert(token, alert, text, title, body ?? '', link).catch((e) => { console.error('wa alert', (e as Error)?.message); return [] as string[]; })));
+  results.push(...(await twilioAlert(token, text, title, link)));
   return results;
 }
 
@@ -78,6 +80,14 @@ export async function pushSubs(token: string): Promise<{ pk: string; sk: string;
 
 /** Row key for one push subscription: the end of its endpoint, so the same browser subscribing again replaces its row. */
 export const pushKey = (endpoint: string) => `PUSH#${Buffer.from(endpoint).toString('base64url').slice(-40)}`;
+
+/** The trip's "WhatsApp updates" through Twilio (twilio.ts: per trip, trial number, cap, 24 h window). Never throws. */
+async function twilioAlert(token: string, text: string, title: string, link: string): Promise<string[]> {
+  try {
+    const demo = !!(await get<{ demo?: unknown }>(`TRIP#${token}`, 'META'))?.demo;
+    return await twilioTripAlert(token, { text, title, link, demo });
+  } catch (e) { console.error('twilio alert', (e as Error)?.message); return []; }
+}
 
 // ---- WhatsApp alerts (whatsapp unit) ----
 const H = 3_600_000, M = 60_000;
@@ -171,6 +181,7 @@ export async function notifyWeather(token: string, c: WeatherChange, lang: 'en' 
   const id = `weather|${c.from}>${c.level}#${c.seq}`;
   results.push(...(await whatsappSend(token, { sk: 'WEATHER', id, same: (prev) => prev?.id === id }, `${title}: ${body}\n${link}`, title, body, link)
     .catch((e) => { console.error('wa weather', (e as Error)?.message); return [] as string[]; })));
+  results.push(...(await twilioAlert(token, `${title}: ${body}\n${link}`, title, link)));
   return results;
 }
 
@@ -183,5 +194,7 @@ export async function notifyFact(token: string, legId: string, m: { title: strin
     try { await webpush.sendNotification(s.sub, JSON.stringify({ title: m.title, body: m.body, url: `/t/${token}?fact=${encodeURIComponent(legId)}`, level: 'red' }), { TTL: 3600, urgency: 'high' }); results.push('push'); }
     catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
   }
+  const link = `${await getAppUrl()}/t/${token}`;
+  results.push(...(await twilioAlert(token, `${m.title}: ${m.body}\n${link}`, m.title, link)));
   return results;
 }

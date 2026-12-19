@@ -1,5 +1,16 @@
 /** WhatsApp Cloud API (Meta). Free-form replies only inside the 24-hour window the passenger opens; templates outside it. */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { maskPhone } from './privacy';
+import { twilioMenu, twilioWa } from './twilio';
+
+/**
+ * Replies to a Twilio webhook go back through Twilio (twilio.ts): the bot (bot.ts) calls the same sendText / sendButtons
+ * / sendList, and inside viaTwilio() they become plain text with numbered menus (Twilio has no interactive buttons).
+ */
+const via = new AsyncLocalStorage<'twilio'>();
+export const viaTwilio = <T>(fn: () => Promise<T>): Promise<T> => via.run('twilio', fn);
+export const viaTwilioNow = () => via.getStore() === 'twilio';
+const twilio = viaTwilioNow;
 const TOKEN = process.env.WA_TOKEN ?? '', PHONE_ID = process.env.WA_PHONE_ID ?? '';
 const GRAPH = process.env.WA_API_BASE ?? 'https://graph.facebook.com/v25.0';
 
@@ -19,12 +30,14 @@ export interface Button { id: string; title: string }
 export interface Row { id: string; title: string; description?: string }
 
 /** Reply buttons: at most 3, titles up to 20 characters, body up to 1024. */
-export const sendButtons = (to: string, body: string, buttons: Button[]) =>
-  post({ to, type: 'interactive', interactive: { type: 'button', body: { text: cut(body, 1024) }, action: { buttons: buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: cut(b.id, 256), title: cut(b.title, 20) } })) } } });
+export const sendButtons = (to: string, body: string, buttons: Button[]) => twilio()
+  ? twilioMenu(to, body, buttons.slice(0, 3).map((b) => ({ id: b.id, title: b.title })))
+  : post({ to, type: 'interactive', interactive: { type: 'button', body: { text: cut(body, 1024) }, action: { buttons: buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: cut(b.id, 256), title: cut(b.title, 20) } })) } } });
 
 /** List message: one section of at most 10 rows (title up to 24, description up to 72), a button up to 20. */
-export const sendList = (to: string, body: string, buttonText: string, rows: Row[], sectionTitle = 'Choose one') =>
-  post({
+export const sendList = (to: string, body: string, buttonText: string, rows: Row[], sectionTitle = 'Choose one') => twilio()
+  ? twilioMenu(to, body, rows.slice(0, 10).map((r) => ({ id: r.id, title: r.description ? `${r.title} (${r.description})` : r.title, list: true })))
+  : post({
     to, type: 'interactive', interactive: {
       type: 'list', body: { text: cut(body, 1024) },
       action: { button: cut(buttonText, 20), sections: [{ title: cut(sectionTitle, 24), rows: rows.slice(0, 10).map((r) => ({ id: cut(r.id, 200), title: cut(r.title, 24), ...(r.description ? { description: cut(r.description, 72) } : {}) })) }] },
@@ -35,7 +48,7 @@ export const sendList = (to: string, body: string, buttonText: string, rows: Row
 export const sendText = (to: string, text: string, buttons: string[] = []) =>
   buttons.length
     ? sendButtons(to, text, buttons.map((title, i) => ({ id: `b${i}`, title })))
-    : post({ to, type: 'text', text: { body: cut(text, 4096), preview_url: true } });
+    : twilio() ? twilioWa(to, text) : post({ to, type: 'text', text: { body: cut(text, 4096), preview_url: true } });
 
 /**
  * Approved template. Parameters may not hold new lines, tabs or more than 4 spaces in a row (Meta rejects them).

@@ -24,7 +24,7 @@ import { maskPhone, normalisePhone } from './privacy';
 import { station, TripLeg, within } from './rail';
 import { buildRecovery, hotelsCached, queueHotels } from './recovery';
 import { createTrip, evaluate, familyToken, load, TripMeta, tripNow, trackingStarted, UserError, view } from './trips';
-import { Incoming, sendButtons, sendList, sendText } from './whatsapp';
+import { Incoming, sendButtons, sendList, sendText, viaTwilioNow } from './whatsapp';
 
 const M = 60_000, H = 3_600_000, IST = 5.5 * H;
 const CONV_MS = 30 * M;
@@ -45,7 +45,8 @@ const HELP = 'Ask me about your trip, for example:\n• How late is my train?\n�
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 24);
 /** Sign-in and account writes trust the number only when Meta's signature is checked (WA_APP_SECRET), or locally. */
-const trusted = () => !!process.env.WA_APP_SECRET || !!process.env.LOCAL_DB;
+/** The sender is proven: Meta's signed webhook, a Twilio-signed one (viaTwilio), or a local run. */
+const trusted = () => !!process.env.WA_APP_SECRET || !!process.env.LOCAL_DB || viaTwilioNow();
 const titleCase = (s: string) => s.toLowerCase().replace(/(^|[\s(\-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
 const nm = (code: string, fallback?: string) => { const n = station(code)?.name ?? fallback; return n ? titleCase(n) : code; };
 const EMOJI: Record<Level, string> = { green: '🟢', amber: '🟡', orange: '🟠', red: '🔴' };
@@ -453,7 +454,8 @@ export async function handleIncoming(m: Incoming): Promise<void> {
     const c: Ctx = { m, d, phone, user: user ? await upsertUser(phone, { waLastInbound: now }) : undefined, link, trips: [], appUrl: await getAppUrl(), now };
     if (link) { link.waLastInbound = now; await put(link as any); }
 
-    if (await handleLoginMessage(m.from, m.text)) return; // "LOGIN 482913": phone sign-in (auth.ts)
+    // sign-in stays email: no WhatsApp login through Twilio
+    if (!viaTwilioNow() && (await handleLoginMessage(m.from, m.text))) return; // "LOGIN 482913": phone sign-in (auth.ts)
     const text = String(m.text ?? '').trim();
     if (STOP.test(text) && !m.listId) return void (await optOut(c));
     c.trips = await tripsFor(phone, link);

@@ -173,9 +173,12 @@ async function cachedView(path: string, key: string): Promise<{ view: TripView; 
 }
 
 /** GET /config. waEnabled: show WhatsApp (sign-in, Save contact, Say hi); off until Meta verifies the business. */
-export interface AppConfig { vapidPublic: string; whatsapp: string; waEnabled?: boolean }
+export interface AppConfig { vapidPublic: string; whatsapp: string; waEnabled?: boolean; waProvider?: 'twilio' | 'meta' | 'off'; twilioWa?: { number: string; join: string } }
 export const api = {
   config: () => req<AppConfig>('GET', '/config'),
+  /** the trip's "WhatsApp updates" switch (signed in; only the trial number may turn it on) */
+  tripWhatsapp: (token: string) => req<{ on: boolean; allowed: boolean }>('GET', `/me/trips/${encodeURIComponent(token)}/whatsapp`),
+  setTripWhatsapp: (token: string, on: boolean) => req<{ on: boolean; allowed: boolean }>('POST', `/me/trips/${encodeURIComponent(token)}/whatsapp`, { on }),
   /** this phone's push subscription: every trip made here sends its alerts to it, signed in or not */
   devicePush: (device: string, subscription: PushSubscriptionJSON) => req('POST', `/devices/${encodeURIComponent(device)}/push`, { subscription }),
   /** route: the trains are one searched route, kept as one trip */

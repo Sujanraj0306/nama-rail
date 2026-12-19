@@ -9,6 +9,7 @@
 import { planArrivals, prettyStation } from '@nama/engine';
 import { incr } from './db';
 import { maskPhone } from './privacy';
+import { twilioPost } from './twilio';
 import { station } from './rail';
 import { load, type TripMeta } from './trips';
 
@@ -36,14 +37,10 @@ export function twilioFromEnv(): TwilioClient | null {
   if (!sid || !token || !from) return null;
   return {
     async call(to, twiml) {
-      const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Calls.json`, {
-        method: 'POST',
-        headers: { authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'), 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: to, From: from, Twiml: twiml }).toString(),
-        signal: AbortSignal.timeout(8000),
-      });
-      const j: any = await r.json().catch(() => ({}));
-      if (!r.ok) throw new TwilioError(String(j?.message ?? `Twilio ${r.status}`).slice(0, 200), Number(j?.code) || undefined, r.status);
+      // the REST call is shared with Twilio WhatsApp (twilio.ts)
+      const r = await twilioPost('Calls', { To: to, From: from, Twiml: twiml });
+      const j: any = r?.json ?? {};
+      if (!r?.ok) throw new TwilioError(String(j?.message ?? `Twilio ${r?.status ?? 0}`).slice(0, 200), Number(j?.code) || undefined, r?.status);
       return { sid: String(j.sid ?? '') };
     },
   };

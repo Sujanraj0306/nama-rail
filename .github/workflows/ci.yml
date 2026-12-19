@@ -65,6 +65,7 @@ jobs:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           WA_TOKEN: ${{ secrets.WA_TOKEN }}
           WA_APP_SECRET: ${{ secrets.WA_APP_SECRET }}
+          WA_TRIAL_NUMBER: ${{ secrets.WA_TRIAL_NUMBER }}
           GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
           SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
@@ -81,6 +82,10 @@ jobs:
           # missing WhatsApp secrets do not fail the deploy, but they are said out loud
           [ -z "$WA_TOKEN" ] && echo '::warning::WA_TOKEN not set: no WhatsApp replies or alerts' && echo '- WA_TOKEN not set: no WhatsApp replies or alerts' >> $GITHUB_STEP_SUMMARY
           [ -z "$WA_APP_SECRET" ] && echo '::warning::WA_APP_SECRET not set: the WhatsApp webhook stays shut (no WhatsApp sign-in, no chat)' && echo '- WA_APP_SECRET not set: the WhatsApp webhook stays shut' >> $GITHUB_STEP_SUMMARY
+          # Twilio WhatsApp updates (limited testing): the tester's number is a secret; provider and template are variables
+          [ -n "$WA_TRIAL_NUMBER" ] && P+=("WaTrialNumber=$WA_TRIAL_NUMBER")
+          [ -n "${{ vars.WA_PROVIDER }}" ] && P+=("WaProvider=${{ vars.WA_PROVIDER }}")
+          [ -n "${{ vars.TWILIO_WA_CONTENT_SID }}" ] && P+=("TwilioWaContentSid=${{ vars.TWILIO_WA_CONTENT_SID }}")
           # approved WhatsApp templates are not secrets: repository variables
           [ -n "${{ vars.WA_TEMPLATE }}" ] && P+=("WaTemplate=${{ vars.WA_TEMPLATE }}")
           [ -n "${{ vars.WA_OTP_TEMPLATE }}" ] && P+=("WaOtpTemplate=${{ vars.WA_OTP_TEMPLATE }}")
