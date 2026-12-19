@@ -35,6 +35,15 @@ Parameters:
   # Only the hotels function holds it. Empty: no web results.
   SearchApiKey: { Type: String, NoEcho: true, Default: '' }
   SearchProvider: { Type: String, Default: tavily, AllowedValues: [tavily, serper] }
+  # Twilio (callreminder.ts, "Call me before my station"): voice calls from TwilioFrom. Empty: no calls. A trial account
+  # reaches only numbers verified in Twilio. WaFrom/WaJoin are kept for Twilio WhatsApp (not used by the calls).
+  TwilioAccountSid: { Type: String, NoEcho: true, Default: '' }
+  TwilioAuthToken: { Type: String, NoEcho: true, Default: '' }
+  TwilioFrom: { Type: String, NoEcho: true, Default: '' }
+  TwilioWaFrom: { Type: String, NoEcho: true, Default: '' }
+  TwilioWaJoin: { Type: String, NoEcho: true, Default: '' }
+  # Reminder calls a day for everyone (IST days); each account also has 3 a day.
+  TwilioDailyCap: { Type: Number, Default: 60, MinValue: 1 }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
   RailkitMonthlyLimit: { Type: Number, Default: 20000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
@@ -109,6 +118,13 @@ Resources:
           # behind CloudFront the caller's address comes from CloudFront-Viewer-Address (per-address limits, limits.ts)
           BEHIND_CDN: !If [HasCdn, '1', '']
           GOOGLE_MAPS_KEY: !Ref GoogleMapsKey
+          # "Call me before my station": the test call (ApiFn) and the reminder calls (TickFn)
+          TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+          TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
+          TWILIO_FROM: !Ref TwilioFrom
+          TWILIO_WA_FROM: !Ref TwilioWaFrom
+          TWILIO_WA_JOIN: !Ref TwilioWaJoin
+          TWILIO_DAILY_CAP: !Ref TwilioDailyCap
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         # Claude Haiku 4.5 only (llm.ts), through a cross-region inference profile or directly
@@ -152,6 +168,12 @@ Resources:
           WA_TOKEN: !Ref WaToken
           # The tick never calls Places (no key here); it only needs to know whether to queue Google place-ID prefetches.
           GOOGLE_PLACES_ON: !If [HasGoogleMaps, '1', '0']
+          TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+          TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
+          TWILIO_FROM: !Ref TwilioFrom
+          TWILIO_WA_FROM: !Ref TwilioWaFrom
+          TWILIO_WA_JOIN: !Ref TwilioWaJoin
+          TWILIO_DAILY_CAP: !Ref TwilioDailyCap
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
       Events:
