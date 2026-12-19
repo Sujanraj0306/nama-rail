@@ -278,6 +278,33 @@ and from main (Group 0) `position?: { trainNo, legId, lat, lon, stnCode, …, at
   real GPS; `&blockNetwork=1` makes trip polls fail as offline. Online, the marker stays the server's (live or estimate).
   Replayed fixes are never shared (`/position`). E2E: `e2e/offline_steps.py`.
 
+## Trip screen layout and reliability (g3-trip, 19 Dec)
+- View: `legs[].reliability?: { runs, onTimePct, avgDelayMin, at, last: number[] }` (new, optional; never on the demo): the
+  arrival delay at `at` (the passenger's get-down station, else the train's destination) over the train's last up-to-10
+  completed runs, RailKit `getTrainHistory(trainNo, 'DD-MM-YYYY')` through `railkit.ts call()`. On time = arrival
+  <= 15 min late; early counts as 0; `last` = delays newest first. Absent under 3 runs (never a percentage from 1-2 runs).
+  `rail.ts trainRuns()`: dates = the run-start days (running days from the cached `getTrainInfo`, else days in a row, up to
+  30 days back) whose arrival there is 3 h past; one call per date; a completed run cached 30 days, a run under way 6 h,
+  "no run that date" (any definite failure, or no stations) 12 h (`call()` options `ttlFor`, `failTtl`). Fetched ONLY in the
+  tick (`trips.ts fillReliability`, next to `fillHistory`): once per leg (`reliabilityAt`), retried after 12 h only when a
+  date failed for a passing reason (budget, timeout, no key); otherwise `reliabilityDone` (so at most ~10 calls per leg).
+- `GET /trains/:no/record` adds `avgDelayMin` (backward compatible). DEMO1's sample record: 20 runs, 4 on time, 96 min.
+- Demo observations carry `lastStn` (the last stop the sample train reached), so the demo shows "Last station".
+- Web (Live.tsx, TripCards.tsx, trip.ts, i18n-trip.ts): under the map one card per train, in order: train number and name,
+  departure and arrival (time, station, day; "expected <time>" when late), status pill (`On time` / `Late by 25 min` /
+  `Cancelled` / `No live reading yet`; offline the phone's estimate for the train it is on, labelled), last station
+  (`lastStn` with the time checked; offline the GPS estimate), platforms (`Platform 4`, `Platform 4 (timetable)` when not
+  live; nothing when absent), reliability (`On time 80%` + bar + `average delay 12 min, last 10 runs`; else
+  `Average delay 11 min over 88 runs (3 months)` from `history`; else the `/record` endpoint, `Sample` on the demo).
+  Between two cards ONE coloured change line (`.change-line[data-level]`: station, time to change, level); Group 4's
+  TransferCard follows it for a change by road. The old timeline chip is gone. The top status card (RiskLines) stays.
+- A Missed change (red, not an impossible one): "Claim refund (TDR)" on the top status card and on that train's card,
+  not in the family view; it opens `/t/<token>/recovery?i=<n>&tab=refund` (Recovery reads `?tab=on|back|stay|refund`).
+- Map: every station a small translucent dot (circle layer; the map box carries `data-stations`), labelled markers
+  `.mk-start` / `.mk-end` (both also `.mk-stop`) and `.mk-change` (bigger ring in the change's level colour, both stations
+  of a change by road, `data-code`); a label on the right half of the map sits left of its marker. Group 1's `.mk-train`
+  and its label are unchanged. No tiles: plain background, all of these still draw.
+
 ## Web: home order and countdowns (no API change)
 - Home order: "Add your tickets (PNR)" box first, "Search trains" below it, then the demo button and My trips. Laptops
   (960 px and wider): tickets and search in the left column, demo and My trips in the right one.
@@ -339,4 +366,4 @@ Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports
 
 ## Ports for local server + e2e per unit
 realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121,
-g4-transfer 3134, g5-weather 3135.
+g4-transfer 3134, g5-weather 3135, g3-trip 3161.

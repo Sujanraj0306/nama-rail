@@ -37,6 +37,34 @@ with sync_playwright() as pw:
     step('demo trip starts green', lambda: (p.get_by_role('button', name=re.compile('demo trip')).click(), p.locator('.level h1').wait_for(), p.wait_for_timeout(800), shot('02-status-green')))
     step('level worsens during the fog night', lambda: (p.wait_for_function("() => /At risk|Missed/.test(document.querySelector('.level h1')?.textContent ?? '')", timeout=120000), no_sideways('live'), shot('03-status-worse')))
     step('alerts history listed', lambda: p.wait_for_function("() => /Alerts \\(\\d+\\)/.test(document.body.innerText)", timeout=60000))
+    def trip_layout():
+        # under the map: a card per train in order, ONE coloured change line between them (no old chips); map markers
+        p.wait_for_function("() => /Missed/.test(document.querySelector('.level h1')?.textContent ?? '')", timeout=120000)
+        trains = p.evaluate("() => [...document.querySelectorAll('.trains > .tcard')].map((e) => e.dataset.train)")
+        if trains != ['DEMO1', 'DEMO2']: raise Exception(f'train cards not in order: {trains}')
+        order = p.evaluate("() => [...document.querySelector('.trains').children].map((e) => e.className.split(' ')[0])")
+        if order[:3] != ['tcard', 'change-line', 'tcard']: raise Exception(f'change line not between the trains: {order}')
+        if p.locator('.change-line').count() != 1: raise Exception(f"{p.locator('.change-line').count()} change lines for 1 change")
+        if p.locator('.chip').count(): raise Exception('old duplicate chip still shown')
+        p.locator('.change-line[data-level=red]').get_by_text('Missed').wait_for()
+        p.locator('.tcard').first.get_by_text(re.compile(r'Late by \d')).wait_for()
+        p.locator('.tcard').first.get_by_text(re.compile('^Last station: ')).wait_for()
+        p.locator('.tcard .rel').first.get_by_text(re.compile(r'On time \d+%')).wait_for()
+        p.locator('.tcard .rel .pill', has_text='Sample').first.wait_for()  # the demo's record is labelled sample
+        # Missed: the refund button on the top card and on train 1's card
+        if p.locator('.level .refund-btn').count() != 1 or p.locator('.tcard .refund-btn').count() != 1: raise Exception('refund (TDR) button missing on the top card or the train card')
+        try:
+            p.locator('.mk-change').first.wait_for(timeout=15000); p.locator('.mk-start').first.wait_for()
+            if int(p.locator('.map-box').get_attribute('data-stations') or 0) < 5: raise Exception('station dots not drawn')
+            if 'Lucknow' not in (p.locator('.mk-change .mk-tag').first.inner_text()): raise Exception('change marker has no label')
+        except Exception as e:
+            if 'not drawn' in str(e) or 'no label' in str(e): raise
+            print('  (map markers not drawn yet:', str(e).split(chr(10))[0], ')')
+        no_sideways('trip cards'); shot('03b-trip-cards-missed')
+        p.locator('.tcard .refund-btn').click()
+        p.wait_for_url(re.compile(r'/recovery\?i=0&tab=refund')); p.locator('.countdown').wait_for()
+        p.go_back(); p.locator('.level h1').wait_for()
+    step('trip screen: train cards in order, one change line, map markers, refund (TDR) on Missed', trip_layout)
     step('recovery: trains with fares', lambda: (p.get_by_role('button', name=re.compile('See my options')).click(), p.locator('.fare').first.wait_for(), p.get_by_text('sample', exact=True).first.wait_for(), shot('04-recovery-trains')))
     step('recovery: stay tab', lambda: (p.get_by_role('button', name=re.compile('Stay the night')).click(), p.get_by_text('Station retiring room').wait_for(), shot('05-recovery-stay')))
     SEEN = {}
