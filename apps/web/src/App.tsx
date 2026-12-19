@@ -10,6 +10,7 @@ import { Recovery } from './Recovery';
 import { Login } from './Login';
 import { AccountMenu } from './Menu';
 import { Onboarding } from './Onboarding';
+import { MoveTrips } from './MoveTrips';
 import { Privacy } from './Privacy';
 import { acct } from './i18n-account';
 
@@ -44,6 +45,7 @@ export default function App() {
       {m && m[1] === 't' && m[3] && <Recovery key={m[2]} token={m[2]} t={t} lang={lang} />}
       {m && m[1] === 'f' && <Live key={m[2]} token={m[2]} t={t} lang={lang} family />}
       <Onboarding lang={lang} />
+      <MoveTrips lang={lang} />
       {page !== '/privacy' && <footer className="foot"><a {...linkTo('/privacy')}>{acct(lang).privacy}</a><span>{acct(lang).footer}</span></footer>}
     </div>
   );

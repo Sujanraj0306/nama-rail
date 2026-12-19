@@ -25,3 +25,12 @@ export function makeBridge(s: S) {
 }
 
 export const { isSignedIn, accountTrips, onAccountChange } = makeBridge(session);
+
+/**
+ * Trips to offer to move into the account after sign-in: this phone's own trips (not the demo, not copied in from an
+ * account) that the account does not have yet. Nothing moves without the user's Move (MoveTrips.tsx).
+ */
+export function tripsToMove(local: { token: string; demo?: boolean; fromAccount?: boolean }[], inAccount: Iterable<string>): string[] {
+  const have = new Set(inAccount);
+  return local.filter((x) => !x.fromAccount && !x.demo && !have.has(x.token)).map((x) => x.token);
+}
