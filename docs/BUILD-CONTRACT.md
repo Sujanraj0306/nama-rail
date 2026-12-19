@@ -172,7 +172,14 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `12 मि में रवाना`; under 1 min `Departs now` / `अभी रवाना`. Running and done stay `On the way` / `Trip finished`.
   The old `Starts in …` wording is gone.
 - My trips: trips sorted by first departure (tickets for different dates are separate trips, one row and one countdown each);
-  in a trip of 2+ trains every train that has not left shows its own countdown (`legCountdowns`). Redrawn every 15 s.
+  in a trip of 2+ trains every train that has not left shows its own countdown (`legCountdowns`). Redrawn every 15 s, on
+  My trips and on the trip page (between data refreshes too).
+- Countdowns count to expected times, from fields the view already has (no API change): train 2 onwards to the engine's
+  `connections[i-1].expectedDep` (timetable plus that train's reported delay, or when it actually left), else
+  `schedDep + max(0, delayMin)`; the trip's first departure is train 1's `schedDep + max(0, delayMin)` (`expectedDeps`,
+  `tripTimes`). The last arrival is `schedArr + delayMin` of the last train, so a late trip stays `On the way` and stays
+  out of "Past trips"; an unknown `schedArr` (0) means no countdown. A leg with `cancelled: true` shows `Cancelled` / `रद्द`
+  instead of a countdown.
 
 ## Stations, cities and change times (all India)
 - Codes are current codes (PNRs and RailKit use them). Old codes are aliases everywhere (search, trains, PNRs, 2016 timetable):
