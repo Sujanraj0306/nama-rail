@@ -152,6 +152,18 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - Auth header: `Authorization: Bearer <idToken>`. Local mode (no COGNITO_POOL_ID) signs its own HMAC tokens with the same API.
 - WhatsApp webhook `POST /whatsapp`: a message `LOGIN <6 digits>` completes a pending login for that WhatsApp number.
 
+## Web: home order and countdowns (no API change)
+- Home order: "Add your tickets (PNR)" box first, "Search trains" below it, then the demo button and My trips. Laptops
+  (960 px and wider): tickets and search in the left column, demo and My trips in the right one.
+- `countdown(firstDep, lastArr, now, lang)` in apps/web/src/flow.ts keeps its shape `{ phase: 'before' | 'running' | 'done', text }`;
+  before the first train leaves, `text` is `timeToGo(firstDep - now, lang)`. Units are whole and rounded down:
+  14 days or more `In 2 weeks 3 days` (`In 2 weeks`; `1 day` singular) / `2 हफ़्ते 3 दिन में`; 1 to 13 days `In 3 days`,
+  `In 1 day` / `3 दिन में`; 1 h to under 24 h `In 5 h 20 min` (`In 5 h`) / `5 घं 20 मि में`; under 1 h `Departs in 12 min` /
+  `12 मि में रवाना`; under 1 min `Departs now` / `अभी रवाना`. Running and done stay `On the way` / `Trip finished`.
+  The old `Starts in …` wording is gone.
+- My trips: trips sorted by first departure (tickets for different dates are separate trips, one row and one countdown each);
+  in a trip of 2+ trains every train that has not left shows its own countdown (`legCountdowns`). Redrawn every 15 s.
+
 ## Stations, cities and change times (all India)
 - Codes are current codes (PNRs and RailKit use them). Old codes are aliases everywhere (search, trains, PNRs, 2016 timetable):
   CSTM→CSMT, BCT→MMCT, ALD→PRYJ, ALY→PRRB, MGS→DDU, HBJ→RKMP, JHS→VGLB, FD→AYC, KCVL→TVCN, MUV→BSBS. Data:
