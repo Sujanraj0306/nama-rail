@@ -10,12 +10,13 @@ export type Item = Record<string, any> & { pk: string; sk: string };
 const mem = process.env.LOCAL_DB ? new Map<string, Item>() : null;
 const clone = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 export async function put(item: Item) { if (mem) { mem.set(item.pk + '\u0000' + item.sk, clone(item)); return; } await ddb.send(new PutCommand({ TableName: TABLE, Item: item })); }
-export async function get<T = Item>(pk: string, sk: string): Promise<T | undefined> {
+/** consistent: a strongly consistent read (sees a write that just finished, e.g. the other half of a double tap) */
+export async function get<T = Item>(pk: string, sk: string, consistent = false): Promise<T | undefined> {
   if (mem) return clone(mem.get(pk + '\u0000' + sk)) as T | undefined;
-  return (await ddb.send(new GetCommand({ TableName: TABLE, Key: { pk, sk } }))).Item as T | undefined;
+  return (await ddb.send(new GetCommand({ TableName: TABLE, Key: { pk, sk }, ...(consistent ? { ConsistentRead: true } : {}) }))).Item as T | undefined;
 }
 export async function del(pk: string, sk: string) { if (mem) { mem.delete(pk + '\u0000' + sk); return; } await ddb.send(new DeleteCommand({ TableName: TABLE, Key: { pk, sk } })); }
-export async function query<T = Item>(pk: string, prefix?: string, opts: { limit?: number; desc?: boolean; since?: string } = {}): Promise<T[]> {
+export async function query<T = Item>(pk: string, prefix?: string, opts: { limit?: number; desc?: boolean; since?: string; consistent?: boolean } = {}): Promise<T[]> {
   if (mem) {
     let rows = [...mem.values()].filter((i) => i.pk === pk && (opts.since ? i.sk >= opts.since : !prefix || i.sk.startsWith(prefix))).sort((a, b) => (a.sk < b.sk ? -1 : 1));
     if (opts.desc) rows.reverse();
@@ -27,7 +28,7 @@ export async function query<T = Item>(pk: string, prefix?: string, opts: { limit
   let cond = '#pk = :pk';
   if (opts.since) { names['#sk'] = 'sk'; vals[':s'] = opts.since; cond += ' AND #sk >= :s'; }
   else if (prefix) { names['#sk'] = 'sk'; vals[':p'] = prefix; cond += ' AND begins_with(#sk, :p)'; }
-  const r = await ddb.send(new QueryCommand({ TableName: TABLE, KeyConditionExpression: cond, ExpressionAttributeNames: names, ExpressionAttributeValues: vals, Limit: opts.limit, ScanIndexForward: !opts.desc }));
+  const r = await ddb.send(new QueryCommand({ TableName: TABLE, KeyConditionExpression: cond, ExpressionAttributeNames: names, ExpressionAttributeValues: vals, Limit: opts.limit, ScanIndexForward: !opts.desc, ...(opts.consistent ? { ConsistentRead: true } : {}) }));
   return (r.Items ?? []) as T[];
 }
 /**

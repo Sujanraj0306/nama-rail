@@ -11,7 +11,7 @@ vi.mock('./whatsapp', async (orig) => ({
   sendText: async () => true, sendButtons: async () => true, sendTemplate: async () => true,
 }));
 vi.mock('./rail', async (orig) => ({ ...(await orig<typeof import('./rail')>()), schedule: vi.fn(), pnrStatus: vi.fn(), liveFeed: vi.fn() }));
-vi.mock('./llm', async (orig) => ({ ...(await orig<any>()), pnrsFromImage: vi.fn(async () => ['1111111111']) }));
+vi.mock('./llm', async (orig) => ({ ...(await orig<any>()), pnrsFromImage: vi.fn(async () => ['1111111111']), ticketsFromDocument: vi.fn(async () => ({ pnrs: ['1111111111'], tickets: [] })) }));
 globalThis.fetch = (async () => { throw new Error('offline in tests'); }) as any;
 import { store } from './testing/memdb';
 
@@ -168,13 +168,53 @@ describe('no duplicate trips', () => {
   it('add the next train: a train the trip already has is not added again (PNR and merge)', async () => {
     const tok = (await call('POST', '/trips', { trains: TWO, route: true }, dev(DEV))).body.token;
     const r = await call('POST', `/trips/${tok}/legs`, { pnrs: ['1111111111'] }, dev(DEV)); // 12554 NDLS-LJN on D
-    expect(r.body.warnings).toContain('This train is already in this trip.');
+    expect(r.body.warnings).toContain('This train is already in this trip. Its ticket was added.'); // the PNR goes onto that train
     expect((await load(tok))!.legs).toHaveLength(2);
+    expect((await load(tok))!.legs[0].pnr).toBe('1111111111');
+    const again = await call('POST', `/trips/${tok}/legs`, { pnrs: ['1111111111'] }, dev(DEV));
+    expect(again.body.warnings).toContain('This train is already in this trip.');
     // by number: a one-train trip of the same train (made earlier, e.g. on another phone) merged in: kept once
     const one = (await call('POST', '/trips', { trains: ONE }, dev(DEV2))).body.token;
     const m = await call('POST', '/trips/merge', { tokens: [tok, one] }, dev(DEV));
     expect(m.status).toBe(200);
     expect((await load(tok))!.legs.map((l) => l.trainNo)).toEqual(['12554', '15211']);
     expect(await load(one)).toBeUndefined();
+  });
+
+  it("someone else's trip linked to the account (opened from a link, moved in) is never a duplicate", async () => {
+    const theirs = (await call('POST', '/trips', { trains: ONE }, dev(DEV))).body.token;
+    const me = await signIn('9123456789');
+    expect((await call('POST', '/me/claim', { tokens: [theirs] }, me)).body.claimed).toBe(1);
+    const mine = await call('POST', '/trips', { trains: ONE }, { ...me, ...dev(DEV2) });
+    expect(mine.status).toBe(201);
+    expect(mine.body.token).not.toBe(theirs);
+    expect((await load(mine.body.token))!.owner).toBe('+919123456789');
+  });
+
+  it('a PNR for a train already tracked by number goes onto that trip (refund tab), no second trip', async () => {
+    const a = (await call('POST', '/trips', { trains: ONE }, dev(DEV))).body.token;
+    const b = await call('POST', '/trips', { pnrs: ['1111111111'] }, dev(DEV));
+    expect(b.body).toMatchObject({ token: a, duplicate: true });
+    expect((await load(a))!.legs[0].pnr).toBe('1111111111');
+    expect(count()).toBe(1);
+  });
+
+  it('a PNR not checked yet, sent with the train (Train no. after a failed lookup), is kept on the existing trip', async () => {
+    const a = (await call('POST', '/trips', { trains: ONE }, dev(DEV))).body.token;
+    const b = await call('POST', '/trips', { trains: [{ ...ONE[0], pnr: '2222222222' }] }, dev(DEV));
+    expect(b.body).toMatchObject({ token: a, duplicate: true });
+    expect((await load(a))!.legs[0].pendingPnr).toBe('2222222222');
+  });
+
+  it('a trip whose journey is over does not count: the same trains make a new trip', async () => {
+    const a = (await call('POST', '/trips', { trains: ONE }, dev(DEV))).body.token;
+    const t = (await load(a))!;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Math.max(...t.legs.map((l) => l.schedArr)) + 7 * 3_600_000);
+      const b = await call('POST', '/trips', { trains: ONE }, dev(DEV));
+      expect(b.body.duplicate).toBeUndefined();
+      expect(b.body.token).not.toBe(a);
+    } finally { vi.useRealTimers(); }
   });
 });

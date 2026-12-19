@@ -191,18 +191,58 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   the trains stay one trip in the given order, with warnings, never split. A body that is not JSON, or `pnrs`/`text` of the
   wrong type → 400. `{ demo: true }`: 20 per client address an hour; a demo opens at trip minute 120 (`DEMO_START_MIN`).
   Recovery takes `?lang=en|hi` for the plan B text.
+  PNR fallback (pnr-fallback, 19 Dec): a failed PNR lookup never dead-ends. rail.ts `pnrLookup` tells apart `ok`,
+  `not-found` (RailKit answered "Flushed Pnr Or Pnr Not Yet Generated", "PNR not found", "invalid PNR") and `unavailable`
+  (no key, budget or quota pause, timeout, transient "Unable to Process the request", or an answer parsePnr cannot read:
+  logged as `pnr ••••29 parse failed ...` with field names only); `pnrStatus(pnr, { timeoutMs, onFail })` stays
+  backward compatible (null on any failure; `onFail` hears why). Logs carry masked PNRs only (`pnr ••••29 <why> <reason> "<error>"`).
+  When the lookup fails and the pasted text (`text`) or the picture/PDF (`image`) also has the train number, date and
+  both stations (engine `parseTickets`: IRCTC booking SMS and e-ticket text, regex only; then llm.ts `ticketsFromText`
+  when the AI helper is on), the leg is built like `trains[]` (current timetable, else the 2016 timetable moved to the
+  ticket's departure time, else the ticket's own departure/arrival) with `pendingPnr` and `fromTicket: true`. Otherwise:
+  `502 { code: 'pnr-pending', params: { pnr: '••••29' }, error: "We couldn't check this PNR yet (new bookings can take a
+  while to appear). Add the train by number instead." }`, or for a definite not-found `404 { code: 'pnr-not-found',
+  params: { pnr }, error: 'PNR not found. Check the 10 digits. If you booked in the last few minutes it can take a while
+  to appear: add the train by number instead.' }`. For an `image` request only, `params.keep` also carries the full PNR
+  (the phone never typed it; it goes back only to the sender and never into a log). When the pasted text's tickets all
+  name their PNR, only those numbers and numbers labelled "PNR" are looked up (a mobile number in an e-ticket is not).
+  No real-ticket error suggests the demo. The app shows the error with
+  an "Add the train by number" button that opens the Train no. tab, keeps the PNR in sessionStorage (`nama:pendingPnr`,
+  one day) and sends it as `trains[i].pnr` (new, optional, 10 digits), stored as the leg's `pendingPnr` (never in a
+  view). `image` may now also be `data:application/pdf;base64,...` (e-ticket PDF, sent to Claude as a document block;
+  4 MB limit as for pictures); the AI helper returns PNRs plus each ticket's `trainNo/date/from/to/dep/arr/cls`, kept
+  only in the exact shape asked for. LLM off: `vision-off`, whose text names the Paste and Train no. tabs.
+  Tick: each `pendingPnr` is looked up again (`pnrRetryGap`: every 10 min for 2 h after the first try, every 30 min from
+  12 h before departure, else every 12 h) until the leg's arrival, at most 40 lookups per leg (`PNR_MAX_TRIES`), at most
+  5 a run, before tracking starts too. The lookups run last in the tick, after live status, alerts, positions, weather,
+  roads and reliability, and each gets only the run's time left (none starts with under 3 s). RailKit paused, out of
+  budget or no key: not counted, the pass stops. A definite not-found for over 24 h without a break stops the retries
+  (`pnrStopped: 'not-found'`). Same train: it becomes `pnr`, `cls` and `bookingStatus` are updated and `fromTicket` is
+  cleared. Another train: `pnrMismatch: true`, nothing changes, no more retries, a masked log line. When every pending
+  leg's retries have ended, `dataNotes` says `'pnrUnchecked'` ("PNR could not be confirmed. The train is tracked by its
+  number.") instead of `'pnrPending'`. The trip screen's "add the next train" box shows the same "Add the train by
+  number" button for pnr-pending / pnr-not-found and sends the PNR with the train (POST /trips trains[].pnr, then merge).
+  The kept PNR on the home screen shows as a removable line on the Train no. tab and is dropped when the user leaves it. View: `legs[].pnrPending?: true`, `legs[].fromTicket?: true`; `dataNotes` gains
+  `'fromTicket'` ("From your ticket. PNR details not confirmed yet.") or `'pnrPending'` ("PNR not checked yet. We keep
+  trying and add it when it appears."), first in `dataNote`. The WhatsApp bot answers a pending PNR with "We couldn't
+  check PNR ••••29 yet (...). Paste the booking SMS here, or add the train by number in the app."
   Response: `{ token, code, warnings, trips?: [{ token, code }] }`: when several tickets do not connect they become
   several trips (`trips` lists all; `token` is the first). If the request carries a valid `Authorization: Bearer <idToken>`
   the trips are linked to the user's account.
-  No duplicates (19 Dec, tester report): when the caller's account (Bearer) or phone (`X-Device-Id`) already has a trip
+  No duplicates (19 Dec, tester report): when the caller already has a trip (its own: `owner` is the caller's account, or
+  no owner and `device` is the caller's `X-Device-Id`; a trip only linked to the account via /me/claim never counts)
   with exactly these trains (same `trainNo`, IST date leaving the boarding station, `from`, `to` for every train; not the
-  demo, not `ended`), that trip is returned instead of a new one: status 200, `duplicate: true`, `warnings: []`, and
+  demo, not 6 h past the last train's timetable arrival), that trip is returned instead of a new one: status 200, `duplicate: true`, `warnings: []`, and
   `trips[i].duplicate: true` for each trip that was already there (top-level `duplicate` only when all were). Applies to
   PNR, text, picture, trains and route (search) creates. Two requests at once both look again after saving and the newer
-  trip is removed. No account and no device id: a new trip as before. Index rows `TRIPS#U:<phone>` / `TRIPS#D:<device>`
+  trip is removed (index and trip reads are strongly consistent). Ticket details the new request brings for a train
+  the trip has without them (`pnr` with booking status, a not-yet-checked `pendingPnr` from `trains[].pnr`, `cls`) are
+  added to that train, so a PNR pasted after tracking the train by number still reaches the refund tab. No account and no device id: a new trip as before. Index rows `TRIPS#U:<phone>` / `TRIPS#D:<device>`
   (sk: token, the trip's ttl) are written on every save and removed with the trip. The app opens that trip with
   "You already have this trip." / "यह यात्रा आपके पास पहले से है।" and never sends a second create while one is in flight.
-  `POST /trips/:token/legs` skips a train the trip already has (warning `This train is already in this trip.`) and
+  `POST /trips/:token/legs` skips a train the trip already has (warning `This train is already in this trip.`; when the request
+  brought that train's PNR or class and the trip's train had none, they are added to it and the warning is
+  `This train is already in this trip. Its ticket was added.`) and
   `POST /trips/merge` keeps a train both trips have once.
 - `DELETE /trips/:token` (19 Dec) → `{ deleted: true }`: the trip and every row of it (META, OBS#, PUSH#, WA#, ...,
   ACTIVE, CODE#, FAMILY#, the `TRIPS#` index, `PHONE#` links pointing at it, `USER#<phone>` / `TRIP#<token>` links of its

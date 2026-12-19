@@ -53,7 +53,7 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
 
   async function act(key: string, fn: () => Promise<string | void>) {
     setBusy(key); setMsg('');
-    try { const m = await fn(); if (m) setMsg(m); await load(); } catch (e: any) { setMsg(errText(e, lang)); } finally { setBusy(''); }
+    try { const m = await fn(); if (m) setMsg(m); await load(); } catch (e: any) { setMsg(errText(e, lang)); load(); } finally { setBusy(''); }
   }
   const split = (x: Item, legId: string) => act('s' + x.token + legId, async () => { const r = await api.split(x.token, legId); rememberTrip(r.token, lang === 'hi' ? 'नई यात्रा' : 'New trip'); });
   const join = (a: Item, b: Item) => act('j' + a.token, async () => { const r = await api.merge(a.token, b.token); forgetTrip(b.token); if (!a.device) rememberTrip(r.token, a.title); return r.warnings.join(' '); });
@@ -61,8 +61,10 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
   // gone from the list at once, so a reload cannot bring it back: ours is deleted (Delete trip), any other only removed
   const remove = (x: Item) => act('d' + x.token, async () => {
     setItems((old) => old?.filter((o) => o.token !== x.token) ?? old);
-    if (x.view?.canDelete) await deleteTripEverywhere(x.token);
-    else { forgetTrip(x.token); await removeAccountTrip(x.token); } // not ours to delete: off this phone and out of the account
+    const off = async () => { forgetTrip(x.token); await removeAccountTrip(x.token); }; // not ours to delete: off this phone and out of the account
+    // a saved view can say Delete after signing out: the server then refuses (403) and the trip is only removed here
+    if (x.view?.canDelete) { try { await deleteTripEverywhere(x.token); } catch (e) { if (e instanceof ApiError && e.status === 403) await off(); else throw e; } }
+    else await off();
   });
 
   if (!items) return page ? <section className="mytrips"><div className="skeleton short" /></section> : null;

@@ -5,7 +5,7 @@
  */
 import stations from '../../packages/engine/data/stations.json';
 import overrides from '../../packages/engine/data/station-overrides.json';
-import { currentCode, Leg, Observation, Stop } from '@nama/engine';
+import { currentCode, Leg, maskPnr, Observation, Stop } from '@nama/engine';
 import { call, RkFail } from './railkit';
 import { takeStationLookup } from './budget';
 import { get, put } from './db';
@@ -90,7 +90,17 @@ export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: S
   /** on-time share over the last completed runs (getTrainHistory), when last asked, and asked for good (no retry) */
   reliability?: Reliability; reliabilityAt?: number; reliabilityDone?: boolean;
   /** what the live feed says about the train itself (cancelled / diverted / rescheduled), and the kind last pushed */
-  fact?: TrainFact; factSent?: TrainFactKind };
+  fact?: TrainFact; factSent?: TrainFactKind;
+  /**
+   * A PNR whose lookup failed when the train was added (new bookings take a while to appear): the tick asks again (every
+   * 10 min at first, then less often, until the journey ends; trips.ts pnrRetryGap) and moves it to `pnr` when the train matches. Never in a view.
+   * pendingAt: last try; fromTicket: the leg was built from the ticket's own text or picture (note on the trip screen);
+   * pnrMismatch: the PNR names another train (kept as a note, never applied); bookingStatus: CNF/RAC/WL as last read.
+   */
+  pendingPnr?: string; pendingAt?: number; fromTicket?: boolean; pnrMismatch?: boolean; bookingStatus?: string;
+  /** pendingSince: when the first try was made; pendingTries: lookups counted against the cap; notFoundSince: start of an
+   *  unbroken run of definite not-found answers; pnrStopped: retries ended (not found for over a day, or the cap) */
+  pendingSince?: number; pendingTries?: number; notFoundSince?: number; pnrStopped?: 'not-found' | 'tries' };
 export type TrainFactKind = 'cancelled' | 'diverted' | 'rescheduled';
 /** A fact about the train from the live status (trackTrainV2 status/statusText), never inferred from weather or delays. */
 export interface TrainFact { kind: TrainFactKind; at: number; source: 'live'; /** the feed's own words, as given (max 140 chars) */ feedText?: string }
@@ -174,10 +184,44 @@ export function parsePnr(pnr: string, d: any): PnrInfo | null {
   };
 }
 
-/** `timeoutMs`: what is left of the request's time (a PNR lookup alone can take 25 s). */
-export async function pnrStatus(pnr: string, opts: { timeoutMs?: number } = {}): Promise<PnrInfo | null> {
+/**
+ * A PNR lookup's outcome. `not-found`: RailKit answered definitely that the PNR does not exist (yet): "Flushed Pnr Or Pnr
+ * Not Yet Generated", "PNR not found", "invalid PNR". `unavailable`: anything passing or ours: no key, the budget or the
+ * quota pause, a timeout, a transient error ("Unable to Process the request"), or an answer we could not read.
+ */
+export type PnrLookup = { ok: true; info: PnrInfo } | { ok: false; why: 'not-found' | 'unavailable'; reason: RkFail | 'off' | 'parse'; error?: string };
+const PNR_NOT_FOUND = /flushed|not\s*yet\s*generated|pnr\s*(?:is\s*)?not\s*found|invalid\s*pnr|pnr\s*(?:is\s*)?invalid|no\s*(?:such\s*)?pnr/i;
+export const pnrNotFound = (error: string | undefined) => PNR_NOT_FOUND.test(String(error ?? ''));
+
+/** `timeoutMs`: what is left of the request's time (a PNR lookup alone can take 25 s). Never logs the PNR itself. */
+export async function pnrLookup(pnr: string, opts: { timeoutMs?: number } = {}): Promise<PnrLookup> {
   const r = await call('checkPNRStatus', [pnr], 600, { trim: trimPnr, timeoutMs: opts.timeoutMs });
-  return r?.ok ? parsePnr(pnr, r.data) : null;
+  const tag = `pnr ${maskPnr(pnr)}`;
+  if (!r) return { ok: false, why: 'unavailable', reason: 'off' };
+  if (r.ok) {
+    const info = parsePnr(pnr, r.data);
+    if (info) return { ok: true, info };
+    // a new answer shape: log which fields came (names only, no values), so the parser can be fixed
+    const j = r.data?.journey ?? {};
+    console.log(`${tag} parse failed train=${!!r.data?.train?.number} journey=${Object.keys(j).sort().join(',')} doj=${typeof j.dateOfJourney === 'string' ? j.dateOfJourney.replace(/\d/g, '9') : typeof j.dateOfJourney}`);
+    return { ok: false, why: 'unavailable', reason: 'parse' };
+  }
+  const error = r.error?.slice(0, 120);
+  const why = r.reason === 'api' && pnrNotFound(error) ? 'not-found' : 'unavailable';
+  console.log(`${tag} ${why} ${r.reason}${error ? ` "${error}"` : ''}`);
+  return { ok: false, why, reason: r.reason, ...(error ? { error } : {}) };
+}
+
+export type PnrFail = Extract<PnrLookup, { ok: false }>;
+/**
+ * The PNR's details, or null for any failure (backward compatible). `onFail` hears why it failed (a definite not-found
+ * or unavailable); a caller that does not listen treats every null the same, as before.
+ */
+export async function pnrStatus(pnr: string, opts: { timeoutMs?: number; onFail?: (f: PnrFail) => void } = {}): Promise<PnrInfo | null> {
+  const r = await pnrLookup(pnr, { timeoutMs: opts.timeoutMs });
+  if (r.ok) return r.info;
+  opts.onFail?.(r);
+  return null;
 }
 
 // ---------- Timetable ----------

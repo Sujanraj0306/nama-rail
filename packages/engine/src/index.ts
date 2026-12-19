@@ -10,3 +10,4 @@ export * from './group';
 export * from './cities';
 export * from './arrival';
 export * from './transfer';
+export * from './ticket';

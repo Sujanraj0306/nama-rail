@@ -1,6 +1,6 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notifyOnce } from '../notify';
-import { evaluate, fillHistory, fillReliability, reliabilityDue, load, refreshFeed, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
+import { evaluate, fillHistory, fillReliability, pendingPnrDue, reliabilityDue, load, refreshFeed, retryPendingPnrs, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
 import { duePairs } from '../road';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
@@ -17,6 +17,9 @@ const RUN_BUDGET_MS = 45_000;
 // every trip has been evaluated and alerted, so a slow routing server never delays an alert or a live-status refresh.
 export const ROAD_TRIPS_PER_RUN = 3;
 export const RELIABILITY_TRIPS_PER_RUN = 1;
+// PNRs not checked yet when the train was added (new bookings take a while to appear): at most this many lookups a
+// run, asked after everything else with the time left.
+export const PNR_RETRIES_PER_RUN = 5;
 // The weather pass runs after every trip's live status and alerts; a check starts only before this (fetch timeout 6 s).
 const WEATHER_BUDGET_MS = 42_000;
 
@@ -38,7 +41,8 @@ export async function handler() {
   // The API function can't get APP_URL from the template (dependency cycle); it reads this row instead.
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
   const active = tickOrder(await query<{ sk: string; end: number; demo?: boolean }>(ACTIVE));
-  let sent = 0, done = 0;
+  let sent = 0, done = 0, pnrLeft = PNR_RETRIES_PER_RUN;
+  const pnrDue: string[] = []; // trips with a PNR to check again, asked last
   const reliableDue: string[] = []; // trips with a leg still waiting for its reliability, asked after the loop
   const roadDue: string[] = []; // trips with a change by road still on the estimate, asked after the loop
   const runs = new Set<string>(); // trains running on tracked trips: one Live Train Map call after the loop
@@ -52,6 +56,8 @@ export async function handler() {
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
       // the train's 3-month delay record, once per leg (shown before departure too)
       const filled = Date.now() - started < FEED_BUDGET_MS && (await fillHistory(t));
+      // a PNR still to check (pnrRetryGap), before tracking starts too: asked after the loop, like reliability
+      if (pnrDue.length < PNR_RETRIES_PER_RUN && pendingPnrDue(t)) pnrDue.push(t.token);
       // its on-time share over the last completed runs (getTrainHistory, up to 10 dates): asked after the loop, so live
       // status for tracked trips always gets the budget first
       if (reliableDue.length < RELIABILITY_TRIPS_PER_RUN && reliabilityDue(t)) reliableDue.push(t.token);
@@ -105,6 +111,17 @@ export async function handler() {
       const t = await load(token);
       if (t && (await fillReliability(t))) await saveEvaluated(t);
     } catch (e) { console.error('tick reliability', token.slice(0, 4), e); }
+  }
+  // PNRs not checked yet, last: each lookup gets only the time left of the run (never past RUN_BUDGET_MS)
+  for (const token of pnrDue) {
+    if (pnrLeft <= 0 || Date.now() - started > RUN_BUDGET_MS - 3_000) break;
+    try {
+      const t = await load(token);
+      if (!t) continue;
+      const n = await retryPendingPnrs(t, Date.now(), pnrLeft, started + RUN_BUDGET_MS);
+      pnrLeft -= n;
+      if (n && !(await saveEvaluated(t))) console.log('tick pnr', token.slice(0, 4), 'trip changed meanwhile; next run');
+    } catch (e) { console.error('tick pnr', token.slice(0, 4), e); }
   }
   return { trips: active.length, sent };
 }

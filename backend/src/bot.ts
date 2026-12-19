@@ -415,6 +415,9 @@ async function addPnr(c: Ctx, text: string) {
   let r: Awaited<ReturnType<typeof createTrip>>;
   try { r = await createTrip({ text, owner: trusted() ? c.phone : undefined }); }
   catch (e) {
+    // a PNR that cannot be checked yet: in chat the booking SMS (train, date, stations) builds the trip instead
+    if (e instanceof UserError && e.code === 'pnr-pending') return say(c, `We couldn't check PNR ${e.params?.pnr ?? ''} yet (new bookings can take a while to appear). Paste the booking SMS here, or add the train by number in the app.`);
+    if (e instanceof UserError && e.code === 'pnr-not-found') return say(c, `PNR ${e.params?.pnr ?? ''} not found. Check the 10 digits, or paste the booking SMS here.`);
     if (e instanceof UserError) return say(c, `${e.message}`); // still waiting for a PNR (state kept)
     throw e;
   }

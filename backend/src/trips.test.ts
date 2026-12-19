@@ -266,7 +266,8 @@ describe('tickets', () => {
     expect((await call('POST', '/trips', { image: 'data:image/png;base64,' + 'A'.repeat(6 * 1024 * 1024) })).body.error).toMatch(/under 4 MB/);
     const off = await call('POST', '/trips', { image: 'data:image/png;base64,iVBORw0KGgo=' });
     expect(off.status).toBe(400);
-    expect(off.body.error).toMatch(/Type or paste the PNR/);
+    expect(off.body).toMatchObject({ code: 'vision-off' });
+    expect(off.body.error).toMatch(/Train no\. tab/);
   });
   it('picture: PNRs read with an image block become a trip', async () => {
     process.env.ANTHROPIC_API_KEY = 'test-key';

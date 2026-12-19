@@ -5,7 +5,7 @@ const sdk = vi.hoisted(() => ({ configure: vi.fn(), checkPNRStatus: vi.fn(), get
 vi.mock('railkit', () => sdk);
 vi.mock('./db', () => import('./testing/memdb'));
 import { store } from './testing/memdb';
-import { availability, fare, legFromPnr, within, liveFeed, platformOf, parseBetween, parsePnr, parseSchedule, parseTrack, pnrDate, pnrStatus, schedule, seats, trainsBetween } from './rail';
+import { availability, fare, legFromPnr, within, liveFeed, platformOf, parseBetween, parsePnr, parseSchedule, parseTrack, pnrDate, pnrLookup, pnrNotFound, pnrStatus, schedule, seats, trainsBetween } from './rail';
 
 // Real RailKit responses (fixtures/railkit/*.json) unless the file name says synthetic.
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/railkit/${name}`, import.meta.url), 'utf8'));
@@ -170,6 +170,32 @@ describe('PNR', () => {
     expect(p!.schedArr).toBe(IST('2026-12-20T05:00:00'));
     const stored = JSON.stringify([...store.entries()]);
     expect(stored).not.toMatch(/S4|berth|details|bookingDate|1111111111/);
+  });
+  it('lookup outcomes: ok, a definite not-found, and unavailable (transient, timeout-like, no key, new shape)', async () => {
+    sdk.checkPNRStatus.mockResolvedValue(fx('pnr-ok.real-2s.json'));
+    expect(await pnrLookup('1212121212')).toMatchObject({ ok: true, info: { trainNo: '12676', from: 'CBE', to: 'ED', cls: '2S' } });
+    sdk.checkPNRStatus.mockResolvedValue(fx('pnr-flushed.json'));
+    expect(await pnrLookup('2323232323')).toMatchObject({ ok: false, why: 'not-found', reason: 'api', error: 'Flushed Pnr Or Pnr Not Yet Generated' });
+    sdk.checkPNRStatus.mockResolvedValue(fx('pnr-unable.real.json'));
+    expect(await pnrLookup('3434343434')).toMatchObject({ ok: false, why: 'unavailable', reason: 'api' });
+    sdk.checkPNRStatus.mockResolvedValue({ success: true, data: { train: { number: '12676' }, journey: { when: 'later' } } });
+    expect(await pnrLookup('4545454545')).toMatchObject({ ok: false, why: 'unavailable', reason: 'parse' });
+    sdk.checkPNRStatus.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
+    expect(await pnrLookup('5656565656')).toMatchObject({ ok: false, why: 'unavailable', reason: 'error' });
+    vi.stubEnv('RAPIDAPI_KEY', '');
+    expect(await pnrLookup('6767676767')).toMatchObject({ ok: false, why: 'unavailable', reason: 'off' });
+    // the logs carry masked PNRs only
+    const logged = vi.mocked(console.log).mock.calls.flat().join('\n');
+    expect(logged).toMatch(/pnr ••••23 not-found api "Flushed Pnr/);
+    expect(logged).not.toMatch(/\d{10}/);
+  });
+  it('not-found words; pnrStatus tells callers who listen why it failed', async () => {
+    expect(['Flushed Pnr Or Pnr Not Yet Generated', 'PNR not found', 'Invalid PNR', 'PNR is invalid'].every(pnrNotFound)).toBe(true);
+    expect(['Unable to Process the request, please report..,!!!', 'timeout', undefined].some(pnrNotFound)).toBe(false);
+    sdk.checkPNRStatus.mockResolvedValue(fx('pnr-flushed.json'));
+    const why: string[] = [];
+    expect(await pnrStatus('7878787878', { onFail: (f) => why.push(f.why) })).toBeNull();
+    expect(why).toEqual(['not-found']);
   });
   it('flushed PNR (real error) is null', async () => {
     sdk.checkPNRStatus.mockResolvedValue(fx('pnr-flushed.json'));

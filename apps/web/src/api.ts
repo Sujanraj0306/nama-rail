@@ -19,6 +19,8 @@ export interface LegView {
   reliability?: { runs: number; onTimePct: number; avgDelayMin: number; at: string; last: number[] };
   /** the live status says the train itself is cancelled, diverted or rescheduled (feedText: its own words); shown first */
   trainFact?: TrainFactView;
+  /** the PNR is not confirmed yet (built from the ticket's own text or picture, or added by number with a PNR); never the PNR */
+  pnrPending?: boolean; fromTicket?: boolean;
 }
 export interface TrainFactView { kind: 'cancelled' | 'diverted' | 'rescheduled'; text: string; textHi: string; feedText?: string; at: number; source: 'live' }
 /** The running train's position from RailKit's Live Train Map (snapshot under 15 min old): a live reading, not an estimate. */
@@ -29,7 +31,7 @@ export interface TripView { token: string; code: string; /** read-only token for
   /** live checks start at `from` (2 h before the first train unless the user starts them) */
   tracking?: { from: number; started: boolean };
   /** honest note when live data failed or the 2016 timetable was used; dataNotes: the same as codes (for Hindi) */
-  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016')[];
+  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016' | 'fromTicket' | 'pnrPending' | 'pnrUnchecked')[];
   /** the running train's place from RailKit's Live Train Map, only when its snapshot is under 15 min old */
   position?: PositionView;
   /** weather watch along the route (Open-Meteo; the demo: a sample). Never part of `level`. */
@@ -107,7 +109,7 @@ export interface HotelsResponse {
   lookupFailed?: boolean;
 }
 /** dep/arr/source: the times a search showed (the server keeps that run when the current timetable cannot be read) */
-export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string; dep?: number; arr?: number; source?: 'live' | 'timetable' }
+export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string; dep?: number; arr?: number; source?: 'live' | 'timetable'; /** a PNR the server could not check yet: kept on the leg and checked again later */ pnr?: string }
 /** duplicate: the account or this phone already had a trip with these trains; `token` is that trip (nothing new made) */
 export interface Created { token: string; code: string; warnings: string[]; trips?: { token: string; code: string; duplicate?: true }[]; duplicate?: true }
 

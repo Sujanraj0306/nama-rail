@@ -44,7 +44,9 @@ describe('api', () => {
   it('real trip without train API key gives a clear error, not a crash', async () => {
     const r = await call('POST', '/trips', { text: 'PNR:2412345691 Delhi-Lucknow' });
     expect(r.status).toBe(502);
-    expect(r.body.error).toMatch(/Could not look up PNR/);
+    expect(r.body).toMatchObject({ code: 'pnr-pending', params: { pnr: '••••91' } });
+    expect(r.body.error).toBe("We couldn't check this PNR yet (new bookings can take a while to appear). Add the train by number instead.");
+    expect(r.body.error).not.toMatch(/demo/i);
     expect(r.body.error).not.toContain('2412345691');
   });
   it('no PNR in text', async () => {
