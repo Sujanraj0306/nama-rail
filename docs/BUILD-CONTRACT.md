@@ -104,6 +104,43 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   level last sent (`weather.sentPlaces`, `<legId>|<code>`) is still ahead of the train, so the forecast there really
   changed; a reading near a threshold never flip-flops (`weather.downAt` marks the first lower check). When the level
   falls only because those places are behind the train (or the trip is over), `sentLevel` is updated with no message.
+- **Landslide / flood watch** (hazards.ts, Group 5b): rain over the 48 h up to the hour the train is due at a place, from
+  the SAME Open-Meteo request (its `start_hour` is 48 h before the first hour asked; no extra call, same cache and cap).
+  Each cached reading carries `rain48`, `rain24max` (wettest 24 h in it) and `rainPast` (the part with times up to now).
+  Hill and ghat sections live in `backend/data/hill-sections.json` (name, nameHi, station codes; Mettupalayam–Ooty,
+  Kalka–Shimla, Konkan Roha–Thokur, Lumding–Badarpur, Darjeeling, Bhor, Thal, Sakleshpur, Braganza ghats): a section is on a
+  leg when at least `minStations` (default 2) of its codes are stops between boarding and getting off (a train that only
+  ends at NJP or KLK is not on the hill line); `mustInclude` (Darjeeling: SN..DJ) needs one real hill station among them
+  (NJP and Siliguri alone are main-line stops); `otherSide` (Thal ghat) counts the boarding or alighting station only when
+  the ride also has a station on the far side (Igatpuri to Nashik is not on the ghat, Kalyan to Igatpuri is); its first, middle and last station on the route are added to the sampled
+  places. Thresholds (IMD): watch at 64.5 mm in a day or 100 mm in 48 h, warning at 115.6 mm in a day or 200 mm in 48 h;
+  fewer than 40 of the 48 hours known: no claim. Hill place: kind `landslide`, "Heavy rain on the <section> hill section in
+  the last 2 days. Landslides and cancellations are possible. Check before you leave." (a heavy day's worth already
+  fallen), else "Heavy rain forecast on the <section> hill section before your train gets there. ..."; other places: kind
+  `flood`, "Heavy rain near <place> in the last 2 days. Flooding and delays are possible." (or the forecast wording). At most
+  2 such items (one per train and section, one flood per train), besides the 4 hourly ones. They are weather items: same
+  level, same one-alert-per-change rule, push only (no WhatsApp when a landslide/flood item is the one sent), never the
+  arithmetic level.
+- **Official warnings** (official.ts, Group 5b): NDMA SACHET (the national CAP alert system: IMD and every SDMA publish
+  there). The list of current alerts is one POST to `https://sachet.ndma.gov.in/cap_public_website/FetchAllAlertDetails`
+  (public JSON the SACHET map uses: text, source, area, centroid, area km2, validity), at most every 30 min for all trips
+  (`pk: 'SACHET', sk: 'LIST'`; a failure keeps the last list and waits 30 min), only in the tick's weather check. Forest-fire
+  pre-warnings are left out. A stop on the passenger's part of a train, due while the alert is valid (from 2 h before it
+  starts), near the alert's area (centroid within 2.5 x its radius + 100 km), is tested against the alert's CAP polygons
+  (`FetchPolygonXMLFile?identifier=`, at most 4 fetches per check, cached until the alert ends: `pk: 'SACHETPOLY#<id>',
+  sk: 'P'`; thinned to 6,000 vertices in all per alert (24 to 400 per district polygon), 4-decimal coordinates, so a
+  state-wide alert fits one DynamoDB item; an answer with no polygon, a failed fetch or a failed store waits 30 min). At most 3, soonest first; text shown exactly as
+  published, with the source and a link to https://sachet.ndma.gov.in/. Display only: no level, no push. `OFFICIAL=off`
+  stops it. IMD's district-warning API answers 401 "IP needs to be whitelisted", so it is not used. Indian government
+  sites may refuse requests from abroad: from Lambda in ap-southeast-2 the list may fail (logged `sachet <ms> fail`), and
+  the card then simply has no official part.
+- **Train facts** (facts.ts, Group 5b): the live status the tick already reads (`trackTrainV2`, no extra RailKit call; no
+  `cancelList`) says the train is cancelled, diverted or rescheduled (words in `status`/`statusText`; RailKit has no other
+  field for them). Kept on the leg (`legs[].fact`; a new kind replaces it; a later live running reading without those
+  words clears it, `factSent` stays) and pushed once per leg and kind (`SENT#<token>` / `FACT#<legId>#<kind>`, url
+  `/t/<token>?fact=<legId>`, push only). A cancelled train on a trip with more than one train gets no fact push: the
+  change's level alert ("Train X is cancelled.", red) already says it. A
+  rescheduled run that is not live yet still counts. Never inferred from weather or delays; never for the demo.
 
 ## HTTP API (all under /api; JSON). New or changed endpoints
 - `GET /stations?q=luck` → `{ stations: [{ code, name, city? }] }` (max 8; backward compatible: `city` is new).
@@ -192,6 +229,12 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   hour past are left out (the web card does the same with its own clock offline, and shows the worst item left); at most
   4 (one per train and hazard, warnings first). `at` is a whole IST hour. The demo always carries a sample
   (`sample: true`: dense fog near Kanpur), never fetched. A separate "Weather watch" card; `level` and `connections` unchanged.
+  Group 5b: `kind` may also be `'landslide'|'flood'` (48 h rain); `weather.official?: [{ event, text (verbatim), lang,
+  source (e.g. 'Uttarakhand SDMA'), sourceUrl, place, until, severity? }]` (NDMA SACHET; never part of `level`; the view may
+  carry only `official` with `level: 'none'`, also before the first good Open-Meteo check, `checkedAt` then being when the
+  warnings were matched; ended alerts left out). `legs[].trainFact?: { kind: 'cancelled'|'diverted'|
+  'rescheduled', text, textHi, feedText? (the feed's own words), at, source: 'live' }`, shown first on the trip screen.
+  The demo route (Lucknow–Kanpur–Delhi plains) has no hill section, so it shows no landslide sample.
 - `POST /trips/:token/track` → start tracking now (otherwise tracking starts 2 h before the first departure).
 - `POST /trips/:token/split { legId }` and `POST /trips/merge { tokens: [a, b] }` → fix grouping by hand.
 - Recovery response adds `checkedAt` and `note?`; real trips never contain `trainNo: 'SAMPLE'`. `stay.hotelsPending` exists already.
@@ -379,4 +422,4 @@ Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports
 
 ## Ports for local server + e2e per unit
 realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121,
-g4-transfer 3134, g5-weather 3135.
+g4-transfer 3134, g5-weather 3135, g5b-hazards 3151.

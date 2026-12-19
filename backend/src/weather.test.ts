@@ -144,7 +144,7 @@ describe('Open-Meteo answer', () => {
     const pts = [p('CNB', 26.45, 80.35, four - 20 * M), p('ALJN', 27.88, 78.07, four + 50 * M), p('ALJN', 27.88, 78.07, four), p('SML', 31.1, 77.17, four)];
     const got = (await readings(pts, four - 6 * H))!;
     expect(calls).toHaveLength(1);
-    expect(new URL(calls[0]).searchParams.get('start_hour')).toBe('2026-12-19T04:00');
+    expect(new URL(calls[0]).searchParams.get('start_hour')).toBe('2026-12-17T04:00'); // 48 h before the first hour: rain totals (hazards.ts)
     expect(new URL(calls[0]).searchParams.get('end_hour')).toBe('2026-12-19T05:00');
     expect(got.map((r) => r?.temperature)).toEqual([10.2, 8.5, 8.9, 4.7]);
     expect(got[0]?.visibility).toBe(5480); // Kanpur's 04:00 row
@@ -227,7 +227,7 @@ describe('tick timing windows', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const t: any = { token: 'boomtrip', lang: 'en', alerts: [], legs: [{ ...legs[0], stops: {} }] };
     await expect(weatherStep(t, [], dep - H)).resolves.toEqual({ changed: false, sent: [] });
-    expect(err.mock.calls[0][0]).toBe('weather');
+    expect(err.mock.calls.map((c) => c[0])).toContain('weather');
     err.mockRestore();
   });
 });

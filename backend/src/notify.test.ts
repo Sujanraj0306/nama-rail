@@ -136,6 +136,17 @@ describe('weather watch alerts (weather.ts calls notifyWeather once per change o
     for (const p of posts) expect(JSON.stringify({ ...p, to: undefined })).not.toMatch(/\b\d{10}\b/);
   });
 
+  it('the landslide / flood watch is push only: no WhatsApp', async () => {
+    const { notifyWeather } = await import('./notify');
+    const a = await signIn();
+    const token = (await call('POST', '/trips', { demo: true }, a)).body.token;
+    await upsertUser(PHONE, { waOptIn: true });
+    const n = posts.length;
+    for (const kind of ['landslide', 'flood']) expect(await notifyWeather(token, { seq: 1, from: 'none', level: 'watch', item: { ...item, kind } })).toEqual([]);
+    expect(posts.length).toBe(n);
+    expect(await notifyWeather(token, { seq: 1, from: 'none', level: 'watch', item: { ...item, kind: 'fog' } })).toEqual(['whatsapp']);
+  });
+
   it('Hindi for a Hindi trip; the template outside the 24 h window', async () => {
     const { notifyWeather, weatherLines } = await import('./notify');
     expect(weatherLines({ seq: 1, from: 'none', level: 'watch', item }, 'hi')).toEqual({ title: 'मौसम पर नज़र', body: `${item.textHi} यह एक जोखिम है, पक्की देरी नहीं।` });

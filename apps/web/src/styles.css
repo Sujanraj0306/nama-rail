@@ -376,3 +376,12 @@ ol.card{padding-left:36px;gap:8px}
 .wx-risk{color:var(--ink2)}
 .wx-foot{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
 .wx-foot a{color:var(--blue-d);font-weight:600}
+.wx-official{border-top:1px solid var(--blue-100);padding-top:8px;display:flex;flex-direction:column;gap:6px}
+.wx-official h4{display:flex;align-items:center;gap:6px;font-size:14px;margin:0;color:var(--blue-d)}
+.wx-official ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.wx-official-text{margin:0;font-weight:600;color:var(--ink);font-size:14.5px}
+.wx-official a{color:var(--blue-d);font-weight:600}
+.fact{border-color:#F5C2C0;background:#FFF7F6;gap:6px}
+.fact .wx-ic{color:#B42318;border-color:#F5C2C0}
+.fact h3{flex:1;font-size:16px;color:#7A1A12}
+.fact-text{margin:0;font-weight:600;color:var(--ink)}
