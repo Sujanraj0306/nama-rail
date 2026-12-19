@@ -90,3 +90,4 @@
 .acct-profile .who small{font-weight:var(--fw-regular)}
 .acct-list .acct-row{min-height:0;margin:0}
 .acct-list label.acct-row{padding:14px 0!important;min-height:0!important}
+.acct-panel .item{text-align:left;justify-content:flex-start!important}.acct-panel .item>.ic{flex:none}
