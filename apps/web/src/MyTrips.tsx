@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { accountTrips, onAccountChange } from './accountBridge';
+import { accountTrips, onAccountChange, removeAccountTrip } from './accountBridge';
 import { api, ApiError, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
 import { changeGap, countdown, COUNTDOWN_TICK_MS, dur, impossibleChange, legCountdowns, orderTrips, pretty, short, TripItem, tripsConnect as connects, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI } from './i18n';
@@ -63,7 +63,12 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
   if (!items.length) return page ? <section className="mytrips"><h2>{t.myTrips}</h2><p className="card slim muted">{t.noTrips}</p></section> : null;
   const { current, past } = orderTrips(items, Date.now());
   const canJoin = (a: Item, b: Item) => !!a.view && !!b.view && !a.demo && !b.demo && a.view.legs.length + b.view.legs.length <= MAX_LEGS && connects(a.view, b.view);
-  const card = (x: Item) => <TripCard key={x.token} x={x} t={t} lang={lang} busy={busy} onSplit={split} onTrack={track} onRemove={() => { forgetTrip(x.token); load(); }} />;
+  const card = (x: Item) => <TripCard key={x.token} x={x} t={t} lang={lang} busy={busy} onSplit={split} onTrack={track} onRemove={() => act('r' + x.token, async () => {
+    // gone at once, off this phone and out of the account, so the reload cannot bring it back
+    setItems((old) => old?.filter((o) => o.token !== x.token) ?? old);
+    forgetTrip(x.token);
+    await removeAccountTrip(x.token);
+  })} />;
   return (
     <section className="mytrips" aria-busy={!!busy}>
       <h2>{t.myTrips}</h2>
@@ -143,7 +148,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
         <a className="btn primary" {...linkTo(`/t/${x.token}`)}>{t.open}<Icon name="arrow" size={16} /></a>
       </div>
       {v?.tracking && !v.tracking.started && <p className="small muted">{t.trackingFrom(dayTime(v.tracking.from, lang))}</p>}
-      {x.device && <button className="link small remove" onClick={onRemove}>{t.removeHere}</button>}
+      <button className="link small remove" disabled={!!busy} onClick={onRemove}>{t.removeHere}</button>
     </article>
   );
 }
