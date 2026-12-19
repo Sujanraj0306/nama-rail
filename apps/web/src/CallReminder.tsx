@@ -31,7 +31,7 @@ export function CallReminderCard({ token, value, lang }: { token: string; value?
     setBusy(true); setMsg('');
     try { const r = await api.testCall(token); setLocal(r.callReminder); if (r.ok) setMsg(t.callTestSent); } catch (e: any) { setMsg(errText(e, lang)); } finally { setBusy(false); }
   }
-  const err = cr.lastError === 'unverified' ? t.callLimited : cr.lastError === 'cap' ? t.callCap : cr.lastError === 'failed' ? t.callFailed : '';
+  const err = cr.lastError === 'unverified' ? t.callLimited : cr.lastError === 'cap' ? t.callCap : cr.lastError === 'nophone' ? t.callNoPhone : cr.lastError === 'failed' || cr.lastError === 'service' ? t.callService : '';
   return (
     <div className="card slim call-reminder">
       <label className="toggle"><span><b>{t.callTitle}</b><br /><small className="muted">{s ? t.callSub : t.callSignIn}</small></span>

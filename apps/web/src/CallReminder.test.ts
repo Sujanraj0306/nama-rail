@@ -16,6 +16,6 @@ describe('in-app station alarm', () => {
   it('English and Hindi', () => {
     expect(callText('en').alarmIn('Lucknow')).toBe('Lucknow in 15 minutes');
     expect(callText('hi').alarmIn('Lucknow')).toBe('Lucknow 15 मिनट में');
-    expect(callText('en').callLimited).toBe("Call reminders are in limited testing. You'll get the in-app alarm instead.");
+    expect(callText('en').callLimited).toMatch(/not a verified test number/);
   });
 });

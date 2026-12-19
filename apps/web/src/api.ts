@@ -42,7 +42,7 @@ export interface TripView { token: string; code: string; /** read-only token for
   canDelete?: boolean;
   /** "Call me before my station" for this trip: only for the signed-in owner (docs/BUILD-CONTRACT.md) */
   callReminder?: CallReminder }
-export interface CallReminder { on: boolean; night: boolean; lastError?: 'unverified' | 'cap' | 'failed' }
+export interface CallReminder { on: boolean; night: boolean; lastError?: 'unverified' | 'cap' | 'failed' | 'nophone' | 'service' }
 /** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md) */
 export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow' | 'landslide' | 'flood';
 /** an official warning on the route (NDMA SACHET), exactly as published, with its source */
