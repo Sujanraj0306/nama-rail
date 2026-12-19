@@ -1,0 +1,5 @@
+# Local-only browser QA artifacts; never publish browser profiles.
+*-profile/
+edge-qa-profile/
+qa-*.cjs
+qa-*.png
