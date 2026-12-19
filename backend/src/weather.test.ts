@@ -192,6 +192,18 @@ describe('tick timing windows', () => {
     expect(weatherDue({ triedAt: dep - 23 * H, legs: W.legsSig(legs) }, legs, dep - 23 * H + 11 * M)).toBe(true);
     expect(weatherDue({ ...after(dep - 2 * H), legs: 'other' }, legs, dep - 90 * M)).toBe(true);
   });
+  it('legs without known times are never checked; a failure inside never throws into the tick', async () => {
+    const bad = [{ ...legs[0], schedDep: NaN, stops: undefined }];
+    expect(weatherDue(undefined, bad, dep)).toBe(false);
+    expect(weatherDue(undefined, [{ ...legs[0], schedDep: 0 }], dep)).toBe(false);
+    expect(samplePoints([{ ...legs[0], stops: legs[0].stops!.map((s) => ({ ...s, arr: s.arr === undefined ? undefined : NaN })) }], {}, dep - H).map((p) => p.code)).toEqual(['S0']);
+    // a broken stop list (not a list) throws inside the check: logged, nothing changed, nothing thrown
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const t: any = { token: 'boomtrip', lang: 'en', alerts: [], legs: [{ ...legs[0], stops: {} }] };
+    await expect(weatherStep(t, [], dep - H)).resolves.toEqual({ changed: false, sent: [] });
+    expect(err.mock.calls[0][0]).toBe('weather');
+    err.mockRestore();
+  });
 });
 
 describe('alerts: once per change of forecast level', () => {

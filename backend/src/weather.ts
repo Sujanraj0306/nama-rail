@@ -123,7 +123,7 @@ export function samplePoints(legs: (Leg & { arrivedAt?: number })[], delays: Rec
       const s = stops[i];
       const t = n === 0 ? (s.dep ?? s.arr)! : (s.arr ?? s.dep)!;
       const due = t + delay;
-      if (due < now - 30 * M || due > now + WX.horizonMs) continue;
+      if (!Number.isFinite(due) || due < now - 30 * M || due > now + WX.horizonMs) continue; // unknown times: skipped
       out.push({ legId: l.id, trainNo: l.trainNo, code: s.code, name: prettyStation(s.name || s.code), lat: s.lat, lon: s.lon, due });
     }
   }
@@ -292,6 +292,7 @@ export const legsSig = (legs: Leg[]) => legs.map((l) => `${l.trainNo}|${l.from}|
 export function weatherDue(w: Pick<WeatherState, 'checkedAt' | 'triedAt' | 'legs'> | undefined, legs: Leg[], now: number): boolean {
   if (!legs.length) return false;
   const first = Math.min(...legs.map((l) => l.schedDep)), last = Math.max(...legs.map((l) => l.schedArr));
+  if (!Number.isFinite(first) || !Number.isFinite(last) || first <= 0) return false; // times unknown
   if (now < first - FIRST_CHECK_MS || now > last + 6 * H) return false;
   if (w?.triedAt !== undefined && now - w.triedAt < RETRY_MS && w.legs === legsSig(legs)) return false;
   const c = w?.checkedAt !== undefined && w.legs === legsSig(legs) ? w.checkedAt : -Infinity; // other trains: start again
@@ -325,6 +326,11 @@ async function lateRecords(legs: Leg[], now: number): Promise<Record<string, Lat
  */
 export async function weatherStep(t: TripMeta, obs: Observation[] = [], now = Date.now()): Promise<{ changed: boolean; sent: string[] }> {
   if (t.demo || process.env.WEATHER === 'off' || !weatherDue(t.weather, t.legs, now)) return { changed: false, sent: [] };
+  // the weather must never stop the tick evaluating and saving the trip
+  try { return await check(t, obs, now); } catch (e) { console.error('weather', t.token.slice(0, 4), (e as Error)?.message); return { changed: false, sent: [] }; }
+}
+
+async function check(t: TripMeta, obs: Observation[], now: number): Promise<{ changed: boolean; sent: string[] }> {
   const sig = legsSig(t.legs);
   const prev: WeatherState = t.weather && t.weather.legs === sig ? t.weather : { level: 'none', items: [], sentLevel: t.weather?.sentLevel, seq: t.weather?.seq };
   t.weather = { ...prev, triedAt: now, legs: sig };
