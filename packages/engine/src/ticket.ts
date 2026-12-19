@@ -34,20 +34,20 @@ const valid = (y: number, m: number, d: number) => {
   const dt = new Date(Date.UTC(y, m - 1, d));
   return dt.getUTCDate() === d ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : undefined;
 };
-/** '19-12-26', '19/12/2026', '19-Dec-2026', '19 Dec 2026', 'Dec 19, 2026', '2026-12-19' -> 'YYYY-MM-DD' */
+/** '19-12-26', '19/12/2026', '19-Dec-2026', '19 Dec 2026', '19Dec26' (SMS), 'Dec 19, 2026', '2026-12-19' -> 'YYYY-MM-DD' */
 export function ticketDate(s: string): string | undefined {
   const t = s.trim();
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
   if (m) return valid(+m[1], +m[2], +m[3]);
   m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})\b/.exec(t);
   if (m) return valid(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1]);
-  m = /^(\d{1,2})[-\s]+([A-Za-z]{3})[A-Za-z]*\.?[-\s,]+(\d{2}|\d{4})\b/.exec(t);
+  m = /^(\d{1,2})[-\s]*([A-Za-z]{3})[A-Za-z]*\.?[-\s,]*(\d{2}|\d{4})\b/.exec(t);
   if (m) { const mo = MONTHS.indexOf(m[2].toLowerCase()); return mo < 0 ? undefined : valid(m[3].length === 2 ? 2000 + +m[3] : +m[3], mo + 1, +m[1]); }
   m = /^([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2}),?\s+(\d{4})\b/.exec(t);
   if (m) { const mo = MONTHS.indexOf(m[1].toLowerCase()); return mo < 0 ? undefined : valid(+m[3], mo + 1, +m[2]); }
   return undefined;
 }
-const DATE = String.raw`(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-\s][A-Za-z]{3,9}\.?[-\s,]+\d{2,4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
+const DATE = String.raw`(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-\s]?[A-Za-z]{3,9}\.?[-\s,]*\d{2,4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
 const TIME = String.raw`([01]?\d|2[0-3])[:.]([0-5]\d)`;
 const hm = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`;
 

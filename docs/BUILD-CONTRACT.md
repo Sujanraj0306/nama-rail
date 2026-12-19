@@ -203,16 +203,26 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `502 { code: 'pnr-pending', params: { pnr: '••••29' }, error: "We couldn't check this PNR yet (new bookings can take a
   while to appear). Add the train by number instead." }`, or for a definite not-found `404 { code: 'pnr-not-found',
   params: { pnr }, error: 'PNR not found. Check the 10 digits. If you booked in the last few minutes it can take a while
-  to appear: add the train by number instead.' }`. No real-ticket error suggests the demo. The app shows the error with
+  to appear: add the train by number instead.' }`. For an `image` request only, `params.keep` also carries the full PNR
+  (the phone never typed it; it goes back only to the sender and never into a log). When the pasted text's tickets all
+  name their PNR, only those numbers and numbers labelled "PNR" are looked up (a mobile number in an e-ticket is not).
+  No real-ticket error suggests the demo. The app shows the error with
   an "Add the train by number" button that opens the Train no. tab, keeps the PNR in sessionStorage (`nama:pendingPnr`,
   one day) and sends it as `trains[i].pnr` (new, optional, 10 digits), stored as the leg's `pendingPnr` (never in a
   view). `image` may now also be `data:application/pdf;base64,...` (e-ticket PDF, sent to Claude as a document block;
   4 MB limit as for pictures); the AI helper returns PNRs plus each ticket's `trainNo/date/from/to/dep/arr/cls`, kept
   only in the exact shape asked for. LLM off: `vision-off`, whose text names the Paste and Train no. tabs.
-  Tick: each `pendingPnr` is looked up again at most every 10 min per leg (`PNR_RETRY_EVERY`), until the leg's arrival,
-  at most 5 lookups a run, before tracking starts too (RailKit budget applies). Same train: it becomes `pnr`, `cls` and
-  `bookingStatus` are updated and `fromTicket` is cleared. Another train: `pnrMismatch: true`, nothing changes, no more
-  retries, a masked log line. View: `legs[].pnrPending?: true`, `legs[].fromTicket?: true`; `dataNotes` gains
+  Tick: each `pendingPnr` is looked up again (`pnrRetryGap`: every 10 min for 2 h after the first try, every 30 min from
+  12 h before departure, else every 12 h) until the leg's arrival, at most 40 lookups per leg (`PNR_MAX_TRIES`), at most
+  5 a run, before tracking starts too. The lookups run last in the tick, after live status, alerts, positions, weather,
+  roads and reliability, and each gets only the run's time left (none starts with under 3 s). RailKit paused, out of
+  budget or no key: not counted, the pass stops. A definite not-found for over 24 h without a break stops the retries
+  (`pnrStopped: 'not-found'`). Same train: it becomes `pnr`, `cls` and `bookingStatus` are updated and `fromTicket` is
+  cleared. Another train: `pnrMismatch: true`, nothing changes, no more retries, a masked log line. When every pending
+  leg's retries have ended, `dataNotes` says `'pnrUnchecked'` ("PNR could not be confirmed. The train is tracked by its
+  number.") instead of `'pnrPending'`. The trip screen's "add the next train" box shows the same "Add the train by
+  number" button for pnr-pending / pnr-not-found and sends the PNR with the train (POST /trips trains[].pnr, then merge).
+  The kept PNR on the home screen shows as a removable line on the Train no. tab and is dropped when the user leaves it. View: `legs[].pnrPending?: true`, `legs[].fromTicket?: true`; `dataNotes` gains
   `'fromTicket'` ("From your ticket. PNR details not confirmed yet.") or `'pnrPending'` ("PNR not checked yet. We keep
   trying and add it when it appears."), first in `dataNote`. The WhatsApp bot answers a pending PNR with "We couldn't
   check PNR ••••29 yet (...). Paste the booking SMS here, or add the train by number in the app."

@@ -31,7 +31,7 @@ export interface TripView { token: string; code: string; /** read-only token for
   /** live checks start at `from` (2 h before the first train unless the user starts them) */
   tracking?: { from: number; started: boolean };
   /** honest note when live data failed or the 2016 timetable was used; dataNotes: the same as codes (for Hindi) */
-  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016')[];
+  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016' | 'fromTicket' | 'pnrPending' | 'pnrUnchecked')[];
   /** the running train's place from RailKit's Live Train Map, only when its snapshot is under 15 min old */
   position?: PositionView;
   /** weather watch along the route (Open-Meteo; the demo: a sample). Never part of `level`. */

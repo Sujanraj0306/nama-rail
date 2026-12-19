@@ -92,12 +92,15 @@ export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: S
   /** what the live feed says about the train itself (cancelled / diverted / rescheduled), and the kind last pushed */
   fact?: TrainFact; factSent?: TrainFactKind;
   /**
-   * A PNR whose lookup failed when the train was added (new bookings take a while to appear): the tick asks again (at
-   * most every 10 min, until the journey ends) and moves it to `pnr` when the train matches. Never in a view.
+   * A PNR whose lookup failed when the train was added (new bookings take a while to appear): the tick asks again (every
+   * 10 min at first, then less often, until the journey ends; trips.ts pnrRetryGap) and moves it to `pnr` when the train matches. Never in a view.
    * pendingAt: last try; fromTicket: the leg was built from the ticket's own text or picture (note on the trip screen);
    * pnrMismatch: the PNR names another train (kept as a note, never applied); bookingStatus: CNF/RAC/WL as last read.
    */
-  pendingPnr?: string; pendingAt?: number; fromTicket?: boolean; pnrMismatch?: boolean; bookingStatus?: string };
+  pendingPnr?: string; pendingAt?: number; fromTicket?: boolean; pnrMismatch?: boolean; bookingStatus?: string;
+  /** pendingSince: when the first try was made; pendingTries: lookups counted against the cap; notFoundSince: start of an
+   *  unbroken run of definite not-found answers; pnrStopped: retries ended (not found for over a day, or the cap) */
+  pendingSince?: number; pendingTries?: number; notFoundSince?: number; pnrStopped?: 'not-found' | 'tries' };
 export type TrainFactKind = 'cancelled' | 'diverted' | 'rescheduled';
 /** A fact about the train from the live status (trackTrainV2 status/statusText), never inferred from weather or delays. */
 export interface TrainFact { kind: TrainFactKind; at: number; source: 'live'; /** the feed's own words, as given (max 140 chars) */ feedText?: string }

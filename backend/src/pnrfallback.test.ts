@@ -11,7 +11,7 @@ globalThis.fetch = fetchMock as any;
 const rail = await import('./rail');
 const { handler } = await import('./handlers/api');
 const { handler: tick } = await import('./handlers/tick');
-const { load, retryPendingPnrs, pendingPnrDue, FROM_TICKET_NOTE, PNR_PENDING_TEXT, PNR_NOT_FOUND_TEXT, PNR_RETRY_EVERY } = await import('./trips');
+const { load, retryPendingPnrs, pendingPnrDue, pnrRetryGap, FROM_TICKET_NOTE, PNR_PENDING_TEXT, PNR_NOT_FOUND_TEXT, PNR_RETRY_EVERY, PNR_MAX_TRIES, PNR_UNCHECKED_NOTE } = await import('./trips');
 const { useTimetable } = await import('./timetable');
 const { addDays, istDate } = await import('./search');
 const { istToEpoch } = rail;
@@ -71,6 +71,22 @@ describe('PNR lookup fails, the ticket text has the train', () => {
     expect(c.status).toBe(201);
     const leg = (await load(c.body.token))!.legs[0];
     expect(leg).toMatchObject({ trainNo: '12676', trainName: 'KOVAI SF EXP', from: 'CBE', to: 'ED', schedDep: istToEpoch(D, '15:15'), schedArr: istToEpoch(D, '16:40'), pendingPnr: PNR, fromTicket: true });
+  });
+});
+
+describe('a stray 10-digit number in the ticket text', () => {
+  it('a mobile number next to the e-ticket\'s PNR is never looked up, so it cannot fail the paste', async () => {
+    useTimetable({ trains: {} });
+    const dd = new Date(D + 'T00:00:00Z').toUTCString().split(' ');
+    const day = `${dd[1]}-${dd[2]}-${dd[3]}`;
+    const text = ['Booked From          Boarding At          To', 'COIMBATORE JN (CBE)  COIMBATORE JN (CBE)  ERODE JN (ED)',
+      `Start Date* ${day}   Departure* 15:15 ${day}   Arrival* 16:40 ${day}`, 'PNR          Train No./Name          Class', `${PNR}   12676/KOVAI SF EXP   SECOND SITTING (2S)`,
+      'Agent Mobile 9876543210'].join('\n');
+    const asked: string[] = [];
+    pnrStatus.mockImplementation((async (p: string, o?: any) => { asked.push(p); return notFound(p, o); }) as any);
+    const c = await call('POST', '/trips', { text });
+    expect(c.status).toBe(201);
+    expect(asked).toEqual([PNR]);
   });
 });
 
@@ -171,6 +187,8 @@ describe('ticket picture or e-ticket PDF', () => {
     const r = await call('POST', '/trips', { image: 'data:image/png;base64,iVBORw0KGgo=' });
     expect(r.status).toBe(502);
     expect(r.body.code).toBe('pnr-pending');
+    // the phone never typed it: the full PNR comes back (params.keep) so the Train no. tab can send it with the train
+    expect(r.body.params).toEqual({ pnr: '••••29', keep: PNR });
   });
   it('fields of the wrong shape from the model are dropped', async () => {
     const { parseTicketJson } = await import('./llm');
@@ -185,5 +203,70 @@ describe('Add a train to a trip with a pending PNR', () => {
     const r = await call('POST', `/trips/${c.body.token}/legs`, { text: SMS.replace('CBE-ED', 'TUP-ED').replace('Boarding at CBE', 'Boarding at TUP').replace('DP:15:15', 'DP:15:50') });
     expect(r.status).toBe(200);
     expect((await load(c.body.token))!.legs.map((l) => `${l.from}-${l.to}`)).toEqual(['CBE-TUP', 'TUP-ED']);
+  });
+});
+
+describe('pending PNR retries stay inside the RailKit budget', () => {
+  const byNumber = () => call('POST', '/trips', { trains: [{ trainNo: '12676', date: D, from: 'CBE', to: 'ED', pnr: PNR }] });
+  it('backs off: 10 min for 2 h, then 12 h, then 30 min from 12 h before departure', async () => {
+    const t = (await load((await byNumber()).body.token))!;
+    const l = t.legs[0];
+    const dep = l.schedDep;
+    l.pendingSince = dep - 3 * 86_400_000;
+    expect(pnrRetryGap(l, l.pendingSince + 60_000)).toBe(PNR_RETRY_EVERY);
+    expect(pnrRetryGap(l, l.pendingSince + 3 * 3_600_000)).toBe(12 * 3_600_000);
+    expect(pnrRetryGap(l, dep - 3_600_000)).toBe(30 * 60_000);
+  });
+  it('a definite not-found for over a day stops the retries', async () => {
+    const tok = (await byNumber()).body.token;
+    pnrStatus.mockImplementation(notFound as any);
+    const t = (await load(tok))!;
+    const t0 = Date.now();
+    expect(await retryPendingPnrs(t, t0)).toBe(1);
+    expect(t.legs[0]).toMatchObject({ notFoundSince: t0, pendingTries: 1 });
+    expect(t.legs[0].pnrStopped).toBeUndefined();
+    await retryPendingPnrs(t, t0 + 86_400_000 + 60_000);
+    expect(t.legs[0].pnrStopped).toBe('not-found');
+    expect(pendingPnrDue(t, t0 + 2 * 86_400_000)).toBe(false);
+  });
+  it('an unavailable answer in between restarts the not-found clock', async () => {
+    const t = (await load((await byNumber()).body.token))!;
+    pnrStatus.mockImplementation(notFound as any);
+    const t0 = Date.now();
+    await retryPendingPnrs(t, t0);
+    pnrStatus.mockImplementation(async () => null);
+    await retryPendingPnrs(t, t0 + 3_600_000);
+    expect(t.legs[0].notFoundSince).toBeUndefined();
+  });
+  it('stops after PNR_MAX_TRIES lookups', async () => {
+    const t = (await load((await byNumber()).body.token))!;
+    t.legs[0].pendingTries = PNR_MAX_TRIES - 1;
+    await retryPendingPnrs(t);
+    expect(t.legs[0].pnrStopped).toBe('tries');
+    expect(pendingPnrDue(t, Date.now() + 86_400_000)).toBe(false);
+  });
+  it('the RailKit pause or budget is not counted as a try, and stops the pass', async () => {
+    const t = (await load((await byNumber()).body.token))!;
+    t.legs.push({ ...t.legs[0], id: 'L2' });
+    pnrStatus.mockImplementation((async (_p: string, o?: any) => { o?.onFail?.({ ok: false, why: 'unavailable', reason: 'budget' }); return null; }) as any);
+    expect(await retryPendingPnrs(t, Date.now(), 5)).toBe(1);
+    expect(pnrStatus).toHaveBeenCalledTimes(1);
+    expect(t.legs[0].pendingTries).toBeUndefined();
+  });
+  it('no lookup starts without 3 s left, and each is cut at the time left', async () => {
+    const t = (await load((await byNumber()).body.token))!;
+    expect(await retryPendingPnrs(t, Date.now(), 5, Date.now() + 2_000)).toBe(0);
+    expect(pnrStatus).not.toHaveBeenCalled();
+    await retryPendingPnrs(t, Date.now(), 5, Date.now() + 6_000);
+    expect(pnrStatus.mock.calls[0][1]!.timeoutMs).toBeLessThanOrEqual(6_000);
+  });
+  it('a PNR naming another train: the note says it could not be confirmed (en and code)', async () => {
+    const tok = (await byNumber()).body.token;
+    pnrStatus.mockImplementation(async (p: string) => ({ ...kovai(p), trainNo: '12675' }) as any);
+    await tick();
+    const v = (await call('GET', `/trips/${tok}`)).body;
+    expect(v.dataNotes).toContain('pnrUnchecked');
+    expect(v.dataNotes).not.toContain('pnrPending');
+    expect(v.dataNote).toContain(PNR_UNCHECKED_NOTE.slice(0, -1));
   });
 });

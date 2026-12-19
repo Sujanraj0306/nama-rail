@@ -5,7 +5,7 @@ import { Dict, errText, Lang } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
 import { StationInput } from './StationInput';
-import { clearPnr, keepPnr, keptPnr, maskPnr, offersTrainNo, pnrForMask } from './pendingPnr';
+import { clearPnr, keepPnr, keptPnr, maskPnr, offersTrainNo, pnrForMask, pnrFromError } from './pendingPnr';
 
 /** Warnings from adding tickets (e.g. "saved as 2 separate trips"), shown once on the trip page. */
 export const WARN_KEY = 'nama:warn';
@@ -50,23 +50,28 @@ export function AddTickets({ t, lang }: { t: Dict; lang: Lang }) {
       setErr(e.message === 'bad-image' ? (lang === 'hi' ? 'यह फ़ाइल नहीं खुली। PNG या JPEG स्क्रीनशॉट या ई-टिकट PDF चुनें।' : 'Could not open that file. Use a PNG or JPEG screenshot or the e-ticket PDF.') : e.message === 'too-large' ? t.fileTooLarge : errText(e, lang));
       if (offersTrainNo(e?.code)) {
         setByNumber(true);
-        const p = pnrForMask(typed, e?.params?.pnr);
+        const p = pnrForMask(typed, e?.params?.pnr) ?? pnrFromError(e?.params);
         if (p) { keepPnr(p); setKept(p); }
       }
     } finally { setBusy(false); }
   }
+  const dropKept = () => { clearPnr(); setKept(undefined); };
   const openTrainTab = () => { setTab('train'); setErr(''); setByNumber(false); };
   const tabs = [['paste', 'paste', t.tabPaste], ['photo', 'camera', t.tabPhoto], ['train', 'hash', t.tabTrain]] as const;
   return (
     <section className="card add" aria-labelledby="add-tickets-h">
       <div><h2 id="add-tickets-h"><Icon name="ticket" size={19} />{t.addTickets}</h2><p className="muted small">{t.addTicketsSub}</p></div>
       <div className="seg small3" role="tablist">
-        {tabs.map(([k, ic, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => { setTab(k); setErr(''); setByNumber(false); }}><Icon name={ic} size={16} />{l}</button>)}
+        {tabs.map(([k, ic, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => {
+          // leaving the Train no. tab drops the kept PNR: it must never ride along with an unrelated train later
+          if (tab === 'train' && k !== 'train') dropKept();
+          setTab(k); setErr(''); setByNumber(false);
+        }}><Icon name={ic} size={16} />{l}</button>)}
       </div>
       {tab === 'paste' && <>
         <p className="muted small">{t.pasteHint}</p>
         <textarea aria-label={t.paste} value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="PNR: 24xxxxxx91, Trn: 12xxx, DOJ: 24-12-26 …" />
-        <button className="primary wide" disabled={busy || !text.trim()} onClick={() => run(async () => { const r = await api.create({ text, lang }); clearPnr(); setKept(undefined); opened(r, lang === 'hi' ? 'नई यात्रा' : 'New trip', 'ticket'); }, text)}>{busy ? '…' : t.addTrip}</button>
+        <button className="primary wide" disabled={busy || !text.trim()} onClick={() => run(async () => { const r = await api.create({ text, lang }); dropKept(); opened(r, lang === 'hi' ? 'नई यात्रा' : 'New trip', 'ticket'); }, text)}>{busy ? '…' : t.addTrip}</button>
       </>}
       {tab === 'photo' && <>
         <p className="muted small">{t.photoHint}</p>
@@ -75,13 +80,14 @@ export function AddTickets({ t, lang }: { t: Dict; lang: Lang }) {
           <input type="file" accept="image/*,application/pdf" disabled={busy} onChange={(e) => {
             const f = e.target.files?.[0]; e.target.value = '';
             const pdf = !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
-            if (f) run(async () => opened(await api.create({ image: pdf ? await readPdf(f) : await shrinkImage(f), lang }), lang === 'hi' ? 'नई यात्रा' : 'New trip', 'ticket'));
+            if (f) run(async () => { const r = await api.create({ image: pdf ? await readPdf(f) : await shrinkImage(f), lang }); dropKept(); opened(r, lang === 'hi' ? 'नई यात्रा' : 'New trip', 'ticket'); });
           }} />
         </label>
       </>}
       {tab === 'train' && <>
         <p className="muted small">{t.trainHint}</p>
-        {kept && <div className="banner note pnr-kept"><Icon name="info" size={18} /><span>{t.pnrKept(maskPnr(kept))}</span></div>}
+        {kept && <div className="banner note pnr-kept"><Icon name="info" size={18} /><span>{t.pnrKept(maskPnr(kept))}</span>
+          <button type="button" className="link small pnr-drop" onClick={dropKept}>{t.pnrDrop}</button></div>}
         <TrainForm t={t} lang={lang} busy={busy} onSubmit={(x, from, to) => run(async () => {
           const r = await api.create({ trains: [kept ? { ...x, pnr: kept } : x], lang });
           clearPnr(); setKept(undefined);

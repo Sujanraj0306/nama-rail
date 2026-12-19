@@ -30,6 +30,11 @@ describe('IRCTC booking SMS', () => {
     const f = parseTicketText('PNR-4512345678 TRAIN-12676 DOJ-19-12-2026 SCH DEP-15:15 CLS-2S FROM-CBE TO-ED Current Booking', isStation);
     expect(f).toMatchObject({ pnr: '4512345678', trainNo: '12676', date: '2026-12-19', from: 'CBE', to: 'ED', dep: '15:15', cls: '2S' });
   });
+  it('reads SMS dates without separators ("Dt 19Dec26")', () => {
+    const f = parseTicketText('PNR 4512345678 Trn 12676 Dt 19Dec26 Frm CBE to ED Cls 2S', isStation);
+    expect(f).toMatchObject({ trainNo: '12676', date: '2026-12-19', from: 'CBE', to: 'ED' });
+    expect(parseTicketText('PNR 4512345678 Trn 12676 Dt 19DECEMBER2026 Frm CBE to ED', isStation)?.date).toBe('2026-12-19');
+  });
   it('reads "Frm X to Y" and "Dt"', () => {
     const f = parseTicketText('PNR 4512345678 Trn 12676 Dt 19/12/2026 Frm CBE to ED Cls 2S', isStation);
     expect(f).toMatchObject({ trainNo: '12676', date: '2026-12-19', from: 'CBE', to: 'ED', cls: '2S' });

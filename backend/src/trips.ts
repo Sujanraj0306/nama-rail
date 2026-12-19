@@ -102,7 +102,8 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
   Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, weather: t.weather, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
   fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, reliability: o.reliability, reliabilityAt: o.reliabilityAt, reliabilityDone: o.reliabilityDone, fact: o.fact, factSent: o.factSent,
-    pnr: o.pnr, pendingPnr: o.pendingPnr, pendingAt: o.pendingAt, fromTicket: o.fromTicket, pnrMismatch: o.pnrMismatch, cls: o.cls, bookingStatus: o.bookingStatus }); });
+    pnr: o.pnr, pendingPnr: o.pendingPnr, pendingAt: o.pendingAt, fromTicket: o.fromTicket, pnrMismatch: o.pnrMismatch, cls: o.cls, bookingStatus: o.bookingStatus,
+    pendingSince: o.pendingSince, pendingTries: o.pendingTries, notFoundSince: o.notFoundSince, pnrStopped: o.pnrStopped }); });
   return writeTrip(fresh);
 }
 
@@ -131,7 +132,16 @@ async function legsFromInput(text: unknown, pnrs: unknown, startIdx: number, sta
   const txt = typeof text === 'string' ? text : '';
   // the ticket's own details (SMS or e-ticket text): the trip is built from them when the PNR cannot be checked
   const tickets: TicketFields[] = txt ? parseTickets(txt, isStation) : [];
-  if (!list.length && txt) list = extractPnrs(txt);
+  if (!list.length && txt) {
+    list = extractPnrs(txt);
+    // an e-ticket or agent ticket also carries other 10-digit numbers (a mobile number): when every ticket read names its
+    // PNR, only those and numbers labelled "PNR" are looked up, so a stray number can never fail the whole paste
+    const named = new Set(tickets.map((t) => t.pnr).filter(Boolean));
+    if (tickets.length && tickets.every((t) => t.pnr)) {
+      for (const m of txt.matchAll(/PNR(?:\s*(?:No\.?|Number))?\s*[:\-#]?\s*(\d{10})(?!\d)/gi)) named.add(m[1]);
+      list = list.filter((p) => named.has(p));
+    }
+  }
   if (!list.length && !tickets.length && txt.length > 20) list = await pnrsFromText(txt);
   if (!list.length && !tickets.length) throw new UserError('No 10-digit PNR found. Paste the booking SMS or type the PNR.', 400, 'no-pnr');
   return legsFromPnrs(list, startIdx, started, { tickets, text: txt });
@@ -145,17 +155,22 @@ export const PNR_NOT_FOUND_TEXT = 'PNR not found. Check the 10 digits. If you bo
 /** Notes on the trip screen for a leg whose PNR is not confirmed yet (built from the ticket, or added by number with a PNR). */
 export const FROM_TICKET_NOTE = 'From your ticket. PNR details not confirmed yet.';
 export const PNR_PENDING_NOTE = 'PNR not checked yet. We keep trying and add it when it appears.';
+/** The PNR's retries ended (it names another train, or was not found for a day): the train is still tracked. */
+export const PNR_UNCHECKED_NOTE = 'PNR could not be confirmed. The train is tracked by its number.';
 /** The lookup failed and the ticket gave no train to build from: a definite not-found, else "not checked yet". */
-const pnrError = (pnr: string, why: PnrFail['why']) => (why === 'not-found'
-  ? new UserError(PNR_NOT_FOUND_TEXT, 404, 'pnr-not-found', { pnr: maskPnr(pnr) })
-  : new UserError(PNR_PENDING_TEXT, 502, 'pnr-pending', { pnr: maskPnr(pnr) }));
+/** `keep`: the full PNR, only for a picture or PDF (the phone did not type it, so it cannot keep it for the Train no.
+ *  tab otherwise). It goes back only to the phone that sent the ticket, and never into a log. */
+const pnrError = (pnr: string, why: PnrFail['why'], full = false) => {
+  const params = { pnr: maskPnr(pnr), ...(full ? { keep: pnr } : {}) };
+  return why === 'not-found' ? new UserError(PNR_NOT_FOUND_TEXT, 404, 'pnr-not-found', params) : new UserError(PNR_PENDING_TEXT, 502, 'pnr-pending', params);
+};
 
 /**
  * `started` is when the request began: reading a picture or an SMS with the AI helper uses up part of the budget.
  * A PNR whose lookup fails is built from the ticket's own details when the paste or picture has them (train number,
  * date and both stations), with the PNR kept as `pendingPnr` for the tick; otherwise the error says what to do next.
  */
-async function legsFromPnrs(list: string[], startIdx: number, started = Date.now(), from: { tickets?: TicketFields[]; text?: string } = {}): Promise<TripLeg[]> {
+async function legsFromPnrs(list: string[], startIdx: number, started = Date.now(), from: { tickets?: TicketFields[]; text?: string; picture?: boolean } = {}): Promise<TripLeg[]> {
   if (list.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
   // in parallel, and the timetable only while time is left: a PNR lookup alone can take 10-25 s.
   // Without a current timetable the 2016 timetable fills in (labelled); without either the leg keeps the ticket's own times.
@@ -178,7 +193,7 @@ async function legsFromPnrs(list: string[], startIdx: number, started = Date.now
     tickets = [...tickets, ...read.filter((t) => !tickets.some((x) => x.pnr && x.pnr === t.pnr))];
   }
   const miss = unmatched()[0];
-  if (miss) throw pnrError(miss.pnr, miss.why);
+  if (miss) throw pnrError(miss.pnr, miss.why, !!from.picture);
   const built = await Promise.all([
     ...failed.map((f) => legFromTicket(ticketFor(f.pnr)!, startIdx + f.i, started, f.pnr)),
     // tickets without any PNR in the text (an SMS cut short): built as they are
@@ -483,7 +498,7 @@ export async function createTrip(input: CreateInput) {
   let legs: TripLeg[];
   const warnings: string[] = [];
   if (input.trains !== undefined) { const r = await legsFromTrains(input.trains); legs = r.legs; warnings.push(...r.warnings); }
-  else if (input.image !== undefined) { const r = await readPicture(input.image); legs = await legsFromPnrs(r.pnrs, 0, started, { tickets: r.tickets }); }
+  else if (input.image !== undefined) { const r = await readPicture(input.image); legs = await legsFromPnrs(r.pnrs, 0, started, { tickets: r.tickets, picture: true }); }
   else legs = await legsFromInput(input.text, input.pnrs, 0, started);
   // changes between two different stations: the road time (OSRM or Google, road.ts), 4 s for the whole request and
   // never past the request's budget (slow PNR or schedule lookups leave less; the tick fills the road time in later)
@@ -634,27 +649,56 @@ export async function observations(t: TripMeta, now: number): Promise<Observatio
   return rows.map((r) => r.obs).filter((o): o is Observation => !!o);
 }
 
-/** A pending PNR is asked again at most this often, and only until the journey ends. */
+/** A pending PNR is asked again at most this often (the first hours after it was added, and near departure). */
 export const PNR_RETRY_EVERY = 10 * M;
-const pnrDue = (l: TripLeg, now: number) => !!l.pendingPnr && !l.pnrMismatch && now < l.schedArr && (!l.pendingAt || now - l.pendingAt >= PNR_RETRY_EVERY);
+/** Lookups per leg at most (a mistyped PNR on a trip weeks ahead must not use up the RailKit plan). */
+export const PNR_MAX_TRIES = 40;
+/** Definite not-found answers for this long without a break: the PNR is taken as wrong and no longer asked. */
+export const PNR_NOT_FOUND_STOP = DAY;
+/**
+ * The wait before the next try: 10 min for the first 2 h after the first try (a new booking appearing), 30 min from 12 h
+ * before departure until the journey ends, else 12 h. About 12 + 2 a day + 24 tries for a trip weeks ahead, capped.
+ */
+export function pnrRetryGap(l: TripLeg, now: number): number {
+  if (now - (l.pendingSince ?? now) < 2 * H) return PNR_RETRY_EVERY;
+  if (l.schedDep - now < 12 * H) return 30 * M;
+  return 12 * H;
+}
+const pnrDue = (l: TripLeg, now: number) => !!l.pendingPnr && !l.pnrMismatch && !l.pnrStopped && now < l.schedArr
+  && (!l.pendingAt || now - l.pendingAt >= pnrRetryGap(l, now));
 /** A leg of this trip has a PNR to check again now (no call made). */
 export const pendingPnrDue = (t: TripMeta, now = Date.now()) => !t.demo && t.legs.some((l) => pnrDue(l, now));
 /**
- * From the tick only: check each pending PNR again (RailKit budget applies, at most `max` lookups). When it works and the
- * train is the same, it becomes the leg's PNR (class and booking status from it) and the "not confirmed" note goes; when
- * it names another train, the note stays and nothing changes (a masked line in the log). The caller saves t.
- * Returns how many lookups were made.
+ * From the tick only: check each pending PNR again (RailKit budget applies, at most `max` lookups, none started after
+ * `deadline`, each lookup cut at the time left). When it works and the train is the same, it becomes the leg's PNR (class
+ * and booking status from it) and the "not confirmed" note goes; when it names another train, the note stays and nothing
+ * changes (a masked line in the log). A definite not-found for over a day, or PNR_MAX_TRIES lookups, stops the retries.
+ * When RailKit is paused, out of budget or has no key, nothing is counted and the rest wait for a later run.
+ * The caller saves t. Returns how many lookups were tried (0: nothing changed).
  */
-export async function retryPendingPnrs(t: TripMeta, now = Date.now(), max = 3): Promise<number> {
+export async function retryPendingPnrs(t: TripMeta, now = Date.now(), max = 3, deadline = Infinity): Promise<number> {
   if (t.demo) return 0;
   let n = 0;
   for (const l of t.legs) {
     if (n >= max || !pnrDue(l, now)) continue;
+    const left = deadline - Date.now();
+    if (left < 3_000) break;
     n++;
     l.pendingAt = now;
+    l.pendingSince ??= now;
     const p = l.pendingPnr!;
-    const info = await pnrStatus(p, { timeoutMs: 10_000 });
-    if (!info) continue;
+    let fail: PnrFail | undefined;
+    const info = await pnrStatus(p, { timeoutMs: Math.min(10_000, left), onFail: (f) => { fail = f; } });
+    if (!info) {
+      if (fail && (fail.reason === 'budget' || fail.reason === 'off')) break; // no call made: not counted, later runs
+      l.pendingTries = (l.pendingTries ?? 0) + 1;
+      if (fail?.why === 'not-found') {
+        l.notFoundSince ??= now;
+        if (now - l.notFoundSince > PNR_NOT_FOUND_STOP) { l.pnrStopped = 'not-found'; console.log(`pnr ${maskPnr(p)} not found for a day: no more tries`); }
+      } else l.notFoundSince = undefined;
+      if (!l.pnrStopped && l.pendingTries >= PNR_MAX_TRIES) { l.pnrStopped = 'tries'; console.log(`pnr ${maskPnr(p)} ${PNR_MAX_TRIES} tries: no more`); }
+      continue;
+    }
     if (info.trainNo !== l.trainNo) {
       l.pnrMismatch = true;
       console.log(`pnr ${maskPnr(p)} names train ${info.trainNo}, trip has ${l.trainNo}: not applied`);
@@ -662,6 +706,7 @@ export async function retryPendingPnrs(t: TripMeta, now = Date.now(), max = 3): 
     }
     l.pnr = p;
     l.pendingPnr = undefined; l.pendingAt = undefined; l.fromTicket = undefined;
+    l.pendingSince = undefined; l.pendingTries = undefined; l.notFoundSince = undefined;
     if (info.cls) l.cls = info.cls;
     if (info.status) l.bookingStatus = info.status;
     console.log(`pnr ${maskPnr(p)} confirmed for ${l.trainNo}`);
@@ -809,15 +854,21 @@ function crowdDelay(l: Leg, progressKm: number, now: number): number {
 }
 
 /** Honest notes for a real trip: live data failed (realdata) and/or times from the 2016 timetable (trips). */
-const ticketNote = (t: TripMeta) => (t.legs.some((l) => l.fromTicket) ? 'fromTicket' as const : t.legs.some((l) => l.pendingPnr) ? 'pnrPending' as const : undefined);
+const ticketNote = (t: TripMeta) => {
+  if (t.legs.some((l) => l.fromTicket)) return 'fromTicket' as const;
+  const pending = t.legs.filter((l) => l.pendingPnr);
+  if (!pending.length) return undefined;
+  // retries over (another train, not found for a day, or the cap): "we keep trying" would no longer be true
+  return pending.every((l) => l.pnrMismatch || l.pnrStopped) ? 'pnrUnchecked' as const : 'pnrPending' as const;
+};
 function dataNote(t: TripMeta): string | undefined {
   if (t.demo) return undefined;
   const tn = ticketNote(t);
-  const notes = [tn === 'fromTicket' ? FROM_TICKET_NOTE.slice(0, -1) : tn === 'pnrPending' ? PNR_PENDING_NOTE.slice(0, -1) : undefined, t.dataNote, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? OLD_TIMETABLE_NOTE : undefined].filter(Boolean);
+  const notes = [tn === 'fromTicket' ? FROM_TICKET_NOTE.slice(0, -1) : tn === 'pnrPending' ? PNR_PENDING_NOTE.slice(0, -1) : tn === 'pnrUnchecked' ? PNR_UNCHECKED_NOTE.slice(0, -1) : undefined, t.dataNote, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? OLD_TIMETABLE_NOTE : undefined].filter(Boolean);
   return notes.length ? notes.join('. ') : undefined;
 }
 /** The same notes as codes, for the app to show in the user's language. */
-type NoteCode = 'fromTicket' | 'pnrPending' | 'liveDown' | 'timetable2016';
+type NoteCode = 'fromTicket' | 'pnrPending' | 'pnrUnchecked' | 'liveDown' | 'timetable2016';
 function dataNoteCodes(t: TripMeta): NoteCode[] | undefined {
   if (t.demo) return undefined;
   const codes = [ticketNote(t), t.dataNote ? 'liveDown' as const : undefined, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? 'timetable2016' as const : undefined].filter((x): x is NoteCode => !!x);

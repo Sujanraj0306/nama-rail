@@ -31,7 +31,7 @@ const D = {
     addTickets: 'Add your tickets (PNR)', addTicketsSub: 'One ticket or many. Trains that connect become one trip.',
     tabPaste: 'Paste', tabPhoto: 'Screenshot', tabTrain: 'Train no.',
     photoHint: 'A screenshot or the PDF of your e-ticket. We read the PNR, train and stations from it.', photoPick: 'Choose a screenshot or PDF', photoReading: 'Reading your ticket…',
-    pnrByNumber: 'Add the train by number', pnrKept: (p: string) => `PNR ${p} is kept: we add it to this train when it can be checked.`,
+    pnrByNumber: 'Add the train by number', pnrKept: (p: string) => `PNR ${p} is kept: we add it to this train when it can be checked.`, pnrDrop: 'Forget this PNR',
     fileTooLarge: 'That file is too large. Use one under 4 MB.',
     trainHint: 'No PNR yet? Add the train by its number and date.', trainNo: 'Train number', boardAt: 'Get on at', getOffAt: 'Get off at', addTrain: 'Add this train',
     orByNumber: 'Add it by train number instead', orByPnr: 'Add it by PNR instead',
@@ -143,7 +143,7 @@ const D = {
     addTickets: 'अपने टिकट जोड़ें (PNR)', addTicketsSub: 'एक या कई टिकट। जुड़ने वाली ट्रेनें एक यात्रा बनती हैं।',
     tabPaste: 'पेस्ट', tabPhoto: 'स्क्रीनशॉट', tabTrain: 'ट्रेन नंबर',
     photoHint: 'अपने ई-टिकट का स्क्रीनशॉट या PDF। हम उसमें से PNR, ट्रेन और स्टेशन पढ़ते हैं।', photoPick: 'स्क्रीनशॉट या PDF चुनें', photoReading: 'टिकट पढ़ रहे हैं…',
-    pnrByNumber: 'ट्रेन नंबर से जोड़ें', pnrKept: (p: string) => `PNR ${p} रखा गया है: जाँच हो पाने पर हम इसे इस ट्रेन से जोड़ देंगे।`,
+    pnrByNumber: 'ट्रेन नंबर से जोड़ें', pnrKept: (p: string) => `PNR ${p} रखा गया है: जाँच हो पाने पर हम इसे इस ट्रेन से जोड़ देंगे।`, pnrDrop: 'यह PNR हटाएँ',
     fileTooLarge: 'यह फ़ाइल बहुत बड़ी है। 4 MB से छोटी फ़ाइल चुनें।',
     trainHint: 'अभी PNR नहीं? ट्रेन नंबर और तारीख़ से जोड़ें।', trainNo: 'ट्रेन नंबर', boardAt: 'कहाँ चढ़ेंगे', getOffAt: 'कहाँ उतरेंगे', addTrain: 'यह ट्रेन जोड़ें',
     orByNumber: 'ट्रेन नंबर से जोड़ें', orByPnr: 'PNR से जोड़ें',
@@ -265,6 +265,7 @@ const HI_NOTES: Record<string, string> = {
   recPartly: 'कुछ ट्रेन खोजें नहीं हो पाईं; सूची अधूरी हो सकती है।',
   fromTicket: 'आपके टिकट से। PNR की जानकारी अभी पक्की नहीं हुई',
   pnrPending: 'PNR अभी जाँचा नहीं जा सका। हम कोशिश करते रहेंगे और मिलते ही जोड़ देंगे',
+  pnrUnchecked: 'PNR पक्का नहीं हो सका। ट्रेन उसके नंबर से ट्रैक हो रही है',
 };
 export const noteText = (code: string | undefined, english: string | undefined, lang: Lang) => (lang === 'hi' && code && HI_NOTES[code]) || english || '';
 

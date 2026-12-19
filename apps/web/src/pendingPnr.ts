@@ -17,6 +17,8 @@ export function pnrForMask(text: string, masked?: string): string | undefined {
   const hit = tail ? all.filter((p) => p.endsWith(tail)) : all;
   return hit.length === 1 ? hit[0] : undefined;
 }
+/** The full PNR the server sends back for a picture or PDF (params.keep: the phone never typed it). */
+export const pnrFromError = (params?: Record<string, string>) => (params && /^\d{10}$/.test(params.keep ?? '') ? params.keep : undefined);
 export function keepPnr(pnr: string, now = Date.now(), s = box()) {
   if (/^\d{10}$/.test(pnr)) s?.setItem(KEY, JSON.stringify({ pnr, at: now }));
 }
