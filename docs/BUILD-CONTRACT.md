@@ -152,6 +152,39 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - Auth header: `Authorization: Bearer <idToken>`. Local mode (no COGNITO_POOL_ID) signs its own HMAC tokens with the same API.
 - WhatsApp webhook `POST /whatsapp`: a message `LOGIN <6 digits>` completes a pending login for that WhatsApp number.
 
+## Web: offline tracking (g1-offline, 19 Dec)
+No new server fields. The app relies on these view fields (all already sent, all optional for older servers):
+`legs[].stops[] { code, name, lat, lon, arr?, dep? }` (every stop of the passenger's part of each leg: the route geometry
+offline), `legs[].delayMin` + `dataAt` (the last live delay), `connections`, `alerts[].key` (signature for no repeats),
+and from main (Group 0) `position?: { trainNo, legId, lat, lon, stnCode, …, at, sweepAt, source: 'live-map' }`.
+- Saved on the phone: the whole view at every successful `GET /trips/:token` (IndexedDB `trip:<token>` = `{ view, savedAt }`).
+  A poll that hangs 12 s, fails to connect, or gets a 5xx answer uses that copy (offline: true), as does `navigator.onLine === false`.
+  The app also checks at once on the browser's `online`/`offline` events.
+- Map tiles: while online and the trip is not over, the app sends about 400 OpenFreeMap tile URLs along the route (zoom 5
+  up to 11 while they fit, plus zoom 12-13 around change and get-down stations) to the service worker
+  (`postMessage({ type: 'nama-prefetch-tiles', urls }, [port])`, answer `{ ok, failed }`), once per route a week
+  (`localStorage nama:tiles:<token>`), never under automation (`navigator.webdriver`) or data saver. Cache `route-tiles`
+  (at most 1,600, oldest dropped) is served before the `tiles` cache. No tiles: plain background; route line, station dots
+  and markers still draw. No style within 10 s: plain background.
+- Marker and label: online with `position` whose `sweepAt` (else `at`) is under 15 min old → "Live position · <time>";
+  otherwise the timetable with the last delay at the current clock → "Estimate"; offline from a usable GPS fix →
+  "Estimate from GPS". The marker element `.mk-train` carries `data-lat`, `data-lon`, `data-kind` (`live|estimate|gps`).
+- Offline GPS: a fix counts when accuracy ≤ 500 m and it is under 2 min old (else: timetable + last delay, with a line saying
+  why); it must lie within `routeToleranceKm` of the straight line between two stops (3 km, or 15% of that stretch, at most
+  25 km); the leg is the one the clock says, else any leg from 1 h before its departure to 12 h after its arrival whose
+  route the fix is on. Delay = fix time − timetable time at that place (0 while standing at a station before its departure).
+  ETA: GPS speed for the last 30 km, else timetable + that delay. Engine helpers: `placeOnRoute`, `placeAtProgress`,
+  `delayAtPlace`, `cumulativeKm`, `routeToleranceKm` (geo.ts).
+- No repeats: offline the phone's monitor starts at the levels the server already alerted; an alert whose signature
+  (`<legA>><legB>:<level>`, `arrive:<train>><code>:<min>`) is in the saved view or was shown by the phone in the last 3 h is
+  not shown. Notifications use the server's push tags (`nama-/t/<token>`, `nama-/t/<token>?arrive=<code>`), so a push that
+  arrives after reconnecting replaces the phone's own. Back online the server's view replaces the phone's alerts.
+- Screen Wake Lock while a trip is tracked (toggle, default on, `localStorage nama:wake`); the screen always says tracking
+  pauses when the app is closed or the phone is locked.
+- Test mode (localhost, 127.0.0.1, *.localhost only): `/t/<token>?simulateGps=1` replays a fix every 1.5 s along the running
+  leg (`&simSpeed=<km/h>`, default 90) through the same path as real GPS; `&blockNetwork=1` makes trip polls fail as offline.
+  Replayed fixes are never shared (`/position`). E2E: `e2e/offline_steps.py`.
+
 ## Stations, cities and change times (all India)
 - Codes are current codes (PNRs and RailKit use them). Old codes are aliases everywhere (search, trains, PNRs, 2016 timetable):
   CSTM→CSMT, BCT→MMCT, ALD→PRYJ, ALY→PRRB, MGS→DDU, HBJ→RKMP, JHS→VGLB, FD→AYC, KCVL→TVCN, MUV→BSBS. Data:
