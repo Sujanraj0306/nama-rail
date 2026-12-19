@@ -1,4 +1,4 @@
-import { ConnectionResult, defaultTransfer, prettyStation, Trip } from '@nama/engine';
+import { changeRelation, ConnectionResult, defaultTransfer, prettyStation, Trip } from '@nama/engine';
 import { availability, fare, istYmd, station, stationAsync, TrainOption, trainsBetweenResult, TripLeg, within } from './rail';
 import { summarise } from './llm';
 import { Hotel, HotelSource, StayOpts, stayFor } from './stay';
@@ -48,6 +48,17 @@ async function withPrices(opts: TrainOption[], classes: string[], top: number): 
 // plan-B summary 12 s more, inside API Gateway's 29 s. Late prices still land in the cache for the next poll.
 const PRICES_BY_MS = 14_000;
 
+/**
+ * Minutes to allow before a train from `from` when stranded at `at`, or null when it is not an option from here: 20 min
+ * to change platforms; a same-city station (e.g. GTNR for LKO) needs the cross-town allowance. A train from another town
+ * (the live search also lists nearby towns, e.g. Mettupalayam for Coimbatore) is not offered, even within road distance:
+ * the stranded passenger is not told about a road trip here, and the trip's road time does not apply to it.
+ */
+export function changeGap(at: string, from: string): number | null {
+  if (from === at) return 20;
+  return changeRelation(at, from, station) === 'nearby' ? null : defaultTransfer(at, from, station);
+}
+
 /** Real trains from the change station: onward to the final stop and back home, today and tomorrow. Never samples. */
 async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
   const started = Date.now();
@@ -55,9 +66,7 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
   const days = [istYmd(c.expectedArr), istYmd(c.expectedArr + DAY)];
   const search = (to: string) => (to === c.at ? Promise.resolve([]) : Promise.all(days.map((d) => trainsBetweenResult(c.at, to, d))));
   const [on, bk] = await Promise.all([search(finalTo), search(home)]);
-  // 20 min to change platforms; a same-city station (e.g. GTNR for LKO) needs the cross-town allowance; a train from
-  // another city (the live search also lists nearby towns) is not an option from here
-  const gap = (o: TrainOption) => (o.from === c.at ? 20 : defaultTransfer(c.at, o.from, station));
+  const gap = (o: TrainOption) => changeGap(c.at, o.from);
   const usable = (rs: Awaited<ReturnType<typeof trainsBetweenResult>>[]) => rs.flatMap((r) => r.list)
     .filter((o) => { const g = gap(o); return o.runsOnDate && g !== null && o.dep > c.expectedArr + g * M; })
     .sort((a, b) => a.dep - b.dep);

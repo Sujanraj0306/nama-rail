@@ -1,5 +1,5 @@
 import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
-import type { ArrivalView, ConnectionResult, Level } from '@nama/engine';
+import type { ArrivalView, ConnectionResult, Level, TransferInfo } from '@nama/engine';
 import { authHeader, refreshSession } from './session';
 import { deviceId } from './device';
 
@@ -40,8 +40,11 @@ export interface Option {
   trainNo: string; trainName: string; from: string; to: string; fromName: string; toName: string; dep: number; arr: number; durationMin: number;
   classes: string[]; runsOnDate: boolean; runningDaysUnknown?: boolean; fare?: { cls: string; perPerson: number; total: number }; seats?: string; bookUrl: string;
 }
-/** transferMin null or impossible: the two trains are in different cities (red, never green), with the reason */
-export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin?: number | null; level: Level; totalFare?: number; perPerson?: number; impossible?: boolean; reason?: string }
+/**
+ * transferMin null or impossible: the two trains are in different cities (red, never green), with the reason.
+ * transfer: a change between two different stations by road (same city or a nearby town): km, road time, approx. fares.
+ */
+export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin?: number | null; level: Level; totalFare?: number; perPerson?: number; impossible?: boolean; reason?: string; transfer?: TransferInfo }
 /** what a search looked up (all optional: older servers send none) */
 export interface SearchMeta {
   /** RailKit SDK calls this search made (cache hits not counted) */

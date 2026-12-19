@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { istToEpoch } from './rail';
-import { changeCandidates, oldSchedule, oldTrainName, oldTrainsBetween, rankCandidates, trainsAt, useTimetable } from './timetable';
+import { changeCandidates, oldSchedule, oldTrainName, oldTrainsBetween, rankCandidates, roadChangePairs, trainsAt, useTimetable } from './timetable';
 
 const M = 60_000;
 
@@ -97,5 +97,20 @@ describe('changeCandidates ranking', () => {
     expect(changeCandidates('LKO', 'DBG')).toEqual([]);
     expect(oldSchedule('12554', '2026-12-24')).toBeNull();
     expect(trainsAt('LKO')).toEqual([]);
+  });
+});
+
+describe('changes by road to a nearby town (real 2016 file)', () => {
+  it('Madurai -> Udagamandalam: no train meets, so Coimbatore Jn by road to Mettupalayam first, then Coonoor', () => {
+    expect(rankCandidates('MDU', 'UAM')).toEqual([]);
+    expect(roadChangePairs('MDU', 'UAM', 4)).toEqual([['CBE', 'MTP'], ['CBE', 'ONR']]);
+    expect(roadChangePairs('MDU', 'UAM', 1)).toEqual([['CBE', 'MTP']]);
+    expect(roadChangePairs('MDU', 'UAM', 0)).toEqual([]);
+  });
+  it('every pair is two different places within the nearby limit, never next to the start', () => {
+    for (const [a, b] of roadChangePairs('MDU', 'SBC', 4)) {
+      expect(a).not.toBe(b);
+      expect(rankCandidates('MDU', 'SBC').map((c) => c.code)).not.toContain(a);
+    }
   });
 });

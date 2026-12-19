@@ -61,6 +61,23 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   (`pk: 'WEB#<code>', sk: 'LIST'`); `SEARCH_DAILY_CAP` 30 per IST day and `SEARCH_MONTHLY_CAP` 900 per IST month
   (`pk: 'WEBSEARCH', sk: 'D#…' / 'M#…'`), then empty with `source: 'none'`. Only the hotels function holds the key; the API
   and tick get `WEB_SEARCH_ON=1`. Log `websearch <code> <provider> <status> <n>` (no key, no query).
+- **Road times** (road.ts, Group 4) for a change between two different stations (same city or a nearby town): Google Routes
+  API (`computeRoutes`, DRIVE, TRAFFIC_UNAWARE, field mask `routes.distanceMeters,routes.duration`) when `GOOGLE_MAPS_KEY` is
+  set, `GOOGLE_ROUTES_DAILY_CAP` (200) per IST day; else, and when Google fails, the public OSRM server
+  (`https://router.project-osrm.org/route/v1/driving/lon1,lat1;lon2,lat2?overview=false`, `OSRM_URL` to change it,
+  User-Agent `NamaRail/0.1 (hackathon)`, one request at a time, `ROAD_DAILY_CAP` 1000 per IST day; counters
+  `pk: 'ROADAPI', sk: 'OSRM#D#…' / 'GROUTES#D#…'`). Stored `road.min` is the provider's own driving time (one decimal);
+  provider times assume empty roads, so the engine multiplies them by `providerTimeFactor` (1.2) each time a change is
+  evaluated (`roadMinutes()`): a new factor applies at once to cached pairs and saved trips. An estimate's `min` is final.
+  OSRM answers are cached per station pair 30 days (`pk: 'ROAD#<a>#<b>', sk: 'META', road: { km, min, source }`); Google
+  answers are not put in that shared cache (Google's terms), only on the trip that asked. Asked at `POST /trips` (4 s for
+  the whole request, then the estimate, and never past the request's 26 s budget: slow PNR or schedule lookups leave less
+  or none) and by the tick for a trip whose change still has no road time (each pair at most hourly, before tracking
+  starts too; at most 3 trips per tick run, after every trip has been evaluated and alerted, with the run's time left).
+  Searches read the cache only. Recovery's onward list keeps trains from the same station or the same city only (a train
+  from a nearby town is not offered there).
+  Failure, timeout or a cap: the engine's estimate, labelled. `ROAD_PROVIDER=off` turns the calls off (unit tests are off
+  unless `ROAD_PROVIDER=on`). Log `road <a>-<b> <provider> ok|fail <ms>` (station codes only).
 - **Weather** (weather.ts, Group 5): Open-Meteo forecast API (free, no key, data CC BY 4.0; the app credits
   "Weather data by Open-Meteo.com" with a link to https://open-meteo.com/). Fetched ONLY in the tick, never in a request,
   never for the demo: first check within 24 h of the first departure, again within the hour before it, then every hour
@@ -113,13 +130,19 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - `meta = { railkitCalls, changesSearched, changePlaces, changePlaceNames, faresSearched }`: `railkitCalls` = RailKit SDK
     calls this search made (cache hits not counted); `changePlaces` = main station of each change city asked about (best
     first, up to 4); `changePlaceNames` = their current names, same order.
+  - Changes by road (Group 4): when fewer than 4 same-place change places exist, the places left are filled with
+    `[A, B]` pairs (`roadChangePairs` in timetable.ts): a train ends at A, the next leaves B, another town within 60 km
+    where no train meets (Madurai → Udagamandalam: Coimbatore Jn by road to Mettupalayam). `changePlaces[i]` is then A
+    (one code may appear twice) and `changePlaceNames[i]` reads `Coimbatore Jn → Mettupalayam`; the route has `transfer`.
   - One-change places come from the whole network by city (`rankCandidates` in timetable.ts). A change may arrive at one
     station of a city and leave from another: `transferMin` is then the cross-town time and `changeName` reads
     `Chennai Egmore → MGR Chennai Central (Chennai Central)`; `changeAt` stays the arrival station.
   - `Option = { trainNo, trainName, from, to, fromName, toName, dep, arr, durationMin, classes: string[], runsOnDate: boolean,
      fare?: { cls, perPerson, total }, seats?: string }` (dep/arr epoch ms, IST-correct)
-  - `Route = { legs: [Option, Option], changeAt, changeName, changeMin, level: Level, totalFare?, perPerson? }`
+  - `Route = { legs: [Option, Option], changeAt, changeName, changeMin, level: Level, totalFare?, perPerson?, transfer? }`
     level from the engine's transfer rules (`defaultTransfer`) and `levelForMargin(changeMin - transfer)`.
+    `transfer` (new, optional): the change is between two different stations by road (same city or a nearby town), the
+    same `TransferInfo` as a trip's connection (below); its road time is the cached one or the estimate, never a live call.
   - Fares/seats fetched only for the top 3 options (budget). Group total = perPerson × pax.
   - `bookUrl` for IRCTC on each Option (prefilled where possible).
 - `POST /trips` accepts any of (backward compatible): `{ demo: true }`, `{ text }`, `{ pnrs: [] }`,
@@ -134,6 +157,22 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   Response: `{ token, code, warnings, trips?: [{ token, code }] }`: when several tickets do not connect they become
   several trips (`trips` lists all; `token` is the first). If the request carries a valid `Authorization: Bearer <idToken>`
   the trips are linked to the user's account.
+- `GET /trips/:token` view: `connections[i].transfer?` (new, Group 4) when train i ends at one station and train i+1
+  leaves from another (same city, or a town within 60 km): `TransferInfo = { from, to, fromName, toName, kind:
+  'same-city'|'nearby', km, roadMin, source: 'osrm'|'google'|'estimate', transferMin, bufferMin, cabFare: { low, high },
+  autoFare?: { low, high }, busFare: { low, high }, directionsUrl? }`. `km`/`roadMin`: road distance and driving minutes;
+  `transferMin`: what the margin allows (road + `bufferMin`, or the city's cross-town time for a same-city change whose road
+  time is not known yet); fares in rupees, typical rates x km (`packages/engine/data/transfer-rates.json`), shown as
+  "approx."; `autoFare` only up to 50 km; `directionsUrl` =
+  `https://www.google.com/maps/dir/?api=1&origin=<lat,lon>&destination=<lat,lon>&travelmode=driving`. The family view
+  has it too. When the change is not comfortable (Tight or worse) the connection's reason ends with e.g. `Mettupalayam is
+  about 50 min by road from Coimbatore JN; with getting out and in at the stations allow 1 h 11 min, and you have 50 min.`
+  (`(estimate)` after the station name when the road time is an estimate).
+  `roadMin` already counts `providerTimeFactor` (an offline phone divides it out before passing it back to the engine).
+  The app shows a same-city change whose road time is not known yet (`kind: 'same-city'`, `source: 'estimate'`) with the
+  km and the city's cross-town time only (`1 h 15 min to cross town`), never the straight-line guess of the minutes.
+  Stored on the trip row: `roads?: Record<'CBE>MTP', { km, min, source, at }>` (min as the provider gave it) and
+  `roadTried?: Record<'CBE>MTP', epoch>` (when each pair was last asked).
 - `GET /trips/:token` view adds: `tracking: { from: epoch, started: boolean }`, `dataNote?: string`,
   `legs[].scheduleSource: 'live'|'railkit'|'timetable2016'|'demo'`, `legs[].checkedAt?`,
   `arrivals: [{ code, name, etaAt, minutesAway, final: boolean }]` (stations where the user gets down).
@@ -256,11 +295,20 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   (Mumbai: TNA, KYN, BSR; Delhi: GZB, FDB, SSB; Varanasi: DDU; Kochi: AWY) is the same city for changes and searches, but
   `cityProper()` is undefined for it (own change place and hotel search place). Stations not in a group: within 12 km of the
   other station, or of the NEAREST station of the other's city when that one is in a group, is one city. Old code CP = KOAA.
-- `defaultTransfer(at, nextFrom, coords?)` → minutes or `null`: same station 30 (big junction: junctions.json plus an
-  all-zone list) or 15; same city, other station: cross-town 75 (Mumbai 120, Kolkata 90, Delhi 90); different cities: `null`.
-  The engine then marks the connection `impossible: true`, level red, reason `Train X ends at A but train Y starts at B:
-  different cities. This change is not possible; check the tickets.` (finite numbers, no fake transfer time). Positions
-  unknown on both sides: 75 as before. Trip warnings use the same three cases.
+- `defaultTransfer(at, nextFrom, coords?, road?)` → minutes or `null` (Group 4: `transferPlan()` gives the same minutes plus
+  the `TransferInfo`): same station 30 (big junction: junctions.json plus an all-zone list) or 15; same city, other
+  station: the road time + 20 min station buffer when `road` knows it, else cross-town 75 (Mumbai 120, Kolkata 90, Delhi 90);
+  another city or town whose station is within 60 km in a straight line (`changeRelation()` = `'nearby'`, e.g. Coimbatore
+  Jn → Mettupalayam): the road time + 20 min, else the estimate (straight km x 1.3 at 35 km/h) + 20; farther (different
+  cities): `null`. Rules and fares in one file, `packages/engine/data/transfer-rates.json` (`nearbyKm`, `stationBufferMin`,
+  `roadFactor`, `avgSpeedKmh`, `providerTimeFactor`, cab/auto/bus rates). Engine `Options.road(from, to)` passes known road
+  times (the backend: the trip's `roads`; the phone offline: the view's `transfer`s). `canChange()` (same station, same city
+  or nearby) decides grouping tickets into one trip, joining trips and search route pairs.
+  Different cities: the engine marks the connection `impossible: true`, level red, reason `Train X ends at A but train Y
+  starts at B: different cities. This change is not possible; check the tickets.` (finite numbers, no fake transfer time).
+  Positions unknown on both sides: 75 as before. Trip warnings use the same cases; a nearby town reads `You change stations
+  by road: Coimbatore JN → Mettupalayam, about 45 km and 50 min by road. We allow 1 h 11 min with getting out and in at
+  the stations.` (and is not a broken connection).
 - `scripts/coverage-check.mjs`: 20 city pairs in every region through `/api/search` (date 3 days ahead), markdown table of
   direct trains, one-change routes, fares, names resolved and `railkitCalls`; at most ~150 RailKit calls (fares for the first
   5 pairs, changes=1 only where no direct train runs plus 3 pairs, stops past 140). `BASE=<app url> node scripts/coverage-check.mjs`.
@@ -280,4 +328,4 @@ Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports
 
 ## Ports for local server + e2e per unit
 realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121,
-g5-weather 3135.
+g4-transfer 3134, g5-weather 3135.

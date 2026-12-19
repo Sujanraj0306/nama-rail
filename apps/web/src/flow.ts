@@ -3,7 +3,7 @@
  * The risk level itself always comes from the engine (arithmetic); these only word it.
  */
 import type { ConnectionResult } from '@nama/engine';
-import { prettyStation, sameCity } from '@nama/engine';
+import { canChange, prettyStation } from '@nama/engine';
 import type { Lang } from './i18n';
 
 const M = 60_000, H = 3_600_000, DAY = 86_400_000, IST = 5.5 * H;
@@ -179,12 +179,12 @@ export function orderTrips<T extends TripItem>(items: T[], now: number, keepMs =
 }
 
 type LegLike = { from: string; to: string; schedDep: number; schedArr: number; stops?: { code: string; lat: number; lon: number }[] };
-/** "Join with the next trip" only when trip b can follow trip a: b leaves after a arrives, from the same station or city. */
+/** "Join with the next trip" only when trip b can follow trip a: b leaves after a arrives, from the same station or city, or a nearby town by road. */
 export function tripsConnect(a: { legs: LegLike[] }, b: { legs: LegLike[] }): boolean {
   const x = a.legs[a.legs.length - 1], y = b.legs[0];
   if (!x || !y || !(y.schedDep > x.schedArr)) return false;
   const at = (code: string) => [...a.legs, ...b.legs].flatMap((l) => l.stops ?? []).find((s) => s.code === code);
-  return sameCity(x.to, y.from, at);
+  return canChange(x.to, y.from, at);
 }
 
 /** Scale a picture to fit within `max` px on its longer side (never enlarged). */
