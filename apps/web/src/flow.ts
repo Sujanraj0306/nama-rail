@@ -44,24 +44,57 @@ export function dur(min: number, lang: Lang = 'en'): string {
 }
 
 export type Phase = 'before' | 'running' | 'done';
+
 /**
- * Countdown to the first departure: 'Starts in 1 day 3 h' a day or more ahead, 'Departs in 1 h 20 min' within a day,
+ * Time until a train leaves (`left` ms, more than 0), in the largest sensible units. Every unit is a whole number rounded
+ * down, so it never says more time than is left, and each band starts exactly at its edge:
+ *   14 days or more   'In 2 weeks 3 days' ('In 2 weeks' when the days are 0; '1 day' singular)   '2 हफ़्ते 3 दिन में'
+ *   1 to 13 days      'In 3 days' / 'In 1 day'                                                      '3 दिन में'
+ *   1 h to under 24 h 'In 5 h 20 min' ('In 5 h' when the minutes are 0)                             '5 घं 20 मि में'
+ *   1 to 59 min       'Departs in 12 min'                                                           '12 मि में रवाना'
+ *   under 1 min       'Departs now'                                                                 'अभी रवाना'
+ */
+export function timeToGo(left: number, lang: Lang = 'en'): string {
+  const hi = lang === 'hi';
+  if (left < M) return hi ? 'अभी रवाना' : 'Departs now';
+  if (left < H) {
+    const m = Math.floor(left / M);
+    return hi ? `${m} मि में रवाना` : `Departs in ${m} min`;
+  }
+  if (left < DAY) {
+    const h = Math.floor(left / H), m = Math.floor((left % H) / M);
+    return hi ? `${h} घं${m ? ` ${m} मि` : ''} में` : `In ${h} h${m ? ` ${m} min` : ''}`;
+  }
+  const d = Math.floor(left / DAY);
+  const days = (n: number) => (hi ? `${n} दिन` : `${n} ${n === 1 ? 'day' : 'days'}`);
+  if (d < 14) return hi ? `${days(d)} में` : `In ${days(d)}`;
+  // 'हफ़्ते' before 'में' is right for one week too (oblique case); in English 1 week is singular
+  const w = Math.floor(d / 7), r = d % 7;
+  const weeks = hi ? `${w} हफ़्ते` : `${w} ${w === 1 ? 'week' : 'weeks'}`;
+  return hi ? `${weeks}${r ? ` ${days(r)}` : ''} में` : `In ${weeks}${r ? ` ${days(r)}` : ''}`;
+}
+
+/**
+ * Countdown to the first departure: `timeToGo` before it ('In 3 days', 'In 5 h 20 min', 'Departs in 12 min'),
  * 'On the way' between the first departure and the last arrival, 'Trip finished' after.
  */
 export function countdown(firstDep: number, lastArr: number, now: number, lang: Lang = 'en'): { phase: Phase; text: string } {
   const hi = lang === 'hi';
   if (now >= lastArr) return { phase: 'done', text: hi ? 'यात्रा पूरी हुई' : 'Trip finished' };
   if (now >= firstDep) return { phase: 'running', text: hi ? 'यात्रा जारी है' : 'On the way' };
-  const left = firstDep - now;
-  if (left >= DAY) {
-    const d = Math.floor(left / DAY), h = Math.floor((left % DAY) / H);
-    const days = hi ? `${d} दिन` : `${d} ${d === 1 ? 'day' : 'days'}`;
-    const hours = h ? (hi ? ` ${h} घंटे` : ` ${h} h`) : '';
-    return { phase: 'before', text: hi ? `${days}${hours} में शुरू` : `Starts in ${days}${hours}` };
-  }
-  const m = Math.max(1, Math.ceil(left / M));
-  return { phase: 'before', text: hi ? `${dur(m, 'hi')} में रवाना` : `Departs in ${dur(m)}` };
+  return { phase: 'before', text: timeToGo(firstDep - now, lang) };
 }
+
+/**
+ * My trips, inside a trip of two or more trains: each train that has not left yet gets its own countdown (null once it
+ * has left). A one-train trip gets none here: the trip's own countdown already says it.
+ */
+export function legCountdowns(legs: { schedDep: number }[], now: number, lang: Lang = 'en'): (string | null)[] {
+  return legs.map((l) => (legs.length > 1 && l.schedDep > 0 && now < l.schedDep ? timeToGo(l.schedDep - now, lang) : null));
+}
+
+/** How often a countdown on screen is redrawn (minutes are the smallest unit shown). */
+export const COUNTDOWN_TICK_MS = 15_000;
 
 /** Minutes between arriving and the next train leaving (negative: it leaves before you get there). */
 export const changeGap = (c: Pick<ConnectionResult, 'expectedArr' | 'expectedDep'>) => Math.round((c.expectedDep - c.expectedArr) / M);
