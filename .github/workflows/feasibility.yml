@@ -16,6 +16,7 @@ jobs:
         run: npm i --no-save --no-package-lock railkit@6 && node scripts/railkit-probe.mjs
         env:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
+          ONLY: ${{ contains(github.event.head_commit.message, '[rk-history]') && 'history' || '' }}
       - run: node scripts/wa-probe.mjs
         env:
           WA_TOKEN: ${{ secrets.WA_TOKEN }}
