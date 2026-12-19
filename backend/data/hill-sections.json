@@ -1,0 +1,21 @@
+{
+  "_comment": "Hill and ghat sections for the landslide watch (backend/src/hazards.ts). A section is on a route when at least minStations (default 2) of its station codes are stops of the train between where the passenger boards and gets off (so a train that only ends at NJP or KLK is not on the hill line). Codes are current station codes (datameet stations.json; NHLG/HFG for New Haflong as RailKit may use either). Thresholds: rain in the 48 h up to the hour the train is due there (Open-Meteo hourly precipitation, recorded part plus forecast part); IMD calls 64.5 mm in a day 'heavy rain' and 115.6 mm 'very heavy rain'.",
+  "thresholds": {
+    "heavy48Mm": 100,
+    "heavy24Mm": 64.5,
+    "veryHeavy48Mm": 200,
+    "veryHeavy24Mm": 115.6,
+    "minHours": 40
+  },
+  "sections": [
+    { "id": "nilgiri", "name": "Mettupalayam–Ooty", "nameHi": "मेट्टुपालयम–ऊटी", "stations": ["MTP", "ONR", "WEL", "ARV", "KXT", "LOV", "UAM"] },
+    { "id": "kalka-shimla", "name": "Kalka–Shimla", "nameHi": "कालका–शिमला", "stations": ["KLK", "DMP", "BOF", "SOL", "KDZ", "SGS", "TVI", "SHZ", "SML"] },
+    { "id": "konkan", "name": "Konkan (Roha–Thokur)", "nameHi": "कोंकण (रोहा–ठोकुर)", "stations": ["ROHA", "KHED", "CHI", "SGR", "RN", "VID", "KKW", "SNDD", "KUDL", "KRMI", "MAO", "CNR", "KAWR", "GOK", "MRDW", "BTKL", "BYNR", "UD", "TOK"] },
+    { "id": "lumding-badarpur", "name": "Lumding–Badarpur", "nameHi": "लमडिंग–बदरपुर", "stations": ["LMG", "MBG", "MXR", "NHLG", "HFG", "JTG", "DTC", "DCA", "BPB"] },
+    { "id": "darjeeling", "name": "Darjeeling", "nameHi": "दार्जिलिंग", "stations": ["NJP", "SGUJ", "SN", "RTG", "TDH", "GBE", "KGN", "GHUM", "DJ"] },
+    { "id": "bhor-ghat", "name": "Bhor ghat (Karjat–Lonavala)", "nameHi": "भोर घाट (कर्जत–लोनावला)", "stations": ["KJT", "MHLC", "KAD", "LNL"] },
+    { "id": "thal-ghat", "name": "Thal ghat (Kasara–Igatpuri)", "nameHi": "थाल घाट (कसारा–इगतपुरी)", "stations": ["KSRA", "IGP"], "minStations": 1 },
+    { "id": "sakleshpur", "name": "Sakleshpur ghat", "nameHi": "सकलेशपुर घाट", "stations": ["SKLR", "DOGL", "SBHR"] },
+    { "id": "braganza", "name": "Braganza ghat (Castle Rock–Kulem)", "nameHi": "ब्रगांज़ा घाट (कैसल रॉक–कुलेम)", "stations": ["CLR", "LIM", "QLM"] }
+  ]
+}

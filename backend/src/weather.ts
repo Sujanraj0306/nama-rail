@@ -14,14 +14,21 @@ import { get, incr, put, query } from './db';
 import { demoDelay } from './demo';
 import { station } from './rail';
 import { notifyWeather } from './notify';
+import { hazardItems, hillPoints, rainHit, rainStats, sectionsOnLeg } from './hazards';
+import { officialStep, type OfficialItem } from './official';
 import type { TripMeta } from './trips';
 
 const M = 60_000, H = 3_600_000, DAY = 86_400_000, IST = 330 * M;
 
 export type WxLevel = 'none' | 'watch' | 'warning';
-export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow';
+/** landslide / flood: heavy rain over the 48 h before the train is due (hazards.ts) */
+export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow' | 'landslide' | 'flood';
 /** One hour of forecast at one place (Open-Meteo hourly variables; null when the model has no value). */
-export interface WxReading { visibility?: number | null; precipitation?: number | null; weatherCode?: number | null; temperature?: number | null; snowfall?: number | null; elevation?: number | null }
+export interface WxReading {
+  visibility?: number | null; precipitation?: number | null; weatherCode?: number | null; temperature?: number | null; snowfall?: number | null; elevation?: number | null;
+  /** rain (mm) in the 48 h up to this hour, its wettest 24 h, and the part already fallen (hazards.ts); null when unknown */
+  rain48?: number | null; rain24max?: number | null; rainPast?: number | null;
+}
 export interface WxHit { kind: WxKind; level: 'watch' | 'warning'; value?: number }
 export interface WxItem { legId: string; kind: WxKind; level: 'watch' | 'warning'; code: string; place: string; at: number; text: string; textHi: string }
 /** Stored on the trip (TripMeta.weather). */
@@ -37,12 +44,16 @@ export interface WeatherState {
   sentPlaces?: string[];
   /** a lower forecast level seen at this check, waiting for the next check to confirm it (no flip-flop alerts) */
   downAt?: number;
+  /** official warnings (NDMA SACHET) matched to the route: shown as given, never part of the level (official.ts) */
+  official?: OfficialItem[]; officialAt?: number;
 }
 /** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md). */
 export interface WeatherView {
   level: WxLevel;
   items: { legId: string; kind: WxKind; level: 'watch' | 'warning'; place: string; at: number; text: string; textHi: string }[];
   checkedAt: number; credit: string; sample?: true;
+  /** official warnings on the route, verbatim with their source (NDMA SACHET); never part of `level` */
+  official?: { event: string; text: string; lang: string; source: string; sourceUrl: string; place: string; until: number; severity?: string }[];
 }
 
 export const WX_CREDIT = 'Weather data by Open-Meteo.com';
@@ -70,6 +81,8 @@ export const WX = {
 export const FIRST_CHECK_MS = 24 * H, LAST_CHECK_MS = H, RUNNING_EVERY_MS = H, RETRY_MS = 10 * M, CACHE_MS = H;
 const dailyCap = () => Number(process.env.WEATHER_DAILY_CAP) || 2000;
 const BATCH = 40, TIMEOUT_MS = 6_000;
+/** the hourly range starts this far before the first hour asked: rain over the last 48 h (hazards.ts) */
+export const RAIN_BACK_MS = 48 * H;
 const rank = (l: WxLevel) => (l === 'warning' ? 2 : l === 'watch' ? 1 : 0);
 export const maxLevel = (xs: { level: WxLevel }[]): WxLevel => xs.reduce<WxLevel>((a, x) => (rank(x.level) > rank(a) ? x.level : a), 'none');
 
@@ -89,7 +102,7 @@ export function classify(r: WxReading | null | undefined): WxHit[] {
 }
 
 /** A place along the route and when the train is due there. */
-export interface WxPoint { legId: string; trainNo: string; code: string; name: string; lat: number; lon: number; due: number }
+export interface WxPoint { legId: string; trainNo: string; code: string; name: string; lat: number; lon: number; due: number; /** a hill section's id (hazards.ts) */ section?: string }
 type Coords = (code: string) => { lat: number; lon: number; name: string } | undefined;
 const okCoord = (lat: unknown, lon: unknown) => typeof lat === 'number' && typeof lon === 'number' && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
 
@@ -123,14 +136,19 @@ export function samplePoints(legs: (Leg & { arrivedAt?: number })[], delays: Rec
       const inner = idx.slice(1, -1), keep = WX.maxPerLeg - 2;
       idx = [idx[0], ...Array.from({ length: keep }, (_, k) => inner[Math.round(((k + 0.5) * inner.length) / keep - 0.5)]), idx[idx.length - 1]];
     }
+    const hill = sectionsOnLeg(l);
     for (const [n, i] of idx.entries()) {
       const s = stops[i];
       const t = n === 0 ? (s.dep ?? s.arr)! : (s.arr ?? s.dep)!;
       const due = t + delay;
       if (!Number.isFinite(due) || due < now - 30 * M || due > now + WX.horizonMs) continue; // unknown times: skipped
-      out.push({ legId: l.id, trainNo: l.trainNo, code: s.code, name: prettyStation(s.name || s.code), lat: s.lat, lon: s.lon, due });
+      const section = hill.find((h) => h.codes.includes(s.code))?.section.id;
+      out.push({ legId: l.id, trainNo: l.trainNo, code: s.code, name: prettyStation(s.name || s.code), lat: s.lat, lon: s.lon, due, ...(section ? { section } : {}) });
     }
   }
+  // hill and ghat sections on the route (hazards.ts): their stations too, once each
+  const have = new Set(out.map((p) => `${p.legId}|${p.code}`));
+  for (const p of hillPoints(legs, delays, now, coords, WX.horizonMs)) if (!have.has(`${p.legId}|${p.code}`)) { have.add(`${p.legId}|${p.code}`); out.push(p); }
   return out;
 }
 
@@ -153,7 +171,7 @@ const istHourIso = (h: number) => new Date(h + IST).toISOString().slice(0, 13) +
  * Parse one Open-Meteo answer (one location: an object; several: a list in request order). For each location, the
  * reading at the hour nearest `wanted[i]` (within 90 min), else null. `timeformat=unixtime` (seconds).
  */
-export function parseForecast(json: unknown, wanted: number[][]): (WxReading | null)[][] {
+export function parseForecast(json: unknown, wanted: number[][], now?: number): (WxReading | null)[][] {
   const list = Array.isArray(json) ? json : [json];
   return wanted.map((hours, i) => {
     const loc = list[i] as any;
@@ -165,13 +183,18 @@ export function parseForecast(json: unknown, wanted: number[][]): (WxReading | n
       let best = -1, gap = Infinity;
       times.forEach((s, j) => { const d = Math.abs(Number(s) * 1000 - h); if (d < gap) { gap = d; best = j; } });
       if (best < 0 || gap > 90 * M) return null;
-      return { visibility: at('visibility', best), precipitation: at('precipitation', best), weatherCode: at('weather_code', best), temperature: at('temperature_2m', best), snowfall: at('snowfall', best), elevation };
+      const r: WxReading = { visibility: at('visibility', best), precipitation: at('precipitation', best), weatherCode: at('weather_code', best), temperature: at('temperature_2m', best), snowfall: at('snowfall', best), elevation };
+      if (now === undefined) return r;
+      // rain over the 48 h up to this hour (landslide / flood watch): the same answer, its earlier hours
+      const ms = times.map((s) => Number(s) * 1000), rain = rainStats(ms, ms.map((_, j) => at('precipitation', j)), Number(times[best]) * 1000, now);
+      return { ...r, rain48: rain?.rain48 ?? null, rain24max: rain?.rain24max ?? null, rainPast: rain?.rainPast ?? null };
     });
   });
 }
 
 export const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
-/** The forecast URL for places (rounded to the cache grid) over the hours from `from` to `to`. */
+/** The forecast URL for places (rounded to the cache grid) over the hours from `from` to `to` (readings() starts it 48 h
+ *  before the first hour asked, for the rain totals of the landslide / flood watch: still one request). */
 export function forecastUrl(places: { lat: number; lon: number }[], from: number, to: number): string {
   const q = new URLSearchParams({
     latitude: places.map((p) => p.lat.toFixed(1)).join(','), longitude: places.map((p) => p.lon.toFixed(1)).join(','),
@@ -205,7 +228,7 @@ export async function readings(points: WxPoint[], now = Date.now()): Promise<(Wx
     const started = Date.now();
     let json: unknown;
     try {
-      const r = await fetch(forecastUrl(batch, Math.min(...hours), Math.max(...hours)), { headers: { 'user-agent': 'NamaRail/0.1 (hackathon)' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const r = await fetch(forecastUrl(batch, Math.min(...hours) - RAIN_BACK_MS, Math.max(...hours)), { headers: { 'user-agent': 'NamaRail/0.1 (hackathon)' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
       json = await r.json().catch(() => null);
       if (!r.ok || !json || (json as any).error) throw new Error(`status ${r.status}`);
       console.log(`weather ${batch.length} places ${Date.now() - started}ms ok day=${day}`);
@@ -213,7 +236,7 @@ export async function readings(points: WxPoint[], now = Date.now()): Promise<(Wx
       console.log(`weather ${batch.length} places ${Date.now() - started}ms fail day=${day} ${(e as Error)?.message ?? ''}`.trim());
       return null;
     }
-    const parsed = parseForecast(json, batch.map((p) => [...p.hours]));
+    const parsed = parseForecast(json, batch.map((p) => [...p.hours]), now);
     for (const [k, p] of batch.entries()) {
       const hs = [...p.hours];
       for (const [j, h] of hs.entries()) {
@@ -245,6 +268,9 @@ const NAMES: Record<WxKind, { en: [string, string]; hi: [string, string] }> = {
   storm: { en: ['Thunderstorm', 'Thunderstorm with hail'], hi: ['आंधी-तूफ़ान', 'ओलों के साथ तूफ़ान'] },
   heat: { en: ['Extreme heat', 'Severe heat'], hi: ['भीषण गर्मी', 'बहुत भीषण गर्मी'] },
   snow: { en: ['Snow', 'Heavy snow'], hi: ['बर्फ़बारी', 'बहुत बर्फ़बारी'] },
+  // worded by hazards.ts (hazardText); here only for completeness
+  landslide: { en: ['Landslide risk', 'High landslide risk'], hi: ['भूस्खलन की आशंका', 'भूस्खलन की बड़ी आशंका'] },
+  flood: { en: ['Flood risk', 'High flood risk'], hi: ['बाढ़ की आशंका', 'बाढ़ की बड़ी आशंका'] },
 };
 /**
  * How late a train has run lately, when the data is there: legs[].history (RailKit getTrainDelays, 3 months; `stations` =
@@ -281,10 +307,12 @@ export function buildItems(points: WxPoint[], got: (WxReading | null)[], late: R
       if (!cur || rank(hit.level) > rank(cur.hit.level) || (hit.level === cur.hit.level && p.due < cur.p.due)) best.set(k, { p, hit });
     }
   });
-  return [...best.values()]
+  const hourly: WxItem[] = [...best.values()]
     .sort((a, b) => rank(b.hit.level) - rank(a.hit.level) || a.p.due - b.p.due)
     .slice(0, 4)
     .map(({ p, hit }) => ({ legId: p.legId, kind: hit.kind, level: hit.level, code: p.code, place: p.name, at: nearestHour(p.due), ...itemText(hit, p.name, nearestHour(p.due), late[p.trainNo], p.code) }));
+  // landslide / flood watch (rain over 48 h, hazards.ts): at most 2 more, warnings first among all
+  return [...hourly, ...hazardItems(points, got, nearestHour)].sort((a, b) => rank(b.level) - rank(a.level));
 }
 
 /** A signature of the trains a check was for. */
@@ -312,7 +340,7 @@ export const weatherAlertDue = (sent: WxLevel | undefined, level: WxLevel) => le
 const placeOf = (x: { legId: string; code: string }) => `${x.legId}|${x.code}`;
 /** The places behind a level: every sampled place whose forecast reaches it (not only the one named in the item). */
 export const levelPlaces = (points: WxPoint[], got: (WxReading | null)[], level: WxLevel) => level === 'none' ? [] :
-  points.filter((_, i) => classify(got[i]).some((h) => rank(h.level) >= rank(level))).map(placeOf);
+  points.filter((p, i) => [...classify(got[i]), ...[rainHit(got[i], !!p.section)].filter((h) => !!h)].some((h) => rank(h!.level) >= rank(level))).map(placeOf);
 
 /**
  * What to do with the level of a fresh check, given the last one sent:
@@ -374,7 +402,11 @@ async function check(t: TripMeta, obs: Observation[], now: number): Promise<WxSt
   // other trains (split, merge, added train): the old places mean nothing now, so a lower level is never news for them
   const prev: WeatherState = t.weather && t.weather.legs === sig ? t.weather : { level: 'none', items: [], sentLevel: t.weather?.sentLevel, seq: t.weather?.seq };
   t.weather = { ...prev, triedAt: now, legs: sig };
-  const points = samplePoints(t.legs, latestDelays(obs), now);
+  const delays = latestDelays(obs);
+  // official warnings (NDMA SACHET, official.ts): their own cache and failures; a failure keeps the last ones
+  const official = await officialStep(t.legs, delays, now);
+  if (official) { t.weather.official = official; t.weather.officialAt = now; }
+  const points = samplePoints(t.legs, delays, now);
   const got = points.length ? await readings(points, now) : [];
   if (!got) { t.weather.failed = true; return { changed: true, sent: [], failed: true }; } // keep the last forecast; retried in 10 min
   const items = buildItems(points, got, await lateRecords(t.legs, now));
@@ -403,7 +435,8 @@ export function weatherView(t: Pick<TripMeta, 'legs' | 'weather'>, now: number):
   const w = t.weather;
   if (!w?.checkedAt || w.legs !== legsSig(t.legs)) return undefined;
   const items = w.items.filter((i) => i.at >= now - H).map(({ legId, kind, level, place, at, text, textHi }) => ({ legId, kind, level, place, at, text, textHi }));
-  return { level: maxLevel(items), items, checkedAt: w.checkedAt, credit: WX_CREDIT };
+  const official = (w.official ?? []).filter((o) => o.until > now).map(({ event, text, lang, source, sourceUrl, place, until, severity }) => ({ event, text, lang, source, sourceUrl, place, until, ...(severity ? { severity } : {}) }));
+  return { level: maxLevel(items), items, checkedAt: w.checkedAt, credit: WX_CREDIT, ...(official.length ? { official } : {}) };
 }
 
 /**
