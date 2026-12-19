@@ -1,5 +1,5 @@
 name: Feasibility
-on: { workflow_dispatch: {}, push: { paths: [scripts/feasibility.mjs, scripts/railkit-probe.mjs, scripts/search-probe.mjs, .github/workflows/feasibility.yml] } }
+on: { workflow_dispatch: {}, push: { paths: [scripts/feasibility.mjs, scripts/railkit-probe.mjs, scripts/search-probe.mjs, scripts/wa-probe.mjs, .github/workflows/feasibility.yml] } }
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -15,7 +15,6 @@ jobs:
       - run: npm i --no-save --no-package-lock railkit@6 && node scripts/railkit-probe.mjs
         env:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
-      - run: node scripts/feasibility.mjs | tee -a $GITHUB_STEP_SUMMARY
+      - run: node scripts/wa-probe.mjs
         env:
-          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          WA_TOKEN: ${{ secrets.WA_TOKEN }}
