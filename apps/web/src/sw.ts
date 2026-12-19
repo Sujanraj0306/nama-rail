@@ -9,6 +9,8 @@ precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
 // the first visit is served by this worker too (map tiles saved for offline, the app shell after a reload offline)
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+// a new version takes over at once instead of waiting for every open tab to close (pages then reload onto it)
+self.addEventListener('install', () => { self.skipWaiting(); });
 registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'), { denylist: [/^\/api\//] }));
 
 // Map tiles, styles and fonts: keep the ones already seen so the route map works offline, and the tiles saved along a
@@ -63,6 +65,7 @@ self.addEventListener('notificationclick', (e) => {
   })());
 });
 self.addEventListener('message', (e) => {
-  if (e.data === 'SKIP_WAITING') self.skipWaiting();
+  // workbox-window (registerSW autoUpdate) sends { type: 'SKIP_WAITING' }; the plain string is kept for older pages
+  if (e.data === 'SKIP_WAITING' || e.data?.type === 'SKIP_WAITING') self.skipWaiting();
   else if (e.data?.type === 'nama-prefetch-tiles') e.waitUntil(saveTiles(e.data.urls, e.ports?.[0], e.data.maxBytes));
 });
