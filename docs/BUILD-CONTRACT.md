@@ -255,6 +255,24 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   Delete / Cancel, en + hi) in My trips and on the trip page; a trip it may not delete keeps "Remove" (off this phone
   and out of the account, `DELETE /me/trips/:token`).
   Deleting an account (`DELETE /me`) also removes its `TRIPS#U:` index.
+- Call reminder (19 Dec, `backend/src/callreminder.ts`): "Call me before my station", per trip, default off (a new,
+  split or merged trip starts off). `PUT` (or `POST`) `/trips/:token/call { on: boolean, night?: boolean, lang?: 'en'|'hi' }`
+  → `{ callReminder }`. Bearer required (401); a trip owned by another account: 403 `owner-only`; a trip with no owner
+  becomes the caller's (owner set, linked to "My trips", like claim). `POST /trips/:token/call/test` → `{ ok: true,
+  callReminder }` or `{ ok: false, error: 'unverified'|'cap'|'failed'|'off', callReminder }` (owner only, switch on, else
+  400). `GET /trips/:token` adds `callReminder: { on, night, lastError?: 'unverified'|'cap'|'failed' }` for the signed-in
+  owner only (never for others, never in `/f/<family>`). Stored on the trip META as `call: { on, night, lang?, lastError?,
+  called: { 'call:<train>><station>': ms } }`. The tick places ONE Twilio voice call (REST Calls API with inline `Twiml`,
+  `<Say voice="Polly.Aditi" language="en-IN|hi-IN">` said twice) to the account's number when a get-down station (every
+  change and the final stop, same targets/ETAs as the arrival alerts, separate keys) is 0.5-15.5 min away; a trip switched
+  on with less than 15 min to go is called on the next tick. No retries. Skipped 23:00-05:00 IST unless `night`. Limits
+  per IST day: 3 per account (`CALLS / U#<phone>#<date>`), `TWILIO_DAILY_CAP` (60) in total (`CALLS / D#<date>`); over a
+  limit `lastError: 'cap'`. Twilio error 21219/21608 or "unverified" (trial account): the switch goes off for that trip,
+  `lastError: 'unverified'`, and the app says "Call reminders are in limited testing. You'll get the in-app alarm
+  instead." Logs: call SID and masked number only. Env: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (ApiFn,
+  TickFn; template NoEcho parameters), `TWILIO_DAILY_CAP`. Every user also gets the in-app alarm (web, no API): full
+  screen "<Station> in 15 minutes" with sound and vibration, once per station (`<code>:15` in the arrival marks on the
+  phone), from `view.arrivals` or offline from the phone's own estimate.
 - `GET /trips/:token` view: `connections[i].transfer?` (new, Group 4) when train i ends at one station and train i+1
   leaves from another (same city, or a town within 60 km): `TransferInfo = { from, to, fromName, toName, kind:
   'same-city'|'nearby', km, roadMin, source: 'osrm'|'google'|'estimate', transferMin, bufferMin, cabFare: { low, high },
@@ -400,9 +418,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   (`ContentVariables { 1: title, 2: link }`) when set, else skipped with a log line. At most `TWILIO_WA_DAILY_CAP` (60)
   messages per IST day in total (`TWACAP / D#<day>`). PNR and berth scrubbed; logs hold the message SID and masked numbers.
 - Template parameters: shares the call reminder's Twilio parameters (`TwilioAccountSid`, `TwilioAuthToken`, `TwilioWaFrom`,
-  `TwilioWaJoin`; empty WaFrom/WaJoin fall back to `whatsapp:+17372508034` / `join twilio-trial`) and adds `WaProvider`,
+  `TwilioWaJoin`; the REST POST `twilioPost` in twilio.ts is shared with callreminder.ts; empty WaFrom/WaJoin fall back to `whatsapp:+17372508034` / `join twilio-trial`) and adds `WaProvider`,
   `WaTrialNumber` (NoEcho), `TwilioWaContentSid`. CI: secret `WA_TRIAL_NUMBER`; variables `WA_PROVIDER`, `TWILIO_WA_CONTENT_SID`.
-- Trip screen: card "WhatsApp updates" (en + hi) under the tiles: a switch, default off; signed out "Sign in to get WhatsApp
+- Trip screen: card "WhatsApp updates" (en + hi) right after "Call me before my station": a switch, default off; signed out "Sign in to get WhatsApp
   updates."; not allowed: disabled, "WhatsApp updates are in limited testing."; allowed: "Send  join twilio-trial  to
   +1 737 250 8034 on WhatsApp" and an "Open WhatsApp" button (`https://wa.me/17372508034?text=join%20twilio-trial`).
 

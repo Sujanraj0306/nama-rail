@@ -28,17 +28,27 @@ export const twaFrom = () => (process.env.TWILIO_WA_FROM || 'whatsapp:+173725080
 export interface TwilioSend { ok: boolean; sid?: string; status?: number; code?: number }
 export interface TwilioClient { messages(params: Record<string, string>): Promise<TwilioSend> }
 
-/** The real client: Twilio's REST API with fetch. Never logs the token or the request. */
+/**
+ * One POST to Twilio's REST API (form-encoded, basic auth with TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN), shared by the
+ * WhatsApp messages here and the reminder calls (callreminder.ts). Null when the secrets are not set. Never logs the
+ * token or the request.
+ */
+export async function twilioPost(resource: 'Messages' | 'Calls', params: Record<string, string>): Promise<{ ok: boolean; status: number; json: any } | null> {
+  const sid = process.env.TWILIO_ACCOUNT_SID ?? '', token = process.env.TWILIO_AUTH_TOKEN ?? '';
+  if (!sid || !token) return null;
+  const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/${resource}.json`, {
+    method: 'POST',
+    headers: { authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'), 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(params).toString(), signal: AbortSignal.timeout(8000),
+  });
+  return { ok: r.ok, status: r.status, json: await r.json().catch(() => ({})) };
+}
+
+/** The real client: Twilio's Messages API. */
 const restClient: TwilioClient = {
   async messages(params) {
-    const sid = process.env.TWILIO_ACCOUNT_SID ?? '', token = process.env.TWILIO_AUTH_TOKEN ?? '';
-    if (!sid || !token) return { ok: false };
-    const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
-      method: 'POST',
-      headers: { authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'), 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(params).toString(), signal: AbortSignal.timeout(8000),
-    }).catch(() => null);
-    const j: any = await r?.json().catch(() => ({}));
+    const r = await twilioPost('Messages', params).catch(() => null);
+    const j = r?.json;
     return { ok: !!r?.ok, sid: typeof j?.sid === 'string' ? j.sid : undefined, status: r?.status, code: typeof j?.code === 'number' ? j.code : undefined };
   },
 };

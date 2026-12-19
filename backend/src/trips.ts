@@ -8,6 +8,7 @@ import { llmEnabled, pnrsFromText, ticketsFromDocument, ticketsFromText } from '
 import { queueHotels } from './recovery';
 import { addDays, istDate, validYmd } from './search';
 import { oldSchedule, oldTrainName } from './timetable';
+import type { CallState } from './callreminder';
 import { duePairs, KnownRoad, ROAD_TIMEOUT_MS, roadLookup, roadsFor } from './road';
 import { demoWeather, WeatherState, weatherView } from './weather';
 import { factView } from './facts';
@@ -40,6 +41,8 @@ export interface TripMeta {
   roads?: Record<string, KnownRoad>; roadTried?: Record<string, number>;
   /** weather watch along the route (weather.ts): set by the tick only, never inside a request */
   weather?: WeatherState;
+  /** "Call me before my station" (callreminder.ts): per trip, off unless the owner turned it on */
+  call?: CallState;
 }
 
 /** A device id from the app: random, 10-40 url-safe characters; anything else is ignored. */
@@ -179,7 +182,7 @@ export async function deleteTrip(token: string, phone?: string, device?: string)
 export const load = (token: string) => get<TripMeta>(`TRIP#${token}`, 'META');
 
 /** Load, change and save a trip; when another write landed in between, start again from the fresh copy. */
-async function mutate<R>(token: string, fn: (t: TripMeta) => R | Promise<R>): Promise<{ t: TripMeta; r: R }> {
+export async function mutate<R>(token: string, fn: (t: TripMeta) => R | Promise<R>): Promise<{ t: TripMeta; r: R }> {
   for (let i = 0; i < 4; i++) {
     const t = await load(token);
     if (!t) throw new UserError('Trip not found', 404);
@@ -200,6 +203,8 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   if (await writeTrip(t)) return true;
   const fresh = await load(t.token);
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
+  // call reminder: the switch as the fresh copy has it (the owner may have just changed it), the stations called from both
+  if (t.call?.called) fresh.call = { ...(fresh.call ?? { on: false }), called: { ...fresh.call?.called, ...t.call.called }, ...(t.call.lastError ? { lastError: t.call.lastError } : {}), ...(t.call.lastError === 'unverified' ? { on: false } : {}) };
   Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, weather: t.weather, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
   fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, reliability: o.reliability, reliabilityAt: o.reliabilityAt, reliabilityDone: o.reliabilityDone, fact: o.fact, factSent: o.factSent,
     pnr: o.pnr, pendingPnr: o.pendingPnr, pendingAt: o.pendingAt, fromTicket: o.fromTicket, pnrMismatch: o.pnrMismatch, cls: o.cls, bookingStatus: o.bookingStatus,

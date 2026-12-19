@@ -14,6 +14,7 @@ import { navigate } from './nav';
 import { TrainForm, WARN_KEY } from './Tickets';
 import { maskPnr, offersTrainNo, pnrForMask } from './pendingPnr';
 import { StationBanner } from './StationBanner';
+import { CallReminderCard, StationAlarm } from './CallReminder';
 import { dueStation } from './arrivalBanner';
 import { WeatherWatch } from './WeatherWatch';
 import { TrainFacts } from './TrainFacts';
@@ -112,6 +113,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
       {family && <div className="badge soft"><Icon name="eye" size={14} />{t.familyTitle}</div>}
       {offline && <div className="banner"><Icon name="wifiOff" size={18} /><span>{t.offline}</span></div>}
       {!family && <StationBanner token={token} arrivals={arrivals} lang={lang} />}
+      {!family && <StationAlarm token={token} arrivals={arrivals} lang={lang} />}
       {warn.length > 0 && !family && <div className="banner note" role="status"><Icon name="info" size={18} /><span>{warn.join(' ')}</span><button className="x" aria-label="Close" onClick={() => setWarn([])}><Icon name="x" size={16} /></button></div>}
       {isNew && !family && <AddMore view={view} t={t} lang={lang} onAdded={(m) => { if (m) setWarn([m]); load(); }} onDone={() => { setIsNew(false); history.replaceState({}, '', `/t/${token}`); load(); }} />}
 
@@ -147,6 +149,9 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
                 <button className="tile" onClick={() => downloadIcs(view)}><span className="ib"><Icon name="calendar" /></span>{t.calendar}</button>
                 <WhatsAppButton code={view.code} t={t} />
               </div>
+              {/* under "Add to calendar": a call ~15 min before each get-down station, this trip only, off by default */}
+              <CallReminderCard token={token} value={view.callReminder} lang={lang} />
+              {/* next to the call switch: WhatsApp updates for this trip (Twilio, limited testing), off by default */}
               <WhatsAppUpdates token={token} lang={lang} />
               <label className="toggle card slim"><span><b>{t.help}</b><br /><small className="muted">{t.helpSub}</small></span>
                 <input type="checkbox" checked={share} onChange={(e) => { setShare(e.target.checked); localStorage.setItem('nama:share', e.target.checked ? '1' : '0'); }} /></label>
