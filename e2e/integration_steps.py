@@ -47,10 +47,12 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         p.fill('input[name=date]', TOMORROW)
         p.get_by_role('button', name='Search trains', exact=True).click()
         p.locator('.results').wait_for(timeout=30000)
+        p.get_by_role('button', name=re.compile('from the 2016 timetable')).click()  # local mode: old results are folded away
         if not p.locator('.route').count():  # 3+ direct trains: routes with one change come on demand
             p.get_by_role('button', name='Show routes with one change').click()
             p.locator('.route').first.wait_for(timeout=30000)
         p.locator('.route').first.get_by_role('button', name='Track this trip').click()
+        p.locator('.route').first.get_by_role('button', name='Track with 2016 times').click()
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
         s['token'] = re.search(r'/t/([A-Za-z0-9]+)', p.url).group(1)
         dialog().wait_for(timeout=15000); shot('30-popup-after-own-trip')

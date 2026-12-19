@@ -4,7 +4,7 @@ import { put, query, ttl } from '../db';
 import { notifyOnce, vapid } from '../notify';
 import { buildRecovery } from '../recovery';
 import { stayFor } from '../stay';
-import { addLegs, createTrip, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, TripMeta, UserError, view } from '../trips';
+import { addLegs, createTrip, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
 import { parseIncoming } from '../whatsapp';
 import { handleIncoming } from '../bot';
@@ -38,7 +38,9 @@ async function liveView(t: TripMeta) {
     for (const a of [...ev.alerts, ...arrivals]) { t.alerts.push(a); await notifyOnce(t, a); }
     await saveEvaluated(t);
   }
-  return view(t, ev);
+  const v = view(t, ev);
+  const position = await tripPosition(t); // Live Train Map, saved by the tick; absent when old or unknown
+  return position ? { ...v, position } : v;
 }
 
 function record(trainNo: string, rows: { delayMin: number }[]) {
