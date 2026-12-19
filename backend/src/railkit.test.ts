@@ -78,6 +78,11 @@ describe('railkit wrapper', () => {
     await call('getAvailability', fareArgs('20-12-2026'), 900);
     await call('getAvailability', fareArgs('20-12-2026'), 900);
     expect(sdk.getAvailability).toHaveBeenCalledTimes(2);
+    // RailKit's real "Unable to Process the request" for a fresh PNR (no status code): asked again next time
+    sdk.checkPNRStatus.mockResolvedValue(fx('pnr-unable.real.json'));
+    await call('checkPNRStatus', ['1234567890'], 600);
+    await call('checkPNRStatus', ['1234567890'], 600);
+    expect(sdk.checkPNRStatus).toHaveBeenCalledTimes(2);
   });
 
   it('quota used up: no RailKit call for an hour (shared through the table, nothing counted); a rate limit pauses a minute', async () => {

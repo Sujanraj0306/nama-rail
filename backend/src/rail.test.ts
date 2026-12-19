@@ -121,6 +121,12 @@ describe('live status (trackTrainV2)', () => {
     const pf = parseTrack('12637', '2026-12-18', mid, IST('2026-12-19T02:15:00'), { from: 'MS', to: 'TBM' })!;
     expect(pf.platforms).toEqual({ MS: '4', TBM: '7' });
   });
+  it('real PNR answer (Current Booking, class 2S, month-first dates) parses', () => {
+    const p = parsePnr('0000000000', fx('pnr-ok.real-2s.json').data)!;
+    expect(p).toMatchObject({ trainNo: '12676', trainName: 'KOVAI SF EXP', from: 'CBE', to: 'ED', date: '2026-12-19', cls: '2S', chartPrepared: true, status: 'CNF' });
+    expect(p.schedDep).toBe(IST('2026-12-19T15:15:00'));
+    expect(p.schedArr).toBe(IST('2026-12-19T16:40:00'));
+  });
   it('platforms: the timetable\'s per stop; 0, blanks and dashes are not platforms', () => {
     const s = parseSchedule(fx('info-12637.scale.json').data, '2026-12-18')!;
     expect(s.stops.find((x) => x.code === 'MS')?.platform).toBe('4');
@@ -150,6 +156,9 @@ describe('PNR', () => {
     expect(pnrDate('22 Aug 2026, 04:35:00 pm')).toEqual({ ymd: '2026-08-22', at: IST('2026-08-22T16:35:00') });
     expect(pnrDate('20 Dec 2026, 12:10:00 am')?.at).toBe(IST('2026-12-20T00:10:00'));
     expect(pnrDate('19-12-2026')).toEqual({ ymd: '2026-12-19' });
+    // RailKit's real answers are month first (19 Dec 2026)
+    expect(pnrDate('Dec 19, 2026 3:15:00 PM')).toEqual({ ymd: '2026-12-19', at: IST('2026-12-19T15:15:00') });
+    expect(pnrDate('Dec 19, 2026 12:05:00 AM')?.at).toBe(IST('2026-12-19T00:05:00'));
     expect(pnrDate('2026-12-19')).toEqual({ ymd: '2026-12-19' });
     expect(pnrDate('soon')).toBeUndefined();
   });

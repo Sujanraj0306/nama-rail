@@ -139,8 +139,11 @@ const num = (x: unknown) => (x === undefined || x === null || x === '' || !Numbe
 export function pnrDate(s: unknown): { ymd: string; at?: number } | undefined {
   const str = String(s ?? '').trim();
   let y: number, mo: number, d: number;
+  // RailKit's real answers are month first ("Dec 19, 2026 3:15:00 PM"); older docs show day first ("19 Dec 2026, 08:40 pm")
+  const mdy = str.match(/^([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/);
   const named = str.match(/^(\d{1,2})[\s-]+([A-Za-z]{3})[A-Za-z]*[\s-]+(\d{4})/), dmy = str.match(/^(\d{1,2})-(\d{1,2})-(\d{4})/), iso = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (named) { y = +named[3]; mo = MONTHS.indexOf(named[2].toLowerCase()); d = +named[1]; }
+  if (mdy) { y = +mdy[3]; mo = MONTHS.indexOf(mdy[1].toLowerCase()); d = +mdy[2]; }
+  else if (named) { y = +named[3]; mo = MONTHS.indexOf(named[2].toLowerCase()); d = +named[1]; }
   else if (dmy) { y = +dmy[3]; mo = +dmy[2] - 1; d = +dmy[1]; }
   else if (iso) { y = +iso[1]; mo = +iso[2] - 1; d = +iso[3]; }
   else return undefined;

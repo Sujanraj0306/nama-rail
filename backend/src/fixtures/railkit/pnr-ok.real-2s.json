@@ -1,0 +1,39 @@
+{
+ "_note": "REAL checkPNRStatus answer (19 Dec 2026, Current Booking, class 2S), as stored after trimPnr: no PNR, no names, no coach/berth.",
+ "success": true,
+ "data": {
+  "chart": {
+   "status": "Chart Prepared"
+  },
+  "journey": {
+   "arrivalDate": "Dec 19, 2026 4:40:00 PM",
+   "boardingPoint": {
+    "code": "CBE",
+    "name": "COIMBATORE JN"
+   },
+   "class": "2S",
+   "dateOfJourney": "Dec 19, 2026 3:15:00 PM",
+   "destination": {
+    "code": "ED",
+    "name": "ERODE JN"
+   },
+   "distance": 101,
+   "quota": "GN",
+   "source": {
+    "code": "CBE",
+    "name": "COIMBATORE JN"
+   }
+  },
+  "passengers": [
+   {
+    "current": {
+     "status": "CNF"
+    }
+   }
+  ],
+  "train": {
+   "name": "KOVAI SF EXP",
+   "number": "12676"
+  }
+ }
+}

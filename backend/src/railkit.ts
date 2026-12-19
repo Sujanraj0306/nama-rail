@@ -24,7 +24,9 @@ const keyArgs = (fn: RkFn, args: string[]) => (fn === 'checkPNRStatus' ? args.ma
 // Definite answers ("no fare for this date", "PNR flushed") are cached briefly; auth, rate-limit and server errors are not.
 /** A definite "no such thing" answer (404, or the text says not found), as against quota, rate limit or server trouble. */
 export const isNotFound = (status: number | undefined, error: string) => status === 404 || (cacheableFailure(status) && /not\s*found|no\s+(data|record|history)/i.test(error));
-const cacheableFailure = (status?: number) => status === undefined || (status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status));
+// RailKit's "Unable to Process the request" is its upstream failing (seen for a PNR booked minutes earlier): never cached.
+const transientError = (error: string) => /unable to process|try again|temporar|timed? ?out|server error|bad gateway|unavailable/i.test(error);
+const cacheableFailure = (status?: number, error = '') => !transientError(error) && (status === undefined || (status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)));
 const log = (fn: RkFn, ms: number, ok: boolean, month: number, reason?: RkFail) =>
   console.log(`railkit ${fn} ${ms} ${ok ? 'ok' : 'fail'} month=${month}${reason ? ' ' + reason : ''}`);
 
@@ -109,7 +111,7 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
     const p = pauseFor(res?.statusCode, error);
     if (p) await pause(now, p);
     const notFound = isNotFound(res?.statusCode, error);
-    if (opts.cache !== false && cacheableFailure(res?.statusCode)) {
+    if (opts.cache !== false && cacheableFailure(res?.statusCode, error)) {
       const s = notFound && opts.failTtl ? opts.failTtl : Math.min(ttlSeconds, 600);
       await put({ pk, sk: 'V', ok: false, error, at: now, exp: now + s * 1000, ttl: Math.floor(now / 1000) + s + 3600 }).catch(() => {});
     }
