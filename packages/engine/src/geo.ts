@@ -73,6 +73,18 @@ export function routeToleranceKm(segmentKm: number): number {
   return Math.max(3, Math.min(25, segmentKm * 0.15));
 }
 
+/**
+ * The wider band a fix may be in when its place also fits the train's time (the caller checks that): on a long non-stop
+ * stretch the track runs 50-60 km from the straight line (Rajdhani NDLS-CNB via Tundla and Etawah). 40% of the stretch,
+ * at most 80 km, never less than routeToleranceKm.
+ */
+export function routeCorridorKm(segmentKm: number): number {
+  return Math.max(routeToleranceKm(segmentKm), Math.min(80, segmentKm * 0.4));
+}
+
+/** Past the first or the last stop the line ends: a fix beyond it counts only this close to that station. */
+export const ROUTE_END_KM = 5;
+
 /** Where the train is on its route: the point on the line, the last stop passed and the next one. */
 export interface RoutePlace {
   lat: number; lon: number;
@@ -80,7 +92,10 @@ export interface RoutePlace {
   progressKm: number; totalKm: number;
   segment: number; t: number; // the stretch stops[segment] -> stops[segment + 1], and how far along it (0..1)
   offRouteKm: number; // 0 for a place from the timetable
+  /** within routeToleranceKm of the line (and not beyond either end) */
   onRoute: boolean;
+  /** within routeCorridorKm of the line (and not beyond either end): usable when the time also fits */
+  nearRoute: boolean;
   /** index of the last stop reached (within 300 m counts as reached), -1 before the first */
   lastIdx: number;
   /** index of the next stop, undefined at the end of the route */
@@ -88,7 +103,7 @@ export interface RoutePlace {
   kmToNext?: number;
 }
 
-function placeAt(stops: Stop[], cum: number[], km: number, offRouteKm: number, onRoute: boolean): RoutePlace {
+function placeAt(stops: Stop[], cum: number[], km: number, offRouteKm: number, onRoute: boolean, nearRoute = onRoute): RoutePlace {
   const totalKm = cum[cum.length - 1] ?? 0;
   const at = Math.max(0, Math.min(totalKm, km));
   let seg = 0;
@@ -101,22 +116,26 @@ function placeAt(stops: Stop[], cum: number[], km: number, offRouteKm: number, o
   const nextIdx = lastIdx + 1 < stops.length ? lastIdx + 1 : undefined;
   return {
     lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t,
-    progress: totalKm ? at / totalKm : 0, progressKm: at, totalKm, segment: seg, t, offRouteKm, onRoute,
+    progress: totalKm ? at / totalKm : 0, progressKm: at, totalKm, segment: seg, t, offRouteKm, onRoute, nearRoute,
     lastIdx, nextIdx, kmToNext: nextIdx === undefined ? undefined : Math.max(0, cum[nextIdx] - at),
   };
 }
 
 /**
  * A GPS fix placed on the route (straight lines between the stops): the snapped point, the last stop passed and the
- * next one. `onRoute` is false when the fix is farther from the line than `routeToleranceKm` for that stretch.
+ * next one. `onRoute` is false when the fix is farther from the line than `routeToleranceKm` for that stretch;
+ * `nearRoute` uses the wider `routeCorridorKm`. A fix that falls before the first stop or after the last one counts
+ * only within ROUTE_END_KM of that station (approaching the change station on train 1 is not train 2's route).
  * Null for a route of fewer than 2 stops.
  */
 export function placeOnRoute(stops: Stop[], lat: number, lon: number): RoutePlace | null {
   if (stops.length < 2) return null;
   const s = snapToRoute(stops, lat, lon);
   const cum = cumulativeKm(stops);
-  const tol = routeToleranceKm(cum[s.segment + 1] - cum[s.segment]);
-  return placeAt(stops, cum, cum[s.segment] + (cum[s.segment + 1] - cum[s.segment]) * s.t, s.offRouteKm, s.offRouteKm <= tol);
+  const segKm = cum[s.segment + 1] - cum[s.segment];
+  const beyond = (s.segment === 0 && s.t === 0) || (s.segment === stops.length - 2 && s.t === 1);
+  const ok = (km: number) => s.offRouteKm <= (beyond ? Math.min(km, ROUTE_END_KM) : km);
+  return placeAt(stops, cum, cum[s.segment] + segKm * s.t, s.offRouteKm, ok(routeToleranceKm(segKm)), ok(routeCorridorKm(segKm)));
 }
 
 /** The place at a share (0..1) of the route's length, e.g. from the timetable and the last known delay. */

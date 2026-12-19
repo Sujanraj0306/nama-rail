@@ -69,3 +69,36 @@ describe('route snap helpers (offline tracking)', () => {
     expect(placeAtProgress([stops[0]], 0.5)).toBeNull();
   });
 });
+
+describe('long non-stop stretches and the ends of the line', () => {
+  // Rajdhani New Delhi -> Kanpur, no halt between: the track goes via Aligarh, Tundla and Etawah, far off the straight line
+  const raj = [
+    { code: 'NDLS', name: 'New Delhi', lat: 28.6423, lon: 77.22, dep: T0 },
+    { code: 'CNB', name: 'Kanpur', lat: 26.4542, lon: 80.351, arr: T0 + 300 * M },
+  ];
+  it('Tundla (about 63 km off the line) is near the route though not on it; Aligarh is on it', () => {
+    const tdl = placeOnRoute(raj, 27.2077, 78.2333)!;
+    expect(tdl.offRouteKm).toBeGreaterThan(50);
+    expect(tdl.onRoute).toBe(false);
+    expect(tdl.nearRoute).toBe(true);
+    const etw = placeOnRoute(raj, 26.786, 79.0215)!;
+    expect(etw.nearRoute).toBe(true);
+    expect(etw.progress).toBeGreaterThan(tdl.progress);
+    expect(placeOnRoute(raj, 27.8896, 78.0746)!.onRoute).toBe(true);
+    // Mumbai is on neither
+    expect(placeOnRoute(raj, 19.07, 72.87)!.nearRoute).toBe(false);
+  });
+  it('a fix 20 km before the first stop (train 1 coming in to the change) is not on the next leg', () => {
+    const l2 = [
+      { code: 'LKO', name: 'Lucknow', lat: 26.8307, lon: 80.9253, dep: T0 },
+      { code: 'GKP', name: 'Gorakhpur', lat: 26.7606, lon: 83.3732, arr: T0 + 300 * M },
+    ];
+    // on the line from Kanpur, 20 km before Lucknow
+    const f = 20 / distKm(26.4542, 80.351, 26.8307, 80.9253);
+    const p = placeOnRoute(l2, 26.8307 + (26.4542 - 26.8307) * f, 80.9253 + (80.351 - 80.9253) * f)!;
+    expect(p.onRoute).toBe(false);
+    expect(p.nearRoute).toBe(false);
+    // at the station itself it counts
+    expect(placeOnRoute(l2, 26.832, 80.92)!.onRoute).toBe(true);
+  });
+});
