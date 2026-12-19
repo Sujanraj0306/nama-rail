@@ -327,3 +327,22 @@ ol.card{padding-left:36px;gap:8px}
 .banner.live-down p{margin:4px 0 6px}
 .banner.confirm-old{margin-top:10px}
 .banner.confirm-old p{margin:0 0 8px}
+
+/* Offline tracking (g1-offline): map label, train marker kinds, offline panel, screen-on toggle, saved status */
+.map-box{position:relative;min-width:0}
+.map-label{position:absolute;top:10px;left:10px;z-index:2;display:inline-flex;align-items:center;gap:7px;max-width:calc(100% - 20px);padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.95);border:1px solid var(--line);box-shadow:0 2px 8px rgba(10,26,51,.14);font-size:13px;font-weight:700;color:var(--ink);pointer-events:none}
+.map-label .dot{background:#64748B}.map-label.live .dot{background:#16A34A;box-shadow:0 0 0 3px #DDF3E5}.map-label.gps .dot{background:var(--blue);box-shadow:0 0 0 3px var(--blue-100)}
+.mk-train.est.gps{background:#fff;color:var(--blue);border:3px solid var(--blue)}
+.offpanel{border-color:var(--blue-100);gap:10px}
+.off-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pos-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;font-size:13px;font-weight:700;background:var(--blue-50);color:#12408F;border:1px solid var(--blue-100)}
+.pos-pill.estimate{background:#F1F5F9;color:#334155;border-color:#E2E8F0}
+.off-why{display:flex;gap:8px;align-items:flex-start;background:#FFF8E8;border:1px solid #F3DDAA;color:#6B4300;border-radius:10px;padding:8px 10px}
+.off-why .ic{color:#B26A00;margin-top:1px}
+.off-grid{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;margin:0;font-size:14px;align-items:baseline}
+.off-grid dt{color:var(--mute);font-weight:600}.off-grid dd{margin:0;color:var(--ink);min-width:0}
+.lv-chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-weight:700;font-size:13px}
+.wake .toggle{display:flex}
+.pause-note{display:flex;gap:8px;align-items:flex-start;color:var(--ink2)}.pause-note .ic{margin-top:2px;color:var(--mute)}
+.saved-off{display:flex;gap:8px;align-items:flex-start;color:var(--ink2)}.saved-off .ic{margin-top:2px;color:#0E7A3C}.saved-off b{color:#0E7A3C}
+.alert.local .src-tag{margin-left:4px}
