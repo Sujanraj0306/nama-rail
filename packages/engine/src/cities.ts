@@ -4,9 +4,12 @@
  * - City groups list the stations of one city, so a change from Chennai Egmore to Chennai Central is a change
  *   "across town", while a change from Chennai to Bengaluru is impossible.
  * - Cities not listed: two different stations within SAME_CITY_KM are the same city.
+ * - Two different cities or towns within NEARBY_KM (60 km, straight line) are a change by road (changeRelation 'nearby'):
+ *   Coimbatore Jn -> Mettupalayam. The minutes come from transfer.ts (road time + station buffer).
  */
 import overrides from '../data/station-overrides.json';
 import { distKm } from './geo';
+import { TRANSFER } from './transfer';
 
 export type Coords = (code: string) => { lat: number; lon: number } | undefined;
 
@@ -45,6 +48,8 @@ export interface City {
 export const CROSS_TOWN_MIN = 75;
 /** Cities not listed below: different stations closer than this are one city. */
 export const SAME_CITY_KM = 12;
+/** Different cities or towns closer than this (straight line) are a change by road (transfer-rates.json). */
+export const NEARBY_KM = TRANSFER.nearbyKm;
 
 /*
  * Longer cross-town times, from the distances between the stations (stations.json) and city traffic:
@@ -157,3 +162,31 @@ export function sameCity(a: string, b: string, coords?: Coords): boolean {
 
 /** Minutes to cross town between two different stations of one city. */
 export const crossTownMin = (a: string, b: string): number => (cityOf(a) ?? cityOf(b))?.crossTownMin ?? CROSS_TOWN_MIN;
+
+/** Straight-line km between two stations, or undefined when a position is unknown. */
+export function stationKm(a: string, b: string, coords?: Coords): number | undefined {
+  const at = (asked: string) => { const p = coords?.(currentCode(asked)) ?? coords?.(asked); return p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? p : undefined; };
+  const pa = at(a), pb = at(b);
+  return pa && pb ? distKm(pa.lat, pa.lon, pb.lat, pb.lon) : undefined;
+}
+
+/** How a change between two stations can be made: also 'nearby' = another town within NEARBY_KM, by road (transfer.ts). */
+export type ChangeRelation = CityRelation | 'nearby';
+
+/**
+ * cityRelation, plus 'nearby': two stations of different cities (or towns) whose straight-line distance is within
+ * NEARBY_KM (transfer-rates.json, 60 km) can be joined by road, e.g. Coimbatore Jn -> Mettupalayam for the Ooty train.
+ * Farther apart, or positions unknown for two listed cities, stays 'different' (the change is not possible).
+ */
+export function changeRelation(a: string, b: string, coords?: Coords): ChangeRelation {
+  const r = cityRelation(a, b, coords);
+  if (r !== 'different') return r;
+  const km = stationKm(a, b, coords);
+  return km !== undefined && km <= NEARBY_KM ? 'nearby' : 'different';
+}
+
+/** Train b can follow train a here: the same station, the same city, or a nearby town by road (unknown positions: no). */
+export function canChange(a: string, b: string, coords?: Coords): boolean {
+  const r = changeRelation(a, b, coords);
+  return r === 'same-station' || r === 'same-city' || r === 'nearby';
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CITIES, cityCodes, cityOf, cityProper, cityRelation, crossTownMin, currentCode, oldCodes, REGIONS, sameCity } from './cities';
+import { changeRelation, CITIES, cityCodes, cityOf, cityProper, cityRelation, crossTownMin, currentCode, oldCodes, REGIONS, sameCity } from './cities';
 import stations from '../data/stations.json';
 import overrides from '../data/station-overrides.json';
 import { distKm } from './geo';
@@ -104,7 +104,12 @@ describe('city groups', () => {
     // far from every station of the city: still another city
     expect(cityRelation('MTC', 'NDLS', pos)).toBe('different'); // Meerut City
     expect(cityRelation('KJT', 'CSMT', pos)).toBe('different'); // Karjat, over 20 km from Panvel and Kalyan
-    expect(defaultTransfer('MTC', 'GZB', pos)).toBeNull();
+    // Meerut City is about 41 km from Ghaziabad: another city, but a change by road (estimate: 53 km at 35 km/h + 20 min)
+    expect(changeRelation('MTC', 'GZB', pos)).toBe('nearby');
+    expect(defaultTransfer('MTC', 'GZB', pos)).toBe(Math.round((Math.round(distKm(pos('MTC')!.lat, pos('MTC')!.lon, pos('GZB')!.lat, pos('GZB')!.lon) * 1.3 * 10) / 10 / 35) * 60) + 20);
+    // beyond 60 km: not possible (Kanpur Central to Lucknow is about 71 km in a straight line)
+    expect(changeRelation('CNB', 'LKO', pos)).toBe('different');
+    expect(defaultTransfer('CNB', 'LKO', pos)).toBeNull();
   });
   it('cross-town minutes: 75 by default, longer in Mumbai, Kolkata and Delhi', () => {
     expect(crossTownMin('LKO', 'LJN')).toBe(75);

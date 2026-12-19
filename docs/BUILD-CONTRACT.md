@@ -61,6 +61,23 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   (`pk: 'WEB#<code>', sk: 'LIST'`); `SEARCH_DAILY_CAP` 30 per IST day and `SEARCH_MONTHLY_CAP` 900 per IST month
   (`pk: 'WEBSEARCH', sk: 'D#…' / 'M#…'`), then empty with `source: 'none'`. Only the hotels function holds the key; the API
   and tick get `WEB_SEARCH_ON=1`. Log `websearch <code> <provider> <status> <n>` (no key, no query).
+- **Road times** (road.ts, Group 4) for a change between two different stations (same city or a nearby town): Google Routes
+  API (`computeRoutes`, DRIVE, TRAFFIC_UNAWARE, field mask `routes.distanceMeters,routes.duration`) when `GOOGLE_MAPS_KEY` is
+  set, `GOOGLE_ROUTES_DAILY_CAP` (200) per IST day; else, and when Google fails, the public OSRM server
+  (`https://router.project-osrm.org/route/v1/driving/lon1,lat1;lon2,lat2?overview=false`, `OSRM_URL` to change it,
+  User-Agent `NamaRail/0.1 (hackathon)`, one request at a time, `ROAD_DAILY_CAP` 1000 per IST day; counters
+  `pk: 'ROADAPI', sk: 'OSRM#D#…' / 'GROUTES#D#…'`). Stored `road.min` is the provider's own driving time (one decimal);
+  provider times assume empty roads, so the engine multiplies them by `providerTimeFactor` (1.2) each time a change is
+  evaluated (`roadMinutes()`): a new factor applies at once to cached pairs and saved trips. An estimate's `min` is final.
+  OSRM answers are cached per station pair 30 days (`pk: 'ROAD#<a>#<b>', sk: 'META', road: { km, min, source }`); Google
+  answers are not put in that shared cache (Google's terms), only on the trip that asked. Asked at `POST /trips` (4 s for
+  the whole request, then the estimate, and never past the request's 26 s budget: slow PNR or schedule lookups leave less
+  or none) and by the tick for a trip whose change still has no road time (each pair at most hourly, before tracking
+  starts too; at most 3 trips per tick run, after every trip has been evaluated and alerted, with the run's time left).
+  Searches read the cache only. Recovery's onward list keeps trains from the same station or the same city only (a train
+  from a nearby town is not offered there).
+  Failure, timeout or a cap: the engine's estimate, labelled. `ROAD_PROVIDER=off` turns the calls off (unit tests are off
+  unless `ROAD_PROVIDER=on`). Log `road <a>-<b> <provider> ok|fail <ms>` (station codes only).
 - **Weather** (weather.ts, Group 5): Open-Meteo forecast API (free, no key, data CC BY 4.0; the app credits
   "Weather data by Open-Meteo.com" with a link to https://open-meteo.com/). Fetched ONLY in the tick, never in a request,
   never for the demo: first check within 24 h of the first departure, again within the hour before it, then every hour
@@ -144,13 +161,19 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - `meta = { railkitCalls, changesSearched, changePlaces, changePlaceNames, faresSearched }`: `railkitCalls` = RailKit SDK
     calls this search made (cache hits not counted); `changePlaces` = main station of each change city asked about (best
     first, up to 4); `changePlaceNames` = their current names, same order.
+  - Changes by road (Group 4): when fewer than 4 same-place change places exist, the places left are filled with
+    `[A, B]` pairs (`roadChangePairs` in timetable.ts): a train ends at A, the next leaves B, another town within 60 km
+    where no train meets (Madurai → Udagamandalam: Coimbatore Jn by road to Mettupalayam). `changePlaces[i]` is then A
+    (one code may appear twice) and `changePlaceNames[i]` reads `Coimbatore Jn → Mettupalayam`; the route has `transfer`.
   - One-change places come from the whole network by city (`rankCandidates` in timetable.ts). A change may arrive at one
     station of a city and leave from another: `transferMin` is then the cross-town time and `changeName` reads
     `Chennai Egmore → MGR Chennai Central (Chennai Central)`; `changeAt` stays the arrival station.
   - `Option = { trainNo, trainName, from, to, fromName, toName, dep, arr, durationMin, classes: string[], runsOnDate: boolean,
      fare?: { cls, perPerson, total }, seats?: string }` (dep/arr epoch ms, IST-correct)
-  - `Route = { legs: [Option, Option], changeAt, changeName, changeMin, level: Level, totalFare?, perPerson? }`
+  - `Route = { legs: [Option, Option], changeAt, changeName, changeMin, level: Level, totalFare?, perPerson?, transfer? }`
     level from the engine's transfer rules (`defaultTransfer`) and `levelForMargin(changeMin - transfer)`.
+    `transfer` (new, optional): the change is between two different stations by road (same city or a nearby town), the
+    same `TransferInfo` as a trip's connection (below); its road time is the cached one or the estimate, never a live call.
   - Fares/seats fetched only for the top 3 options (budget). Group total = perPerson × pax.
   - `bookUrl` for IRCTC on each Option (prefilled where possible).
 - `POST /trips` accepts any of (backward compatible): `{ demo: true }`, `{ text }`, `{ pnrs: [] }`,
@@ -165,6 +188,22 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   Response: `{ token, code, warnings, trips?: [{ token, code }] }`: when several tickets do not connect they become
   several trips (`trips` lists all; `token` is the first). If the request carries a valid `Authorization: Bearer <idToken>`
   the trips are linked to the user's account.
+- `GET /trips/:token` view: `connections[i].transfer?` (new, Group 4) when train i ends at one station and train i+1
+  leaves from another (same city, or a town within 60 km): `TransferInfo = { from, to, fromName, toName, kind:
+  'same-city'|'nearby', km, roadMin, source: 'osrm'|'google'|'estimate', transferMin, bufferMin, cabFare: { low, high },
+  autoFare?: { low, high }, busFare: { low, high }, directionsUrl? }`. `km`/`roadMin`: road distance and driving minutes;
+  `transferMin`: what the margin allows (road + `bufferMin`, or the city's cross-town time for a same-city change whose road
+  time is not known yet); fares in rupees, typical rates x km (`packages/engine/data/transfer-rates.json`), shown as
+  "approx."; `autoFare` only up to 50 km; `directionsUrl` =
+  `https://www.google.com/maps/dir/?api=1&origin=<lat,lon>&destination=<lat,lon>&travelmode=driving`. The family view
+  has it too. When the change is not comfortable (Tight or worse) the connection's reason ends with e.g. `Mettupalayam is
+  about 50 min by road from Coimbatore JN; with getting out and in at the stations allow 1 h 11 min, and you have 50 min.`
+  (`(estimate)` after the station name when the road time is an estimate).
+  `roadMin` already counts `providerTimeFactor` (an offline phone divides it out before passing it back to the engine).
+  The app shows a same-city change whose road time is not known yet (`kind: 'same-city'`, `source: 'estimate'`) with the
+  km and the city's cross-town time only (`1 h 15 min to cross town`), never the straight-line guess of the minutes.
+  Stored on the trip row: `roads?: Record<'CBE>MTP', { km, min, source, at }>` (min as the provider gave it) and
+  `roadTried?: Record<'CBE>MTP', epoch>` (when each pair was last asked).
 - `GET /trips/:token` view adds: `tracking: { from: epoch, started: boolean }`, `dataNote?: string`,
   `legs[].scheduleSource: 'live'|'railkit'|'timetable2016'|'demo'`, `legs[].checkedAt?`,
   `arrivals: [{ code, name, etaAt, minutesAway, final: boolean }]` (stations where the user gets down).
@@ -230,6 +269,51 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - Auth header: `Authorization: Bearer <idToken>`. Local mode (no COGNITO_POOL_ID) signs its own HMAC tokens with the same API.
 - WhatsApp webhook `POST /whatsapp`: a message `LOGIN <6 digits>` completes a pending login for that WhatsApp number.
 
+## Web: offline tracking (g1-offline, 19 Dec)
+No new server fields. The app relies on these view fields (all already sent, all optional for older servers):
+`legs[].stops[] { code, name, lat, lon, arr?, dep? }` (every stop of the passenger's part of each leg: the route geometry
+offline), `legs[].delayMin` + `dataAt` (the last live delay), `connections`, `alerts[].key` (signature for no repeats),
+and from main (Group 0) `position?: { trainNo, legId, lat, lon, stnCode, …, at, sweepAt, source: 'live-map' }`.
+- Saved on the phone: the whole view at every successful `GET /trips/:token` (IndexedDB `trip:<token>` = `{ view, savedAt }`).
+  A poll that hangs 12 s, fails to connect, or gets a 5xx answer uses that copy (offline: true), as does `navigator.onLine === false`.
+  The app also checks at once on the browser's `online`/`offline` events.
+- Map tiles: while online and the trip is not over, the app sends about 400 OpenFreeMap tile URLs along the route (zoom 5
+  up to 11 while they fit, plus zoom 12-13 around change and get-down stations) to the service worker
+  (`postMessage({ type: 'nama-prefetch-tiles', urls, maxBytes? }, [port])`, answer `{ ok, failed, bytes }`), once per route a
+  week (`localStorage nama:tiles:<token>` = `{ sig, at, ok, failed, bytes? }`), never under automation (`navigator.webdriver`)
+  or data saver. Budget: Wi-Fi or unknown 400 tiles / 30 MB; mobile data (`connection.type === 'cellular'`) or 2g/3g 150
+  tiles / 8 MB (low zooms first); the worker stops at `maxBytes` (30 MB at most). The "Saved for offline" line shows the MB. Cache `route-tiles`
+  (at most 1,600, oldest dropped) is served before the `tiles` cache. No tiles: plain background; route line, station dots
+  and markers still draw. No style within 10 s: plain background.
+- Marker and label: online with `position` whose `sweepAt` (else `at`) is under 15 min old → "Live position · <time>";
+  otherwise the timetable with the last delay at the current clock → "Estimate"; offline from a usable GPS fix →
+  "Estimate from GPS". The marker element `.mk-train` carries `data-lat`, `data-lon`, `data-kind` (`live|estimate|gps`).
+- Offline GPS: a fix counts when accuracy ≤ 500 m and it is under 2 min old (else: timetable + last known delay, with a line
+  saying why). Place: within `routeToleranceKm` of the straight line between two stops (3 km, or 15% of that stretch, at most
+  25 km), or within the wider `routeCorridorKm` (40% of the stretch, at most 80 km: long non-stop stretches such as
+  NDLS-CNB via Tundla) when the delay there is within 2 h of the leg's last known delay. Past the first or last stop only
+  within 5 km of it (`ROUTE_END_KM`). Candidate legs: 1 h before departure to 12 h after arrival; when several fit, the one
+  whose GPS delay is closest to its last known delay, the earlier leg on a tie. Delay = fix time − timetable time there;
+  0 before the leg's departure or at a station before its departure; never more than 5 min early mid-route (early allowed
+  within 15 km of the last stop). ETA: GPS speed for the last 30 km, else timetable + that delay.
+- Last known delay (`lastKnownDelay`): the delay GPS last showed on that leg (`localStorage nama:offgps:<token>` =
+  `{ <legId>: { delayMin, at } }`, kept 6 h, across reconnects) or the server's `delayMin`/`dataAt`, whichever is newer. It is
+  what weak/stale/off-route GPS falls back to, and it stays an observation for the engine. With no GPS place the phone never
+  sends a "better" level alert. Engine helpers: `placeOnRoute` (`onRoute`, `nearRoute`), `placeAtProgress`, `delayAtPlace`,
+  `cumulativeKm`, `routeToleranceKm`, `routeCorridorKm`, `ROUTE_END_KM` (geo.ts).
+- No repeats: offline the phone's monitor starts at the levels the server already alerted, and its alert state (hysteresis,
+  arrival thresholds) moves at most once a minute like the server's tick (the map moves on every fix). A level alert
+  (`<legA>><legB>:<level>`) is skipped only when the last level alerted for that change (this phone since the saved copy,
+  else the server's latest) is the same level: orange, amber, then orange again alerts. An arrival alert
+  (`arrive:<train>><code>:<min>`) in the saved view or shown by the phone in the last 3 h is not shown. Notifications use the server's push tags (`nama-/t/<token>`, `nama-/t/<token>?arrive=<code>`), so a push that
+  arrives after reconnecting replaces the phone's own. Back online the server's view replaces the phone's alerts.
+- Screen Wake Lock while a trip is tracked (toggle, default on, `localStorage nama:wake`); the screen always says tracking
+  pauses when the app is closed or the phone is locked.
+- Test mode (localhost, 127.0.0.1, *.localhost only): `/t/<token>?simulateGps=1` replays a fix every 1.5 s along the running
+  leg (`&simSpeed=<km/h>`, default 90; `&simKmLeft=<km>` starts that far before the leg's last stop) through the same path as
+  real GPS; `&blockNetwork=1` makes trip polls fail as offline. Online, the marker stays the server's (live or estimate).
+  Replayed fixes are never shared (`/position`). E2E: `e2e/offline_steps.py`.
+
 ## Web: home order and countdowns (no API change)
 - Home order: "Add your tickets (PNR)" box first, "Search trains" below it, then the demo button and My trips. Laptops
   (960 px and wider): tickets and search in the left column, demo and My trips in the right one.
@@ -258,11 +342,20 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   (Mumbai: TNA, KYN, BSR; Delhi: GZB, FDB, SSB; Varanasi: DDU; Kochi: AWY) is the same city for changes and searches, but
   `cityProper()` is undefined for it (own change place and hotel search place). Stations not in a group: within 12 km of the
   other station, or of the NEAREST station of the other's city when that one is in a group, is one city. Old code CP = KOAA.
-- `defaultTransfer(at, nextFrom, coords?)` → minutes or `null`: same station 30 (big junction: junctions.json plus an
-  all-zone list) or 15; same city, other station: cross-town 75 (Mumbai 120, Kolkata 90, Delhi 90); different cities: `null`.
-  The engine then marks the connection `impossible: true`, level red, reason `Train X ends at A but train Y starts at B:
-  different cities. This change is not possible; check the tickets.` (finite numbers, no fake transfer time). Positions
-  unknown on both sides: 75 as before. Trip warnings use the same three cases.
+- `defaultTransfer(at, nextFrom, coords?, road?)` → minutes or `null` (Group 4: `transferPlan()` gives the same minutes plus
+  the `TransferInfo`): same station 30 (big junction: junctions.json plus an all-zone list) or 15; same city, other
+  station: the road time + 20 min station buffer when `road` knows it, else cross-town 75 (Mumbai 120, Kolkata 90, Delhi 90);
+  another city or town whose station is within 60 km in a straight line (`changeRelation()` = `'nearby'`, e.g. Coimbatore
+  Jn → Mettupalayam): the road time + 20 min, else the estimate (straight km x 1.3 at 35 km/h) + 20; farther (different
+  cities): `null`. Rules and fares in one file, `packages/engine/data/transfer-rates.json` (`nearbyKm`, `stationBufferMin`,
+  `roadFactor`, `avgSpeedKmh`, `providerTimeFactor`, cab/auto/bus rates). Engine `Options.road(from, to)` passes known road
+  times (the backend: the trip's `roads`; the phone offline: the view's `transfer`s). `canChange()` (same station, same city
+  or nearby) decides grouping tickets into one trip, joining trips and search route pairs.
+  Different cities: the engine marks the connection `impossible: true`, level red, reason `Train X ends at A but train Y
+  starts at B: different cities. This change is not possible; check the tickets.` (finite numbers, no fake transfer time).
+  Positions unknown on both sides: 75 as before. Trip warnings use the same cases; a nearby town reads `You change stations
+  by road: Coimbatore JN → Mettupalayam, about 45 km and 50 min by road. We allow 1 h 11 min with getting out and in at
+  the stations.` (and is not a broken connection).
 - `scripts/coverage-check.mjs`: 20 city pairs in every region through `/api/search` (date 3 days ahead), markdown table of
   direct trains, one-change routes, fares, names resolved and `railkitCalls`; at most ~150 RailKit calls (fares for the first
   5 pairs, changes=1 only where no direct train runs plus 3 pairs, stops past 140). `BASE=<app url> node scripts/coverage-check.mjs`.
@@ -282,4 +375,4 @@ Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports
 
 ## Ports for local server + e2e per unit
 realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121,
-g5-weather 3135, g5b-hazards 3151.
+g4-transfer 3134, g5-weather 3135, g5b-hazards 3151.

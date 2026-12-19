@@ -7,11 +7,12 @@
  */
 import stations from '../../packages/engine/data/stations.json';
 import overrides from '../../packages/engine/data/station-overrides.json';
-import { BIG_JUNCTIONS, CITIES, cityCodes, cityOf, currentCode, defaultTransfer, Level, levelForMargin, rank, REGIONS, sameCity } from '@nama/engine';
+import { BIG_JUNCTIONS, canChange, CITIES, cityCodes, cityOf, currentCode, Level, levelForMargin, rank, REGIONS, RoadLookup, TransferInfo, transferPlan } from '@nama/engine';
 import { UserError } from './errors';
 import { countCalls } from './railkit';
 import { availability, fare, station, stationAsync, stationsByNameLive, TrainOption, trainsBetweenResult, within } from './rail';
-import { changeCandidates, oldTrainsBetween, trainsAt } from './timetable';
+import { changeCandidates, oldTrainsBetween, roadChangePairs, trainsAt } from './timetable';
+import { cachedRoads } from './road';
 
 const M = 60_000, DAY = 86_400_000, IST = 5.5 * 3_600_000;
 export const CLASSES = ['SL', '3A', '2A', '1A', 'CC', '3E', '2S', 'EC'];
@@ -36,15 +37,18 @@ export interface Option {
   runningDaysUnknown?: boolean;
   fare?: { cls: string; perPerson: number; total: number }; seats?: string; bookUrl: string;
 }
-export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin: number; level: Level; totalFare?: number; perPerson?: number }
+/** transfer: a change between two different stations by road (same city or a nearby town), with km, road time and approx. fares */
+export interface Route { legs: [Option, Option]; changeAt: string; changeName: string; changeMin: number; transferMin: number; level: Level; totalFare?: number; perPerson?: number; transfer?: TransferInfo }
 export interface SearchMeta {
   /** RailKit SDK calls this search made (cache hits not counted) */
   railkitCalls: number;
   /** one-change routes were looked for (fewer than 3 direct trains that day, or changes=1) */
   changesSearched: boolean;
-  /** the change places asked about (main station code of each city), best first */
+  /** the change places asked about (main station code of each city), best first; for a change by road to a nearby
+   *  town, the station the first train ends at (the same code may then appear twice) */
   changePlaces: string[];
-  /** the current name of each change place, same order (so the app can name places no route passes through) */
+  /** the current name of each change place, same order (so the app can name places no route passes through); a change
+   *  by road reads 'Coimbatore Jn → Mettupalayam' */
   changePlaceNames: string[];
   /** fares and seats were looked up (not with fares=0, never on the old timetable) */
   faresSearched: boolean;
@@ -142,22 +146,46 @@ function old(from: string, to: string, date: string, exact = false): Option[] {
   return out.sort((a, b) => a.dep - b.dep);
 }
 const usable = (o: Option) => o.runsOnDate || !!o.runningDaysUnknown;
+/**
+ * Change places for a search, [A, B]: the train from the start ends at A and the next leaves from B. The same place
+ * (A === B, rankCandidates) first; the places left are filled with changes by road to a nearby town where no train
+ * meets (roadChangePairs: Madurai -> Coimbatore Jn, by road to Mettupalayam, Mettupalayam -> Udagamandalam).
+ */
+export function changePairs(from: string, to: string, n = CHANGE_PLACES): [string, string][] {
+  const same = changeCandidates(from, to, n).map((c) => [c, c] as [string, string]);
+  return [...same, ...roadChangePairs(from, to, n - same.length)];
+}
 /** The city both stations belong to (MAS and MS: Chennai), else undefined. */
 const oneCity = (a: string, b: string) => { const c = cityOf(a); return c && c === cityOf(b) ? c : undefined; };
 
-/** Pair first legs with second legs that leave the same station (or same city) after the transfer time and within 12 h. */
-export function pairRoutes(first: Option[], second: Option[]): Route[] {
+/**
+ * Pair first legs with second legs that leave the same station (or the same city, or a nearby town by road) after the
+ * transfer time and within 12 h. `road`: cached road times between two different stations (never a live call per
+ * result); without one the engine's estimate (or the city's cross-town time) is used.
+ */
+export function pairRoutes(first: Option[], second: Option[], road?: RoadLookup): Route[] {
   const out: Route[] = [];
   for (const a of first.filter(usable)) for (const b of second.filter(usable)) {
-    if (a.trainNo === b.trainNo || !sameCity(a.to, b.from, station)) continue;
+    if (a.trainNo === b.trainNo || !canChange(a.to, b.from, station)) continue;
     const changeMin = Math.round((b.dep - a.arr) / M);
-    // another station of the same city needs the cross-town time (Chennai Egmore -> Chennai Central: 75 min)
-    const transferMin = defaultTransfer(a.to, b.from, station);
+    // another station needs the road time (Chennai Egmore -> Chennai Central: 75 min across town, or the road time)
+    const plan = transferPlan(a.to, b.from, station, road, (c) => station(c)?.name);
+    const transferMin = plan.min;
     if (transferMin === null || changeMin < transferMin || changeMin > MAX_CHANGE_MIN) continue;
     const changeName = a.to === b.from ? a.toName : `${a.toName} → ${b.fromName}`;
-    out.push({ legs: [a, b], changeAt: a.to, changeName, changeMin, transferMin, level: levelForMargin(changeMin - transferMin) });
+    out.push({ legs: [a, b], changeAt: a.to, changeName, changeMin, transferMin, level: levelForMargin(changeMin - transferMin), ...(plan.info ? { transfer: plan.info } : {}) });
   }
   return out;
+}
+
+/** Cached road times for every change between two different stations these legs could make (DynamoDB reads only). */
+function roadsBetween(pairs: [Option[], Option[]][]): Promise<RoadLookup> {
+  const keys: [string, string][] = [];
+  for (const [first, second] of pairs) {
+    const ends = new Set(first.filter(usable).map((o) => o.to)), starts = new Set(second.filter(usable).map((o) => o.from));
+    for (const a of ends) for (const b of starts) if (a !== b && canChange(a, b, station)) keys.push([a, b]);
+  }
+  return keys.length ? cachedRoads(keys) : Promise.resolve(() => undefined);
 }
 
 /** A train without the class asked for (when its classes are known) cannot be booked in it. */
@@ -217,15 +245,18 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   const directOk = searches[0].ok;
   // one-change routes cost RailKit calls: only when few direct trains run that day, or when asked (changes=1)
   const wantChanges = (opts: Option[]) => !city && (q.changes ?? opts.filter(usable).length < ENOUGH_DIRECT);
-  let places: string[] = [], routes: Route[] = [], liveLegs = false, changesSearched = false;
+  let places: [string, string][] = [], routes: Route[] = [], liveLegs = false, changesSearched = false;
   if (wantChanges(direct)) {
     changesSearched = true;
-    places = changeCandidates(q.from, q.to, CHANGE_PLACES);
-    const first = await Promise.all(places.map((b) => ask(q.from, b, q.date)));
+    places = changePairs(q.from, q.to);
+    // two road changes from one place (Coimbatore Jn -> Mettupalayam, -> Coonoor) share the first leg's search
+    const firstTo = new Map<string, Promise<Option[]>>();
+    const first = await Promise.all(places.map(([a]) => firstTo.get(a) ?? firstTo.set(a, ask(q.from, a, q.date)).get(a)!));
     // second legs only on the days a running first leg reaches the change city (a change waits at most 12 h)
     const days = first.map((l) => [...new Set(l.filter((o) => o.runsOnDate).flatMap((a) => [istDate(a.arr), istDate(a.arr + MAX_CHANGE_MIN * M)]))]);
-    const second = await Promise.all(places.map((b, i) => Promise.all(days[i].map((d) => ask(b, q.to, d))).then((x) => x.flat())));
-    routes = places.flatMap((_, i) => pairRoutes(first[i], second[i]));
+    const second = await Promise.all(places.map(([, b], i) => Promise.all(days[i].map((d) => ask(b, q.to, d))).then((x) => x.flat())));
+    const road = await roadsBetween(places.map((_, i) => [first[i], second[i]]));
+    routes = places.flatMap((_, i) => pairRoutes(first[i], second[i], road));
     liveLegs = first.some((l) => l.length > 0) || second.some((l) => l.length > 0);
   }
   const worked = searches.filter((x) => x.ok);
@@ -246,8 +277,10 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
     // nothing live at all: no key, budget used up, or the provider is down
     const oldDirect = old(q.from, q.to, q.date, !!city);
     changesSearched = wantChanges(oldDirect);
-    places = changesSearched ? (places.length ? places : changeCandidates(q.from, q.to, CHANGE_PLACES)) : [];
-    const oldRoutes = places.flatMap((b) => pairRoutes(old(q.from, b, q.date), [...old(b, q.to, q.date), ...old(b, q.to, next)]));
+    places = changesSearched ? (places.length ? places : changePairs(q.from, q.to)) : [];
+    const legs = places.map(([a, b]) => [old(q.from, a, q.date), [...old(b, q.to, q.date), ...old(b, q.to, next)]] as [Option[], Option[]]);
+    const road = await roadsBetween(legs);
+    const oldRoutes = legs.flatMap(([a, b]) => pairRoutes(a, b, road));
     if (oldDirect.length || oldRoutes.length) { source = 'timetable'; note = TIMETABLE_NOTE; directOpts = oldDirect; routes = oldRoutes; }
     else note = city ? sameCityNote(city.name) : NOTHING_NOTE;
   }
@@ -266,11 +299,13 @@ async function runSearch(raw: Record<string, string | undefined>, now: number, s
   // when the live list was fetched (the oldest answer used; cached answers can be up to 15 minutes old)
   const ats = worked.map((x) => x.at).filter((x): x is number => typeof x === 'number');
   const checkedAt = source === 'live' && ats.length ? Math.min(...ats) : Date.now();
+  const name = (c: string) => station(c)?.name ?? c;
   const noteCode = note === TIMETABLE_NOTE ? 'timetable2016' as const : note === NOTHING_NOTE ? 'nothing' as const : note === PARTLY_NOTE ? 'partly' as const : city && note ? 'sameCity' as const : undefined;
   return {
     checkedAt, source, ...(note ? { note, noteCode } : {}), direct: directOpts, oneChange,
     meta: {
-      railkitCalls: 0, changesSearched, changePlaces: places, changePlaceNames: places.map((c) => station(c)?.name ?? c), faresSearched, ...(city ? { sameCity: city.name } : {}),
+      railkitCalls: 0, changesSearched, changePlaces: places.map(([a]) => a),
+      changePlaceNames: places.map(([a, b]) => (a === b ? name(a) : `${name(a)} → ${name(b)}`)), faresSearched, ...(city ? { sameCity: city.name } : {}),
       ...(directFailed ? { directFailed } : {}), ...(directOld ? { directSource: 'timetable2016' as const } : {}),
     },
   };

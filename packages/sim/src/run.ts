@@ -11,9 +11,11 @@ export function runScenario(s: Scenario): Outcome {
   const alerts: string[] = [];
   let last: TripResult | undefined;
   let uncertainSeen = false;
+  // the server knows road times for changes between two different stations (OSRM); else the engine estimates
+  const opt = s.road ? { road: (a: string, b: string) => s.road![`${a}>${b}`] } : undefined;
   for (let m = start; m <= s.endMin; m += 5) {
     const now = T0 + m * M;
-    const r = tick(s.trip, s.feed, now, st);
+    const r = tick(s.trip, s.feed, now, st, opt);
     st = r.state; last = r.result;
     for (const a of r.alerts) alerts.push(a.to);
     if (s.expect.uncertainAt !== undefined && Math.abs(m - s.expect.uncertainAt) < 5 && r.result.connections[0]?.uncertain) uncertainSeen = true;
@@ -36,6 +38,13 @@ export function runScenario(s: Scenario): Outcome {
     else if (e.impossible && !/different cities/.test(c.reason)) fail(`reason "${c.reason}"`);
     else if (e.impossible) notes.push(c.reason);
     for (const k of ['marginMin', 'expectedArr', 'expectedDep'] as const) if (!Number.isFinite(c[k])) fail(`${k} not finite`);
+  }
+  if (e.transferSource !== undefined || e.transferReason !== undefined) {
+    const c = last!.connections[0];
+    if (c.transfer?.source !== e.transferSource) fail(`transfer source ${c.transfer?.source} != ${e.transferSource}`);
+    if (e.transferReason && !c.reason.includes(e.transferReason)) fail(`reason "${c.reason}"`);
+    else if (/different cities/.test(c.reason)) fail(`reason says different cities: "${c.reason}"`);
+    else notes.push(c.reason);
   }
   if (e.decideByBeforeArr) {
     const c = last!.connections[0];

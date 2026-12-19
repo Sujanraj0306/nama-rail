@@ -1,0 +1,40 @@
+{
+ "code": "Ok",
+ "routes": [
+  {
+   "legs": [
+    {
+     "steps": [],
+     "weight": 2552.1,
+     "summary": "",
+     "duration": 2552.1,
+     "distance": 45182.1
+    }
+   ],
+   "weight_name": "routability",
+   "weight": 2552.1,
+   "duration": 2552.1,
+   "distance": 45182.1
+  }
+ ],
+ "waypoints": [
+  {
+   "hint": "fvpggHmcNYNOAAAAPwAAAAAAAAAAAAAAD6TwQj3cvUIAAAAAAAAAAE4AAAA_AAAAAAAAAAAAAADrRAAAY2aWBJ7NpwCcaZYEYM-nAAAAbwkAAAAA",
+   "location": [
+    76.965475,
+    10.99715
+   ],
+   "name": "Goods Shed Road",
+   "distance": 102.9966069
+  },
+  {
+   "hint": "QFgZiU1YGYktAAAAAwAAAAAAAAA-AAAAV57_QVnixD8AAAAA7kYsQi0AAAADAAAAAAAAAD4AAADrRAAANO2VBIZrrABk7ZUEdGusAAAATwEAAAAA",
+   "location": [
+    76.934452,
+    11.299718
+   ],
+   "name": "",
+   "distance": 5.60636325
+  }
+ ]
+}

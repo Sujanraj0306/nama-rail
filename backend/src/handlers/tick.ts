@@ -1,6 +1,7 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notifyOnce } from '../notify';
-import { evaluate, fillHistory, load, refreshFeed, refreshPositions, runningRuns, saveEvaluated, trackingStarted } from '../trips';
+import { evaluate, fillHistory, load, refreshFeed, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
+import { duePairs } from '../road';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
 import { weatherStep } from '../weather';
@@ -12,6 +13,9 @@ import type { TripMeta } from '../trips';
 const FEED_BUDGET_MS = 35_000;
 // The whole run stops here, well inside the 55 s timeout; the trips left are evaluated next minute.
 const RUN_BUDGET_MS = 45_000;
+// Road times for changes between two different stations (road.ts, up to 4 s each): a few trips per run, asked after
+// every trip has been evaluated and alerted, so a slow routing server never delays an alert or a live-status refresh.
+export const ROAD_TRIPS_PER_RUN = 3;
 // The weather pass runs after every trip's live status and alerts; a check starts only before this (fetch timeout 6 s).
 const WEATHER_BUDGET_MS = 42_000;
 
@@ -34,6 +38,7 @@ export async function handler() {
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
   const active = tickOrder(await query<{ sk: string; end: number; demo?: boolean }>(ACTIVE));
   let sent = 0, done = 0;
+  const roadDue: string[] = []; // trips with a change by road still on the estimate, asked after the loop
   const runs = new Set<string>(); // trains running on tracked trips: one Live Train Map call after the loop
   const wx: { t: TripMeta; obs: Observation[] }[] = []; // real trips for the weather pass at the end
   for (const a of active) {
@@ -45,6 +50,8 @@ export async function handler() {
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
       // the train's 3-month delay record, once per leg (shown before departure too)
       const filled = Date.now() - started < FEED_BUDGET_MS && (await fillHistory(t));
+      // a change by road still on the estimate (asked at most hourly per station pair), also before tracking starts
+      if (!t.demo && roadDue.length < ROAD_TRIPS_PER_RUN && duePairs(t.legs, t.roads, t.roadTried).length) roadDue.push(t.token);
       if (!trackingStarted(t)) { // before tracking starts: no live calls, no level alerts
         if (!filled || (await saveEvaluated(t))) { if (!t.demo) wx.push({ t, obs: [] }); }
         continue;
@@ -77,6 +84,14 @@ export async function handler() {
       if (w.changed && !(await saveEvaluated(t))) console.log('tick weather', t.token.slice(0, 4), 'trip changed meanwhile; next run');
       if (w.failed) { console.log('tick weather unavailable; no more checks this run'); break; }
     } catch (e) { console.error('tick weather', t.token.slice(0, 4), e); }
+  }
+  // road times last, with the time left (the new road time counts from the next run)
+  for (const token of roadDue) {
+    if (Date.now() - started > RUN_BUDGET_MS) break;
+    try {
+      const t = await load(token);
+      if (t && (await refreshRoads(t))) await saveEvaluated(t);
+    } catch (e) { console.error('tick roads', token.slice(0, 4), e); }
   }
   return { trips: active.length, sent };
 }

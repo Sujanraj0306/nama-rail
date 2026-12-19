@@ -1,3 +1,5 @@
+import type { RoadLookup, TransferInfo } from './transfer';
+
 export type Level = 'green' | 'amber' | 'orange' | 'red';
 export const LEVELS: Level[] = ['green', 'amber', 'orange', 'red'];
 export const rank = (l: Level) => LEVELS.indexOf(l);
@@ -59,6 +61,8 @@ export interface Options {
   transferMin?: (station: string, nextFrom: string) => number | null;
   /** station positions for the same-city test (default: the legs' own stop lists) */
   coords?: (code: string) => { lat: number; lon: number } | undefined;
+  /** road times known for a change between two different stations (else an estimate from the straight line) */
+  road?: RoadLookup;
   /** station names for reasons (default: the legs' own stop lists, then the code) */
   stationName?: (code: string) => string | undefined;
   staleAfterMin?: number; // default 45
@@ -83,4 +87,6 @@ export interface ConnectionResult {
   alertLevel: Level;
   /** train 1 ends in a different city from where train 2 starts: this change cannot be made (level red) */
   impossible?: boolean;
+  /** the change is between two different stations by road (same city or a nearby town): what the margin allowed for */
+  transfer?: TransferInfo;
 }

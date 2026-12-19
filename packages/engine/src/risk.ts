@@ -1,5 +1,7 @@
 import { ConnectionResult, Leg, Level, Observation, Options, Trip, rank, worst } from './types';
-import { cityRelation, Coords, crossTownMin, currentCode } from './cities';
+import { ChangeRelation, changeRelation, Coords, crossTownMin, currentCode, stationKm } from './cities';
+import { directionsUrl, estimateRoad, RoadLookup, roadFares, roadMinutes, TRANSFER, TransferInfo, transferReason, validRoad } from './transfer';
+import { prettyStation } from './arrival';
 
 import junctions from '../data/junctions.json';
 
@@ -24,17 +26,51 @@ const ALL_ZONES = [
  */
 export const BIG_JUNCTIONS = new Set<string>([...junctions.codes, ...ALL_ZONES].flatMap((c) => [c, currentCode(c)]));
 
+/** How a change is made and the minutes it needs; `info` for a change between two different stations by road. */
+export interface TransferPlan { relation: ChangeRelation; min: number | null; info?: TransferInfo }
+
+/**
+ * The change from a train arriving at `at` to a train leaving `nextFrom` (see defaultTransfer for the minutes).
+ * `road` gives the real road time for a station pair when known (the backend asks OSRM or Google and caches it);
+ * `nameOf` names the stations for the transfer card and reasons.
+ */
+export function transferPlan(at: string, nextFrom: string, coords?: Coords, road?: RoadLookup, nameOf?: (code: string) => string | undefined): TransferPlan {
+  const relation = changeRelation(at, nextFrom, coords);
+  if (relation === 'same-station') return { relation, min: BIG_JUNCTIONS.has(currentCode(at)) ? 30 : 15 };
+  if (relation === 'different') return { relation, min: null };
+  const from = currentCode(at), to = currentCode(nextFrom);
+  const known = road?.(from, to);
+  const real = validRoad(known) && known.source !== 'estimate' ? known : undefined;
+  const straight = stationKm(at, nextFrom, coords);
+  const est = real ? undefined : straight !== undefined ? estimateRoad(straight) : undefined;
+  // a provider's time counts with providerTimeFactor (traffic), applied here so the config always holds
+  const r = real ? { ...real, min: roadMinutes(real) } : est;
+  const buffer = TRANSFER.stationBufferMin;
+  // same city: the real road time when known, else the city's cross-town time; positions unknown: the cross-town time
+  const min = real ? r!.min + buffer : relation === 'nearby' && r ? r.min + buffer : crossTownMin(at, nextFrom);
+  if (relation === 'unknown' || !r) return { relation, min };
+  const pos = (c: string, asked: string) => coords?.(c) ?? coords?.(asked);
+  const pa = pos(from, at), pb = pos(to, nextFrom);
+  const name = (c: string) => prettyStation(nameOf?.(c) ?? c);
+  const info: TransferInfo = {
+    from, to, fromName: name(from), toName: name(to), kind: relation, km: r.km, roadMin: r.min, source: r.source,
+    transferMin: min, bufferMin: buffer, ...roadFares(r.km), ...(pa && pb ? { directionsUrl: directionsUrl(pa, pb) } : {}),
+  };
+  return { relation, min, info };
+}
+
 /**
  * Minutes needed to change from a train arriving at `at` to a train leaving `nextFrom`:
- * same station 30 at a big junction, else 15; another station of the same city: the cross-town time (75 min, longer in
- * Mumbai, Kolkata and Delhi); different cities: null, the change is impossible. When the positions are unknown
- * (no coordinates and no city group) the cross-town time is assumed.
+ * - same station: 30 at a big junction, else 15;
+ * - another station of the same city: the road time + station buffer (20 min) when the road time is known, else the
+ *   city's cross-town time (75 min, longer in Mumbai, Kolkata and Delhi);
+ * - another town within 60 km (straight line, transfer-rates.json): the road time + station buffer; without a known
+ *   road time an estimate (km x 1.3 at 35 km/h);
+ * - farther apart (different cities): null, the change is impossible.
+ * When the positions are unknown (no coordinates and no city group) the cross-town time is assumed.
  */
-export function defaultTransfer(at: string, nextFrom: string, coords?: Coords): number | null {
-  const r = cityRelation(at, nextFrom, coords);
-  if (r === 'same-station') return BIG_JUNCTIONS.has(currentCode(at)) ? 30 : 15;
-  if (r === 'different') return null;
-  return crossTownMin(at, nextFrom);
+export function defaultTransfer(at: string, nextFrom: string, coords?: Coords, road?: RoadLookup): number | null {
+  return transferPlan(at, nextFrom, coords, road).min;
 }
 
 export function levelForMargin(marginMin: number): Level {
@@ -85,7 +121,10 @@ export function evaluateConnection(trip: Trip, i: number, obs: Observation[], no
   const a: Leg = trip.legs[i];
   const b: Leg = trip.legs[i + 1];
   const coords: Coords = (c) => opt.coords?.(c) ?? stopOf(a, c) ?? stopOf(b, c);
-  const t = opt.transferMin ? opt.transferMin(a.to, b.from) : defaultTransfer(a.to, b.from, coords);
+  const name = (code: string) => opt.stationName?.(code) ?? stopOf(a, code)?.name ?? stopOf(b, code)?.name ?? code;
+  // two different stations: by road (same city or a nearby town), with the road time when the caller knows it
+  const plan = opt.transferMin ? undefined : transferPlan(a.to, b.from, coords, opt.road, name);
+  const t = opt.transferMin ? opt.transferMin(a.to, b.from) : plan!.min;
   // different cities: no transfer time makes this change possible; the arithmetic below uses 0 and the level is red
   const impossible = t === null || !Number.isFinite(t);
   const transfer = impossible ? 0 : (t as number);
@@ -113,9 +152,8 @@ export function evaluateConnection(trip: Trip, i: number, obs: Observation[], no
   // Only "uncertain" while train A is actually running and we have lost track of it.
   const running = now >= a.schedDep && !oa?.arrivedAt && now <= expectedArr + 30 * MIN;
   const uncertain = !impossible && running && (dataAge > stale || oa?.source === 'estimate');
-  const name = (code: string) => opt.stationName?.(code) ?? stopOf(a, code)?.name ?? stopOf(b, code)?.name ?? code;
 
-  // Different cities (city groups, else more than ~30 km apart from the legs' own stop lists): no transfer time makes this work.
+  // Different cities (city groups, and more than 60 km apart when positions are known): no transfer time makes this work.
   if (impossible) {
     level = 'red';
     reason = `Train ${a.trainNo} ends at ${name(a.to)} but train ${b.trainNo} starts at ${name(b.from)}: different cities. This change is not possible; check the tickets.`;
@@ -131,6 +169,11 @@ export function evaluateConnection(trip: Trip, i: number, obs: Observation[], no
     if (projected > (oa?.delayMin ?? 0) + 5) reason += ' and still losing time';
     reason += '.';
     if (nextDelay > 0) reason += ` Train ${b.trainNo} is also ${fmtDelay(nextDelay)}.`;
+    // a change by road that is not comfortable: how long the road takes and how long the passenger has
+    if (plan?.info && rank(level) >= rank('amber')) {
+      const fixed = plan.info.kind === 'same-city' && plan.info.source === 'estimate';
+      reason += ' ' + transferReason(plan.info, Math.round((expectedDep - expectedArr) / MIN), fixed);
+    }
   }
   const alertLevel: Level = level; // uncertainty alone does not trigger an alert
   if (uncertain && rank(level) < rank('amber')) level = 'amber';
@@ -143,6 +186,7 @@ export function evaluateConnection(trip: Trip, i: number, obs: Observation[], no
     index: i, at: a.to, level, marginMin: margin, expectedArr, expectedDep,
     projectedDelayMin: projected, nextDelayMin: nextDelay, uncertain, dataAgeMin: dataAge,
     reason, decideBy, dependsOnPlanB: false, alertLevel, ...(impossible ? { impossible: true } : {}),
+    ...(plan?.info ? { transfer: plan.info } : {}),
   };
 }
 
