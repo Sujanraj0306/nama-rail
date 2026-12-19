@@ -4,7 +4,7 @@ import { put, query, ttl } from '../db';
 import { notifyOnce, pushKey, vapid } from '../notify';
 import { buildRecovery } from '../recovery';
 import { stayFor } from '../stay';
-import { validDevice, addLegs, createTrip, deleteTrip, mayDelete, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
+import { validDevice, mutate, addLegs, createTrip, deleteTrip, mayDelete, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
 import { parseIncoming } from '../whatsapp';
 import { handleIncoming } from '../bot';
@@ -14,6 +14,7 @@ import { authRoutes, meRoutes, rawBody, userFromRequest, verifyWebhookSignature 
 import { linkTrips } from '../accounts';
 import { allows, clientIp, hasBudget, spend } from '../limits';
 import { stepArrivals } from '../arrivals';
+import { callView, placeCall, testStation } from '../callreminder';
 import { waEnabled } from '../flags';
 import { devLast, devMailOn } from '../devmail';
 import { existsSync } from 'node:fs';
@@ -169,7 +170,35 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       if (seg.length === 2 && method === 'GET') {
         if (!t.family) { await familyToken(t); t = (await load(t.token)) ?? t; } // trips made before family links existed
         // canDelete: this caller (account or phone) may delete the trip; the app shows "Delete trip" only then
-        return json(200, { ...(await liveView(t)), canDelete: mayDelete(t, await by(), device) });
+        const me = await by();
+        // callReminder: the call switch, shown to the trip's owner only
+        return json(200, { ...(await liveView(t)), canDelete: mayDelete(t, me, device), ...(me && t.owner === me ? { callReminder: callView(t) } : {}) });
+      }
+      // "Call me before my station" (callreminder.ts): signed-in only; a trip with no owner becomes this account's
+      if (seg[2] === 'call' && seg.length === 3 && (method === 'PUT' || method === 'POST')) {
+        const me = await by();
+        if (!me) throw new UserError('Please sign in.', 401);
+        if (t.owner && t.owner !== me) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403, 'owner-only');
+        const on = body?.on === true, night = body?.night === true, lang = body?.lang === 'hi' ? 'hi' as const : body?.lang === 'en' ? 'en' as const : undefined;
+        const { t: saved } = await mutate(t.token, (x) => {
+          if (x.owner && x.owner !== me) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403, 'owner-only');
+          x.owner = me;
+          x.call = { ...x.call, on, night, ...(lang ? { lang } : {}) };
+          if (on) delete x.call.lastError;
+        });
+        await linkTrips(me, [t.token]);
+        return json(200, { callReminder: callView(saved) });
+      }
+      if (seg[2] === 'call' && seg[3] === 'test' && seg.length === 4 && method === 'POST') {
+        const me = await by();
+        if (!me) throw new UserError('Please sign in.', 401);
+        if (t.owner !== me) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403, 'owner-only');
+        if (!t.call?.on) throw new UserError('Turn the call reminder on first.');
+        const name = testStation(t, await evaluate(t));
+        const r = await placeCall(t, name);
+        // keep what the call changed (switch off when unverified, last error) on the fresh copy
+        const { t: saved } = await mutate(t.token, (x) => { x.call = { ...x.call, on: !!x.call?.on && !!t.call?.on, ...(t.call?.lastError ? { lastError: t.call.lastError } : {}) }; if (!t.call?.lastError) delete x.call.lastError; });
+        return json(200, { ...(r.ok ? { ok: true } : { ok: false, error: r.error }), callReminder: callView(saved) });
       }
       // the trip and all its rows; 404 once it is gone. Account, else the phone that made it (trips.ts mayDelete)
       if (seg.length === 2 && method === 'DELETE') return json(200, await deleteTrip(t.token, await by(), device));
