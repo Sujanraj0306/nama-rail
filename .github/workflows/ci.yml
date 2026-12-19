@@ -67,6 +67,9 @@ jobs:
           WA_APP_SECRET: ${{ secrets.WA_APP_SECRET }}
           GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
           SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          WA_TRIAL_NUMBER: ${{ secrets.WA_TRIAL_NUMBER }}
         run: |
           P=("LlmProvider=${{ vars.LLM_PROVIDER || 'off' }}")
           [ -n "$ANTHROPIC_API_KEY" ] && P=("AnthropicKey=$ANTHROPIC_API_KEY" "LlmProvider=${{ vars.LLM_PROVIDER || 'anthropic' }}")
@@ -82,6 +85,14 @@ jobs:
           [ -n "${{ vars.BEDROCK_MODEL }}" ] && P+=("BedrockModel=${{ vars.BEDROCK_MODEL }}")
           [ -n "$GOOGLE_MAPS_KEY" ] && P+=("GoogleMapsKey=$GOOGLE_MAPS_KEY")
           [ -n "$SEARCH_API_KEY" ] && P+=("SearchApiKey=$SEARCH_API_KEY")
+          # Twilio WhatsApp updates (limited testing): secrets; provider and join words are repository variables
+          [ -n "$TWILIO_ACCOUNT_SID" ] && P+=("TwilioAccountSid=$TWILIO_ACCOUNT_SID")
+          [ -n "$TWILIO_AUTH_TOKEN" ] && P+=("TwilioAuthToken=$TWILIO_AUTH_TOKEN")
+          [ -n "$WA_TRIAL_NUMBER" ] && P+=("WaTrialNumber=$WA_TRIAL_NUMBER")
+          [ -n "${{ vars.WA_PROVIDER }}" ] && P+=("WaProvider=${{ vars.WA_PROVIDER }}")
+          [ -n "${{ vars.TWILIO_WA_FROM }}" ] && P+=("TwilioWaFrom=${{ vars.TWILIO_WA_FROM }}")
+          [ -n "${{ vars.TWILIO_WA_JOIN }}" ] && P+=("TwilioWaJoin=${{ vars.TWILIO_WA_JOIN }}")
+          [ -n "${{ vars.TWILIO_WA_CONTENT_SID }}" ] && P+=("TwilioWaContentSid=${{ vars.TWILIO_WA_CONTENT_SID }}")
           [ -n "${{ vars.SEARCH_PROVIDER }}" ] && P+=("SearchProvider=${{ vars.SEARCH_PROVIDER }}")
           # the RailKit plan's monthly calls (the app stops at 90%); set the variable to the plan's real size, e.g. 50
           [ -n "${{ vars.RAILKIT_MONTHLY_LIMIT }}" ] && P+=("RailkitMonthlyLimit=${{ vars.RAILKIT_MONTHLY_LIMIT }}")

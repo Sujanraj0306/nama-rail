@@ -22,6 +22,16 @@ Parameters:
   # Show WhatsApp in the app (sign-in with WhatsApp, Save contact, Say hi). Off until Meta verifies the business.
   # Changeable without a deploy: the table row CONFIG / FLAGS { waEnabled: true|false } wins over this (flags.ts).
   WaEnabled: { Type: String, Default: 'false', AllowedValues: ['true', 'false'] }
+  # Twilio (twilio.ts): WhatsApp updates per trip in limited testing. Secrets on ApiFn and TickFn only.
+  TwilioAccountSid: { Type: String, NoEcho: true, Default: '' }
+  TwilioAuthToken: { Type: String, NoEcho: true, Default: '' }
+  TwilioWaFrom: { Type: String, Default: 'whatsapp:+17372508034' }
+  TwilioWaJoin: { Type: String, Default: 'join twilio-trial' }
+  # Optional approved Content template (HX...) for alerts outside the 24-hour window. Empty: such alerts are skipped.
+  TwilioWaContentSid: { Type: String, Default: '' }
+  # Which transport sends per-trip WhatsApp updates; the table row CONFIG / FLAGS { waProvider, waTrialNumber } wins.
+  WaProvider: { Type: String, Default: 'off', AllowedValues: [twilio, meta, 'off'] }
+  WaTrialNumber: { Type: String, NoEcho: true, Default: '' }
   # Sign-in emails a day for everyone. Cognito's built-in email (no SES) sends about 50 a day per account.
   EmailDailyCap: { Type: Number, Default: 45, MinValue: 1 }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
@@ -68,6 +78,11 @@ Globals:
         WA_VERIFY: !Ref WaVerify
         WA_TEMPLATE: !Ref WaTemplate
         WA_ENABLED: !Ref WaEnabled
+        WA_PROVIDER: !Ref WaProvider
+        WA_TRIAL_NUMBER: !Ref WaTrialNumber
+        TWILIO_WA_FROM: !Ref TwilioWaFrom
+        TWILIO_WA_JOIN: !Ref TwilioWaJoin
+        TWILIO_WA_CONTENT_SID: !Ref TwilioWaContentSid
         LLM_PROVIDER: !Ref LlmProvider
         RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
         GOOGLE_PLACES_DAILY_CAP: !Ref GooglePlacesDailyCap
@@ -100,6 +115,8 @@ Resources:
           RAPIDAPI_KEY: !Ref RapidApiKey
           VAPID_PRIVATE: !Ref VapidPrivate
           WA_TOKEN: !Ref WaToken
+          TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+          TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
           COGNITO_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           WA_APP_SECRET: !Ref WaAppSecret
@@ -150,6 +167,8 @@ Resources:
           RAPIDAPI_KEY: !Ref RapidApiKey
           VAPID_PRIVATE: !Ref VapidPrivate
           WA_TOKEN: !Ref WaToken
+          TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+          TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
           # The tick never calls Places (no key here); it only needs to know whether to queue Google place-ID prefetches.
           GOOGLE_PLACES_ON: !If [HasGoogleMaps, '1', '0']
       Policies:

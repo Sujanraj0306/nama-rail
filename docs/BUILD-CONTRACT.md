@@ -377,6 +377,35 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   "Move the trips on this phone into your account?" (Move → `POST /me/claim` with this phone's own trips, the account keeps
   its own; Not now → nothing); trips are no longer claimed without asking.
 
+## WhatsApp updates through Twilio (part 4, 19 Dec; limited testing)
+- Second WhatsApp transport beside Meta's (backend/src/twilio.ts; fetch to Twilio's REST API, no SDK). Runtime switches in
+  the row `CONFIG / FLAGS`: `waProvider: 'twilio' | 'meta' | 'off'` (else env `WA_PROVIDER`, template `WaProvider`, default
+  `off`) and `waTrialNumber: '+91…'` (else env `WA_TRIAL_NUMBER`): the one tester joined to the Twilio sandbox. flags.ts.
+- `GET /config` adds `waProvider` and `twilioWa: { number: '+17372508034', join: 'join twilio-trial' }` (from
+  `TWILIO_WA_FROM`, `TWILIO_WA_JOIN`).
+- `GET /me/trips/:token/whatsapp` → `{ on, allowed }` (Bearer; 401 signed out, 404 no trip). `POST` same path `{ on: boolean }`
+  → `{ on, allowed }`; turning on when not allowed → 403 `{ error: 'WhatsApp updates are in limited testing.', code: 'wa-limited' }`.
+  `allowed` = provider is `twilio` and the account's phone is `waTrialNumber`. Per trip, default off: row `TRIP#<token> / TWA#<digits>`.
+- Webhook `POST /api/twilio/whatsapp` (Twilio "A message comes in", form-encoded). `X-Twilio-Signature` = base64
+  HMAC-SHA1 (`TWILIO_AUTH_TOKEN`) over the full public URL (`<app url>/api/twilio/whatsapp`, app URL from `APP_URL` / the
+  `CONFIG / APP_URL` row, or the request's own host + path) + every POST param name+value sorted by name. Missing or wrong
+  → 401; no token → 503 (local runs excepted). Answers empty TwiML `<Response/>` (text/xml); replies go through the Messages
+  API. Only while the provider is `twilio` and only from the trial number (others: empty TwiML, nothing sent). The bot
+  (bot.ts) answers as for Meta, with plain-text numbered menus ("Reply with a number"; a reply "2" picks line 2, kept in
+  `TWAMENU#<digits>`). No WhatsApp sign-in through Twilio (sign-in stays email). STOP / START switch the number's updates
+  (`TWAPHONE#<digits> / META { lastInbound, stopped }`).
+- Alerts: level changes, station coming, weather watch (not landslide/flood) and cancelled/diverted/rescheduled facts
+  (notify.ts `notify`, `notifyWeather`, `notifyFact`) also go to Twilio when the trip's switch is on for the trial number.
+  Free-form only within 24 h of the number's last message; outside it the Content template `TWILIO_WA_CONTENT_SID`
+  (`ContentVariables { 1: title, 2: link }`) when set, else skipped with a log line. At most `TWILIO_WA_DAILY_CAP` (60)
+  messages per IST day in total (`TWACAP / D#<day>`). PNR and berth scrubbed; logs hold the message SID and masked numbers.
+- Template parameters: `TwilioAccountSid`, `TwilioAuthToken` (NoEcho, ApiFn + TickFn), `TwilioWaFrom`, `TwilioWaJoin`,
+  `TwilioWaContentSid`, `WaProvider`, `WaTrialNumber` (NoEcho). CI: secrets `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
+  `WA_TRIAL_NUMBER`; variables `WA_PROVIDER`, `TWILIO_WA_FROM`, `TWILIO_WA_JOIN`, `TWILIO_WA_CONTENT_SID`.
+- Trip screen: card "WhatsApp updates" (en + hi) under the tiles: a switch, default off; signed out "Sign in to get WhatsApp
+  updates."; not allowed: disabled, "WhatsApp updates are in limited testing."; allowed: "Send  join twilio-trial  to
+  +1 737 250 8034 on WhatsApp" and an "Open WhatsApp" button (`https://wa.me/17372508034?text=join%20twilio-trial`).
+
 ## Web: offline tracking (g1-offline, 19 Dec)
 No new server fields. The app relies on these view fields (all already sent, all optional for older servers):
 `legs[].stops[] { code, name, lat, lon, arr?, dep? }` (every stop of the passenger's part of each leg: the route geometry
