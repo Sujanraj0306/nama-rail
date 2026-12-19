@@ -9,8 +9,9 @@
 import { planArrivals, prettyStation } from '@nama/engine';
 import { incr } from './db';
 import { maskPhone } from './privacy';
+import { twilioPost } from './twilio';
 import { station } from './rail';
-import type { TripMeta } from './trips';
+import { load, type TripMeta } from './trips';
 
 const MIN = 60_000;
 export const CALL_BEFORE_MIN = 15;
@@ -36,14 +37,10 @@ export function twilioFromEnv(): TwilioClient | null {
   if (!sid || !token || !from) return null;
   return {
     async call(to, twiml) {
-      const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Calls.json`, {
-        method: 'POST',
-        headers: { authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'), 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ To: to, From: from, Twiml: twiml }).toString(),
-        signal: AbortSignal.timeout(8000),
-      });
-      const j: any = await r.json().catch(() => ({}));
-      if (!r.ok) throw new TwilioError(String(j?.message ?? `Twilio ${r.status}`).slice(0, 200), Number(j?.code) || undefined, r.status);
+      // the REST call is shared with Twilio WhatsApp (twilio.ts)
+      const r = await twilioPost('Calls', { To: to, From: from, Twiml: twiml });
+      const j: any = r?.json ?? {};
+      if (!r?.ok) throw new TwilioError(String(j?.message ?? `Twilio ${r?.status ?? 0}`).slice(0, 200), Number(j?.code) || undefined, r?.status);
       return { sid: String(j.sid ?? '') };
     },
   };
@@ -62,7 +59,7 @@ export function callText(name: string, lang: 'en' | 'hi' = 'en'): string {
 /** Said twice, Indian English (or Hindi) voice. */
 export function callTwiml(name: string, lang: 'en' | 'hi' = 'en'): string {
   const say = `<Say voice="Polly.Aditi" language="${lang === 'hi' ? 'hi-IN' : 'en-IN'}">${esc(callText(name, lang))}</Say>`;
-  return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}<Pause length="1"/>${say}</Response>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}${say}<Hangup/></Response>`;
 }
 
 const istDate = (t: number) => new Date(t + 5.5 * 3_600_000).toISOString().slice(0, 10);
@@ -116,6 +113,12 @@ export async function sendCalls(t: TripMeta, ev: Ev, realNow = Date.now()): Prom
     if (called[key]) continue;
     called[key] = realNow; // marked before the call: never twice, no retries
     if (isNightIst(realNow) && !t.call.night) continue;
+    // the switch as stored now (the owner may have turned it off while this tick fetched live status)
+    const fresh = await load(t.token);
+    if (!fresh?.call?.on || fresh.owner !== t.owner) { t.call.on = false; break; }
+    if (fresh.call.called?.[key]) continue;
+    // durable claim before calling: the in-memory mark can be lost if the trip changes before the tick saves it
+    if ((await incr('CALLS', `S#${t.token}#${key}`, { below: 1, ttl: Math.floor(realNow / 1000) + 3 * 86400 })) === null) continue;
     if ((await placeCall(t, targets[i].name, realNow)).ok) n++;
     if (!t.call.on) break;
   }

@@ -22,6 +22,12 @@ Parameters:
   # Show WhatsApp in the app (sign-in with WhatsApp, Save contact, Say hi). Off until Meta verifies the business.
   # Changeable without a deploy: the table row CONFIG / FLAGS { waEnabled: true|false } wins over this (flags.ts).
   WaEnabled: { Type: String, Default: 'false', AllowedValues: ['true', 'false'] }
+  # WhatsApp updates per trip (twilio.ts, limited testing): which transport sends them, and the one tester joined to the
+  # Twilio sandbox. The table row CONFIG / FLAGS { waProvider, waTrialNumber } wins over these (flags.ts).
+  WaProvider: { Type: String, Default: 'off', AllowedValues: [twilio, meta, 'off'] }
+  WaTrialNumber: { Type: String, NoEcho: true, Default: '' }
+  # Optional approved Twilio Content template (HX...) for WhatsApp updates outside the 24-hour window. Empty: skipped.
+  TwilioWaContentSid: { Type: String, Default: '' }
   # Sign-in emails a day for everyone. Cognito's built-in email (no SES) sends about 50 a day per account.
   EmailDailyCap: { Type: Number, Default: 45, MinValue: 1 }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
@@ -77,6 +83,9 @@ Globals:
         WA_VERIFY: !Ref WaVerify
         WA_TEMPLATE: !Ref WaTemplate
         WA_ENABLED: !Ref WaEnabled
+        WA_PROVIDER: !Ref WaProvider
+        WA_TRIAL_NUMBER: !Ref WaTrialNumber
+        TWILIO_WA_CONTENT_SID: !Ref TwilioWaContentSid
         LLM_PROVIDER: !Ref LlmProvider
         RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
         GOOGLE_PLACES_DAILY_CAP: !Ref GooglePlacesDailyCap

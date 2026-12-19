@@ -15,7 +15,7 @@ const D = {
     alarmIn: (name: string) => `${name} in 15 minutes`,
     alarmSub: 'Collect your luggage and get ready to get down.',
     alarmOk: 'OK, I am ready',
-    reminders: 'Reminders: the call switch is set on each trip, and every new trip starts with it off. The in-app alarm rings 15 minutes before each station for everyone.',
+    reminders: 'Reminders: the call switch and the WhatsApp updates switch are set on each trip, and every new trip starts with both off. The in-app alarm rings 15 minutes before each station for everyone.',
   },
   hi: {
     callTitle: 'स्टेशन से पहले मुझे कॉल करें',
@@ -30,7 +30,7 @@ const D = {
     alarmIn: (name: string) => `${name} 15 मिनट में`,
     alarmSub: 'अपना सामान संभालें और उतरने के लिए तैयार हो जाएँ।',
     alarmOk: 'ठीक है, मैं तैयार हूँ',
-    reminders: 'रिमाइंडर: कॉल का स्विच हर यात्रा पर अलग से चालू होता है, और हर नई यात्रा में यह बंद रहता है। ऐप का अलार्म सभी के लिए हर स्टेशन से 15 मिनट पहले बजता है।',
+    reminders: 'रिमाइंडर: कॉल का स्विच और WhatsApp अपडेट का स्विच हर यात्रा पर अलग से चालू होते हैं, और हर नई यात्रा में दोनों बंद रहते हैं। ऐप का अलार्म सभी के लिए हर स्टेशन से 15 मिनट पहले बजता है।',
   },
 };
 export type CallDict = typeof D.en;

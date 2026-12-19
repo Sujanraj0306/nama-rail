@@ -26,6 +26,7 @@ import { deviceId } from './device';
 import { loadConfig, useWaEnabled } from './flags';
 import { trainOnTrack } from './track';
 import { NextStation } from './NextStation';
+import { WhatsAppUpdates } from './WhatsAppUpdates';
 
 const M = 60_000;
 const lv = (l: Level) => ({ '--lv': LEVEL_UI[l].color, '--lv-tint': LEVEL_UI[l].tint, '--lv-ink': LEVEL_UI[l].ink }) as any;
@@ -161,6 +162,8 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
               </div>
               {/* under "Add to calendar": a call ~15 min before each get-down station, this trip only, off by default */}
               <CallReminderCard token={token} value={view.callReminder} lang={lang} />
+              {/* next to the call switch: WhatsApp updates for this trip (Twilio, limited testing), off by default */}
+              <WhatsAppUpdates token={token} lang={lang} />
               <label className="toggle card slim"><span><b>{t.help}</b><br /><small className="muted">{t.helpSub}</small></span>
                 <input type="checkbox" checked={share} onChange={(e) => { setShare(e.target.checked); localStorage.setItem('nama:share', e.target.checked ? '1' : '0'); }} /></label>
               <Review view={view} t={t} />
