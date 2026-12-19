@@ -22,7 +22,7 @@ export function TripTickets({ view, t, lang, onAdded }: { view: TripView; t: Dic
           <div className="tc-head">
             <span className="tc-ic"><Icon name="ticket" size={20} /></span>
             <div className="tc-id"><small className="over">{x.ticketN(i + 1)} · {l.trainNo}</small><h3>{pretty(l.trainName, l.trainNo)}</h3></div>
-            <span className={`chip ${l.pnr && !l.pnrPending ? 'green' : 'cream'}`}>{l.pnr ? (l.pnrPending ? x.pnrPending : x.pnrChecked) : x.noPnr}</span>
+            <span className={`tc-chip ${l.pnr && !l.pnrPending ? 'green' : 'cream'}`}>{l.pnr ? (l.pnrPending ? x.pnrPending : x.pnrChecked) : x.noPnr}</span>
           </div>
           <p className="tc-route"><b>{pretty(l.fromName, l.from)}</b><Icon name="arrow" size={14} /><b>{pretty(l.toName, l.to)}</b></p>
           <p className="small muted">{dayTime(l.schedDep, lang)} → {dayTime(l.schedArr, lang)}</p>
