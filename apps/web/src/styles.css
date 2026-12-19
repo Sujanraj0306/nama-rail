@@ -212,6 +212,7 @@ ol.card{padding-left:36px;gap:8px}
 .pill{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:var(--blue-50);color:#12408F;border:1px solid var(--blue-100);flex:none}
 .departs{display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:14px;color:var(--blue-d);width:fit-content;padding:4px 10px;border-radius:999px;background:var(--blue-50)}
 .departs.running{color:#0E7A3C;background:#EAF8EF}.departs.done{color:var(--mute);background:#F3F7FC}
+.departs.leg-cd{font-size:12.5px;font-weight:650;padding:2px 8px;gap:5px;margin-top:5px}
 .trip-legs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .tl-leg{display:flex;gap:10px;align-items:flex-start}.tl-leg .leg-n{margin-top:1px;align-self:flex-start}
 .tl-name b{font-weight:650}.tl-when{color:var(--ink2)}
