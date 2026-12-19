@@ -88,7 +88,23 @@ export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
  */
 export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: ScheduleSource; checkedAt?: number; arrivedAt?: number; history?: TrainHistory; historyAt?: number;
   /** on-time share over the last completed runs (getTrainHistory), when last asked, and asked for good (no retry) */
-  reliability?: Reliability; reliabilityAt?: number; reliabilityDone?: boolean };
+  reliability?: Reliability; reliabilityAt?: number; reliabilityDone?: boolean;
+  /** what the live feed says about the train itself (cancelled / diverted / rescheduled), and the kind last pushed */
+  fact?: TrainFact; factSent?: TrainFactKind };
+export type TrainFactKind = 'cancelled' | 'diverted' | 'rescheduled';
+/** A fact about the train from the live status (trackTrainV2 status/statusText), never inferred from weather or delays. */
+export interface TrainFact { kind: TrainFactKind; at: number; source: 'live'; /** the feed's own words, as given (max 140 chars) */ feedText?: string }
+/**
+ * Cancelled, diverted or rescheduled, from the words of the live feed's status / statusText (RailKit gives no separate
+ * field for diversions or reschedules). Cancelled wins over the others.
+ */
+export function trainFactOf(d: any, at: number): TrainFact | undefined {
+  const s = `${d?.status ?? ''} ${d?.statusText ?? ''}`;
+  const kind: TrainFactKind | undefined = /cancel/i.test(s) ? 'cancelled' : /divert/i.test(s) ? 'diverted' : /re-?schedul/i.test(s) ? 'rescheduled' : undefined;
+  if (!kind) return undefined;
+  const feedText = String(d?.statusText ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  return { kind, at, source: 'live', ...(feedText ? { feedText } : {}) };
+}
 export interface PnrInfo { pnr: string; trainNo: string; trainName?: string; from: string; to: string; date: string; schedDep?: number; schedArr?: number; cls?: string; status?: string; chartPrepared?: boolean }
 export interface TrainOption {
   trainNo: string; trainName: string; from: string; to: string; fromName?: string; toName?: string;
@@ -290,15 +306,17 @@ export function parseTrack(trainNo: string, startYmd: string, d: any, at: number
 }
 
 /** Live reading plus whether the source failed (as opposed to "run not started yet"); 'stale': it answered, but not live. */
-export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: string; to: string }, now = Date.now()): Promise<{ obs: Observation | null; failed: boolean; reason?: RkFail | 'no-key' | 'stale' }> {
+export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: string; to: string }, now = Date.now()): Promise<{ obs: Observation | null; failed: boolean; reason?: RkFail | 'no-key' | 'stale'; fact?: TrainFact }> {
   // RailKit tracks runs that started today or up to five days ago; other dates are not worth a call
   if (startYmd > istYmd(now) || startYmd < istYmd(now - 5 * DAY)) return { obs: null, failed: false };
   const r = await call('trackTrainV2', [trainNo, ymdToDmy(startYmd)], 300, { trim: trimTrack });
   if (!r) return { obs: null, failed: true, reason: 'no-key' };
   if (!r.ok) return { obs: null, failed: true, reason: r.reason };
   const cancelled = /cancel/i.test(`${r.data?.status ?? ''} ${r.data?.statusText ?? ''}`);
-  if (!cancelled && staleTrack(r.data, r.at)) return { obs: null, failed: true, reason: 'stale' };
-  return { obs: parseTrack(trainNo, startYmd, r.data, r.at, leg), failed: false };
+  // a diverted or rescheduled train is news even when the reading is not live (a rescheduled run has not started)
+  const fact = trainFactOf(r.data, r.at);
+  if (!cancelled && staleTrack(r.data, r.at)) return fact ? { obs: null, failed: false, fact } : { obs: null, failed: true, reason: 'stale' };
+  return { obs: parseTrack(trainNo, startYmd, r.data, r.at, leg), failed: false, ...(fact ? { fact } : {}) };
 }
 
 export async function liveStatus(trainNo: string, startDateYmd: string, leg?: { from: string; to: string }): Promise<Observation | null> {

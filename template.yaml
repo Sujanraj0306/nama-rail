@@ -19,6 +19,11 @@ Parameters:
   WaOtpTemplate: { Type: String, Default: '' }
   # Optional approved WhatsApp template for alerts sent outside the 24-hour reply window (notify.ts). Empty: push only.
   WaTemplate: { Type: String, Default: '' }
+  # Show WhatsApp in the app (sign-in with WhatsApp, Save contact, Say hi). Off until Meta verifies the business.
+  # Changeable without a deploy: the table row CONFIG / FLAGS { waEnabled: true|false } wins over this (flags.ts).
+  WaEnabled: { Type: String, Default: 'false', AllowedValues: ['true', 'false'] }
+  # Sign-in emails a day for everyone. Cognito's built-in email (no SES) sends about 50 a day per account.
+  EmailDailyCap: { Type: Number, Default: 45, MinValue: 1 }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
   # Bedrock model or inference profile for LlmProvider=bedrock. 'us.' profiles only work from US regions: in Asia use 'apac.'.
   BedrockModel: { Type: String, Default: apac.anthropic.claude-haiku-4-5-20251001-v1:0 }
@@ -62,6 +67,7 @@ Globals:
         WA_NUMBER: !Ref WaNumber
         WA_VERIFY: !Ref WaVerify
         WA_TEMPLATE: !Ref WaTemplate
+        WA_ENABLED: !Ref WaEnabled
         LLM_PROVIDER: !Ref LlmProvider
         RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
         GOOGLE_PLACES_DAILY_CAP: !Ref GooglePlacesDailyCap
@@ -98,6 +104,7 @@ Resources:
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           WA_APP_SECRET: !Ref WaAppSecret
           WA_OTP_TEMPLATE: !Ref WaOtpTemplate
+          EMAIL_DAILY_CAP: !Ref EmailDailyCap
           BEDROCK_MODEL: !Ref BedrockModel
           # behind CloudFront the caller's address comes from CloudFront-Viewer-Address (per-address limits, limits.ts)
           BEHIND_CDN: !If [HasCdn, '1', '']
@@ -111,13 +118,15 @@ Resources:
               Resource:
                 - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5*'
                 - !Sub 'arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*anthropic.claude-haiku-4-5*'
-        # InitiateAuth (refresh) and RevokeToken are public Cognito calls: they need no IAM permission
+        # InitiateAuth (refresh), RevokeToken, ForgotPassword and ConfirmForgotPassword (the emailed sign-in code) are
+        # public Cognito calls: they need no IAM permission
         - Statement:
             - Effect: Allow
               Action:
                 - cognito-idp:AdminCreateUser
                 - cognito-idp:AdminSetUserPassword
                 - cognito-idp:AdminGetUser
+                - cognito-idp:AdminUpdateUserAttributes
                 - cognito-idp:AdminInitiateAuth
                 - cognito-idp:AdminRespondToAuthChallenge
                 - cognito-idp:AdminUserGlobalSignOut
@@ -175,14 +184,23 @@ Resources:
       Events:
         EveryTwoMinutes: { Type: ScheduleV2, Properties: { ScheduleExpression: 'rate(2 minutes)', Name: !Sub '${AWS::StackName}-hotels' } }
 
-  # Phone sign-in. Username = phone number in E.164. Users are created only by the API (after WhatsApp proves the phone),
-  # so Cognito never sends its own SMS or email. Tokens come from custom auth: AuthTriggerFn checks a one-time nonce.
+  # Phone sign-in. Username = phone number in E.164. Users are created only by the API (no public sign-up, no invitation
+  # messages). Tokens come from custom auth: AuthTriggerFn checks a one-time nonce. The phone is proven by WhatsApp, or a
+  # 6-digit code goes to the user's email: Cognito's built-in email (no SES, about 50 a day, from
+  # no-reply@verificationemail.com) can only send its own codes, so it is a "forgot password" code (ForgotPassword, with
+  # the verified email as the recovery way) in the text below; the API checks it with ConfirmForgotPassword (auth.ts).
   UserPool:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Sub '${AWS::StackName}-users'
       AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
-      AccountRecoverySetting: { RecoveryMechanisms: [{ Name: admin_only, Priority: 1 }] }
+      AccountRecoverySetting: { RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }] }
+      EmailConfiguration: { EmailSendingAccount: COGNITO_DEFAULT }
+      # forgot-password codes use the verification message template
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your Nama Rail sign-in code
+        EmailMessage: 'Your Nama Rail sign-in code is {####}. If you did not ask for it, ignore this email.'
       UsernameConfiguration: { CaseSensitive: false }
       MfaConfiguration: 'OFF'
       DeletionProtection: INACTIVE

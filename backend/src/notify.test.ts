@@ -54,6 +54,18 @@ describe('WhatsApp alerts', () => {
     expect(sentTo(n)).toEqual([{ messaging_product: 'whatsapp', to: FROM, type: 'text', text: { body: `Demo trip (sample data)\n🟡 Tight · LKO\nTrain DEMO1 is 40 min late.\nhttps://app.test/t/${token}`, preview_url: true } }]);
   });
 
+  it('an account made by email sign-in (number never proven on WhatsApp) gets no WhatsApp, and cannot opt in through /me/prefs', async () => {
+    const st = await call('POST', '/auth/start', { phone: PHONE, email: 'a@b.in' });
+    const { devLast } = await import('./devmail');
+    const code = /\d{6}/.exec(devLast('a@b.in')!.text)![0];
+    const v = await call('POST', '/auth/verify', { loginId: st.body.loginId, code });
+    const a = { authorization: `Bearer ${v.body.idToken}` };
+    expect((await call('POST', '/me/prefs', { waOptIn: true }, a)).body.waOptIn).toBe(false);
+    const token = (await call('POST', '/trips', { demo: true }, a)).body.token;
+    await upsertUser(PHONE, { waOptIn: true }); // even if it were on
+    expect(await notify(token, level('green', 'amber'))).not.toContain('whatsapp');
+  });
+
   it('the same alert is sent once (tick and page read at the same moment); a new change of level is sent', async () => {
     const a = await signIn();
     const token = (await call('POST', '/trips', { demo: true }, a)).body.token;
@@ -122,6 +134,17 @@ describe('weather watch alerts (weather.ts calls notifyWeather once per change o
     // a level alert for the same trip is not held back by a weather message (separate keys)
     expect(await notify(token, level('green', 'amber'))).toEqual(['whatsapp']);
     for (const p of posts) expect(JSON.stringify({ ...p, to: undefined })).not.toMatch(/\b\d{10}\b/);
+  });
+
+  it('the landslide / flood watch is push only: no WhatsApp', async () => {
+    const { notifyWeather } = await import('./notify');
+    const a = await signIn();
+    const token = (await call('POST', '/trips', { demo: true }, a)).body.token;
+    await upsertUser(PHONE, { waOptIn: true });
+    const n = posts.length;
+    for (const kind of ['landslide', 'flood']) expect(await notifyWeather(token, { seq: 1, from: 'none', level: 'watch', item: { ...item, kind } })).toEqual([]);
+    expect(posts.length).toBe(n);
+    expect(await notifyWeather(token, { seq: 1, from: 'none', level: 'watch', item: { ...item, kind: 'fog' } })).toEqual(['whatsapp']);
   });
 
   it('Hindi for a Hindi trip; the template outside the 24 h window', async () => {

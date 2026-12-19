@@ -1,6 +1,7 @@
 import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
 import type { ArrivalView, ConnectionResult, Level, TransferInfo } from '@nama/engine';
 import { authHeader, refreshSession } from './session';
+import { deviceId } from './device';
 import { simAllowed } from './gps';
 
 export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
@@ -16,7 +17,10 @@ export interface LegView {
   lastStn?: { code: string; name: string; at: number }; platformFrom?: { no: string; live: boolean }; platformTo?: { no: string; live: boolean };
   /** on-time share (arrival <= 15 min late) at `at` over the train's last completed runs (RailKit getTrainHistory); last: delays, newest first */
   reliability?: { runs: number; onTimePct: number; avgDelayMin: number; at: string; last: number[] };
+  /** the live status says the train itself is cancelled, diverted or rescheduled (feedText: its own words); shown first */
+  trainFact?: TrainFactView;
 }
+export interface TrainFactView { kind: 'cancelled' | 'diverted' | 'rescheduled'; text: string; textHi: string; feedText?: string; at: number; source: 'live' }
 /** The running train's position from RailKit's Live Train Map (snapshot under 15 min old): a live reading, not an estimate. */
 export interface PositionView { trainNo: string; legId: string; lat: number; lon: number; stnCode: string; stnName?: string; nextCode?: string; nextName?: string; nextLat?: number; nextLon?: number; at: number; sweepAt: number; source: 'live-map' }
 export interface TripView { token: string; code: string; /** read-only token for the family link /f/<family> */ family?: string; demo: boolean; speed: number; now: number; lang: 'en' | 'hi'; level: Level; legs: LegView[]; connections: ConnectionResult[]; alerts: { to: Level; at: string; reason: string; time: number; kind: string; key?: string; arrival?: { code: string; name: string; minutes: number; threshold: number; etaAt: number; final: boolean } }[];
@@ -31,11 +35,14 @@ export interface TripView { token: string; code: string; /** read-only token for
   /** weather watch along the route (Open-Meteo; the demo: a sample). Never part of `level`. */
   weather?: WeatherView }
 /** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md) */
-export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow';
+export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow' | 'landslide' | 'flood';
+/** an official warning on the route (NDMA SACHET), exactly as published, with its source */
+export interface OfficialView { event: string; text: string; lang: string; source: string; sourceUrl: string; place: string; until: number; severity?: string }
 export interface WeatherView {
   level: 'none' | 'watch' | 'warning';
   items: { legId: string; kind: WxKind; level: 'watch' | 'warning'; place: string; at: number; text: string; textHi: string }[];
   checkedAt: number; credit: string; sample?: true;
+  official?: OfficialView[];
 }
 
 /** GET /search (contract shapes) */
@@ -108,8 +115,9 @@ async function req<T>(method: string, path: string, body?: unknown, retried = fa
   const auth = await authHeader(); // signed in (optional): trips created now are linked to the account
   const ac = timeoutMs ? new AbortController() : undefined;
   const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : undefined;
+  // x-device-id: trips made on this phone remember it, so its push subscription gets their alerts (no account needed)
   try {
-    const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ac?.signal });
+    const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, 'x-device-id': deviceId(), ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ac?.signal });
     if (r.status === 401 && auth.authorization && !retried && (await refreshSession())) return req<T>(method, path, body, true, timeoutMs);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new ApiError(j.error ?? `Request failed (${r.status})`, r.status, j.code, j.params); // code: errText (i18n.ts) words it in Hindi
@@ -156,8 +164,12 @@ async function cachedView(path: string, key: string): Promise<{ view: TripView; 
   }
 }
 
+/** GET /config. waEnabled: show WhatsApp (sign-in, Save contact, Say hi); off until Meta verifies the business. */
+export interface AppConfig { vapidPublic: string; whatsapp: string; waEnabled?: boolean }
 export const api = {
-  config: () => req<{ vapidPublic: string; whatsapp: string }>('GET', '/config'),
+  config: () => req<AppConfig>('GET', '/config'),
+  /** this phone's push subscription: every trip made here sends its alerts to it, signed in or not */
+  devicePush: (device: string, subscription: PushSubscriptionJSON) => req('POST', `/devices/${encodeURIComponent(device)}/push`, { subscription }),
   /** route: the trains are one searched route, kept as one trip */
   create: (b: { text?: string; demo?: boolean; lang?: string; pnrs?: string[]; trains?: TrainInput[]; image?: string; route?: boolean }) => req<Created>('POST', '/trips', b),
   addLegs: (token: string, text: string) => req<{ warnings: string[] }>('POST', `/trips/${token}/legs`, { text }),

@@ -92,3 +92,17 @@ dialog.sheet::backdrop{background:rgba(10,26,51,.45);backdrop-filter:blur(2px)}
 .arrive-txt strong{font-size:19px;line-height:1.25;letter-spacing:-.01em}
 .arrive-txt span{font-size:14px;opacity:.92}
 .arrive-x{width:36px;min-width:36px;height:36px;min-height:36px;padding:0;border-radius:999px;background:rgba(255,255,255,.16);color:#fff;align-self:flex-start}
+/* "Coming soon" card for WhatsApp (shown while waEnabled is off) */
+.soon{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:14px;background:var(--blue-50);border:1px solid var(--blue-100);color:var(--ink2)}
+.soon-head{display:flex;align-items:center;gap:10px}
+.soon-head b{color:var(--ink);font-size:14px}
+.soon-pill{font-size:12px;font-weight:650;color:var(--blue-d);background:#fff;border:1px solid var(--blue-100);border-radius:999px;padding:2px 9px;white-space:nowrap}
+.soon-x{margin-left:auto;width:36px;min-width:36px;height:36px;min-height:36px;padding:0;border-radius:999px;background:transparent;color:var(--ink2);display:grid;place-items:center}
+.wa-badge.small{width:32px;height:32px;border-radius:10px}
+.login .or{display:flex;align-items:center;gap:10px;color:var(--mute);font-size:13px}
+.login .or::before,.login .or::after{content:'';flex:1;height:1px;background:var(--line)}
+.field-hint{margin-top:-4px}
+.email-in{width:100%;min-height:50px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:inherit;font-size:17px;background:#F8FBFF;color:var(--ink)}
+.email-in:focus{border-color:var(--blue);box-shadow:0 0 0 4px var(--blue-50);background:#fff;outline:none}
+.email-in.bad{border-color:#F04438}
+.who small.email{display:block;color:var(--mute);font-size:12px}

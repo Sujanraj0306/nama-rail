@@ -157,3 +157,35 @@ describe('session', () => {
     expect(calls.every((c) => c.headers.authorization === 'Bearer id1')).toBe(true);
   });
 });
+
+import { emailFromInput } from './session';
+describe('email sign-in', () => {
+  it('reads the typed email like the server does', () => {
+    expect(emailFromInput('  Asha@Gmail.com ')).toBe('asha@gmail.com');
+    for (const bad of ['', 'asha', 'asha@gmail', 'a b@x.in', 'a..b@x.in']) expect(emailFromInput(bad), bad).toBeNull();
+  });
+
+  it('start sends phone and email; the emailed code signs in and the session is saved', async () => {
+    const now = 5_000_000;
+    const { fetch, calls } = fakeApi({
+      'POST /auth/start': (c) => ({ status: 200, body: { loginId: 'L1', via: 'email', emailMasked: 'a***@gmail.com', codeSent: true, echo: c.body } }),
+      'POST /auth/verify': (c) => (c.body.code === '123456'
+        ? { status: 200, body: { idToken: 'idE', accessToken: 'acE', refreshToken: 'rtE', expiresIn: 3600, phoneMasked: '••••••3210' } }
+        : { status: 400, body: { error: 'Wrong code. 3 tries left.' } }),
+    });
+    const store = memStore();
+    const s = createSession({ store, fetch, now: () => now });
+    const st = await s.startEmailLogin('+919876543210', 'asha@gmail.com');
+    expect(st).toMatchObject({ loginId: 'L1', via: 'email', emailMasked: 'a***@gmail.com' });
+    expect(calls[0].body).toEqual({ phone: '+919876543210', email: 'asha@gmail.com' });
+    await expect(s.verifyLogin('L1', '000000')).rejects.toMatchObject({ status: 400 });
+    expect(await s.verifyLogin('L1', '123456')).toBe('done');
+    expect(store.value()).toMatchObject({ idToken: 'idE', refreshToken: 'rtE', expiresAt: now + 3600_000 });
+  });
+
+  it('keeps the server error code (email-mismatch, email-cap) for the Hindi message', async () => {
+    const { fetch } = fakeApi({ 'POST /auth/start': () => ({ status: 409, body: { error: 'This number signs in with a different email.', code: 'email-mismatch' } }) });
+    const s = createSession({ store: memStore(), fetch });
+    await expect(s.startEmailLogin('+919876543210', 'x@y.in')).rejects.toMatchObject({ status: 409, code: 'email-mismatch' });
+  });
+});

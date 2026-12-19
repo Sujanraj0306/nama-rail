@@ -15,12 +15,14 @@ import { TrainForm, WARN_KEY } from './Tickets';
 import { StationBanner } from './StationBanner';
 import { dueStation } from './arrivalBanner';
 import { WeatherWatch } from './WeatherWatch';
+import { TrainFacts } from './TrainFacts';
 import { waLink } from './contact';
 import { RefundButton, TrainCards } from './TripCards';
 import { mapPoints, showRefund } from './trip';
+import { deviceId } from './device';
+import { loadConfig, useWaEnabled } from './flags';
 
 const M = 60_000;
-function useDevice() { const k = 'nama:device'; let d = localStorage.getItem(k); if (!d) { d = Math.random().toString(36).slice(2, 12); localStorage.setItem(k, d); } return d; }
 const lv = (l: Level) => ({ '--lv': LEVEL_UI[l].color, '--lv-tint': LEVEL_UI[l].tint, '--lv-ink': LEVEL_UI[l].ink }) as any;
 
 /** Live status of one trip (also the family's read-only view). */
@@ -33,7 +35,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const [isNew, setIsNew] = useState(location.search.includes('new=1'));
   const [warn, setWarn] = useState<string[]>(() => { try { const w = JSON.parse(sessionStorage.getItem(WARN_KEY) ?? 'null'); return w?.token === token ? w.warnings : []; } catch { return []; } });
   const [toast, setToast] = useState('');
-  const device = useDevice();
+  const device = deviceId(); // the phone's random id (device.ts); crowd positions keep only its first 12 characters
 
   // polls overlap (the 30 s timer, the network coming back, a new train): an answer older than one already used is
   // dropped, so a slow poll that times out after a newer one succeeded never puts the page back into offline mode
@@ -112,6 +114,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
       <div className="live-grid">
         <div className="col">
           <h2 className="trip-h">{title}</h2>
+          <TrainFacts legs={view.legs} t={t} lang={lang} />{/* cancelled / diverted / rescheduled from the live status: first */}
           <TripStatus view={view} now={now} t={t} lang={lang} family={family} onTrack={async () => { try { await api.track(token); await load(); } catch (e: any) { setToast(e.message); } }} />
           {view.dataNote && <div className="banner note"><Icon name="info" size={18} /><span>{lang === 'hi' && view.dataNotes?.length ? view.dataNotes.map((c) => noteText(c === 'timetable2016' ? 'tripTimetable2016' : c, '', lang)).join('। ') : view.dataNote}</span></div>}
           {conns.length ? <RiskLines conns={conns} legs={view.legs} token={token} t={t} lang={lang} family={family} /> : (
@@ -278,19 +281,35 @@ function AddMore({ view, t, lang, onAdded, onDone }: { view: TripView; t: Dict; 
   );
 }
 
+/**
+ * Alerts on this phone, no account needed: the subscription is saved for this trip and for the phone (device id), so
+ * every trip made on this phone later alerts here too. A phone that already allowed notifications re-sends its
+ * subscription twice a day at most (subscriptions change, and rows expire after 30 days).
+ */
 function PushButton({ token, t }: { token: string; t: Dict }) {
   const [on, setOn] = useState(localStorage.getItem('nama:push:' + token) === '1');
   const [msg, setMsg] = useState('');
+  useEffect(() => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
+    const k = 'nama:devpush', last = Number(localStorage.getItem(k) ?? 0);
+    if (Date.now() - last < 12 * 3_600_000) return;
+    navigator.serviceWorker.ready.then((reg) => reg.pushManager?.getSubscription()).then(async (sub) => {
+      if (!sub) return;
+      await api.devicePush(deviceId(), sub.toJSON());
+      localStorage.setItem(k, String(Date.now()));
+    }).catch(() => {});
+  }, []);
   async function enable() {
     try {
       if (!('serviceWorker' in navigator) || !('PushManager' in window)) { setMsg(t.install); return; }
       const perm = await Notification.requestPermission(); if (perm !== 'granted') return;
-      const { vapidPublic } = await api.config();
+      const { vapidPublic } = await loadConfig();
       const reg = await navigator.serviceWorker.ready;
       if (vapidPublic) {
         const key = Uint8Array.from(atob(vapidPublic.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((vapidPublic.length + 3) % 4)), (c) => c.charCodeAt(0));
         const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
         await api.push(token, sub.toJSON());
+        await api.devicePush(deviceId(), sub.toJSON()).then(() => localStorage.setItem('nama:devpush', String(Date.now()))).catch(() => {});
       }
       localStorage.setItem('nama:push:' + token, '1'); setOn(true);
     } catch (e: any) { setMsg(e.message); }
@@ -298,10 +317,12 @@ function PushButton({ token, t }: { token: string; t: Dict }) {
   return <>{on ? <div className="btn tile on"><span className="ib"><Icon name="check" /></span>{t.alertsOn}</div> : <button className="tile" onClick={enable}><span className="ib"><Icon name="bell" /></span>{t.alerts}</button>}{msg && <p className="small muted note">{msg}</p>}</>;
 }
 
+/** Follow the trip on WhatsApp: hidden while WhatsApp is off (waEnabled false). */
 function WhatsAppButton({ code, t }: { code: string; t: Dict }) {
+  const wa = useWaEnabled();
   const [num, setNum] = useState('');
-  useEffect(() => { api.config().then((c) => setNum(c.whatsapp)).catch(() => {}); }, []);
-  if (!num) return null;
+  useEffect(() => { loadConfig().then((c) => setNum(c.whatsapp)).catch(() => {}); }, []);
+  if (!num || !wa) return null;
   return <a className="btn tile wa" href={waLink(num, code)} target="_blank" rel="noopener noreferrer"><span className="ib"><Icon name="message" /></span>{t.whatsapp}</a>;
 }
 

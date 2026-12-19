@@ -6,10 +6,17 @@
 import { useSyncExternalStore } from 'react';
 import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
 
-export interface Session { idToken: string; accessToken: string; refreshToken: string; expiresAt: number; phoneMasked: string; onboarded?: boolean; waOptIn?: boolean }
-export interface Me { phoneMasked: string; waOptIn: boolean; onboarded: boolean }
+export interface Session { idToken: string; accessToken: string; refreshToken: string; expiresAt: number; phoneMasked: string; onboarded?: boolean; waOptIn?: boolean; emailMasked?: string }
+export interface Me { phoneMasked: string; waOptIn: boolean; onboarded: boolean; emailMasked?: string }
 export interface AccountTrip { token: string; title: string; firstDep: number; lastArr: number; legs: number }
-export interface LoginStart { loginId: string; waLink: string; waText: string; codeSent: boolean }
+/** WhatsApp: waLink + waText (send "LOGIN 482913"). Email: via 'email', the code went to emailMasked ("a***@gmail.com"). */
+export interface LoginStart { loginId: string; waLink?: string; waText?: string; codeSent: boolean; via?: 'email'; emailMasked?: string }
+
+/** The email typed on the sign-in screen, trimmed and in lower case, or null if it is not one (same rule as the server). */
+export function emailFromInput(input: string): string | null {
+  const s = String(input ?? '').trim().toLowerCase();
+  return s.length <= 254 && /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(s) && !s.includes('..') ? s : null;
+}
 export interface Tokens { idToken: string; accessToken: string; refreshToken: string; expiresIn: number; phoneMasked: string }
 
 export const REFRESH_BEFORE_MS = 5 * 60_000;
@@ -17,7 +24,7 @@ export const needsRefresh = (s: Pick<Session, 'expiresAt'>, now: number) => s.ex
 
 /** An HTTP error with its status, so screens can tell "wrong code" (400) from "locked" (429) and "expired" (410). */
 export class ApiError extends Error {
-  constructor(message: string, public status: number) { super(message); }
+  constructor(message: string, public status: number, public code?: string) { super(message); }
 }
 
 /**
@@ -68,7 +75,7 @@ export function createSession(deps: { store: Store; fetch: Fetch; now?: () => nu
     const j = await r.json().catch(() => ({}));
     return { status: r.status, ok: r.ok, body: j ?? {} };
   }
-  const fail = (r: { status: number; body: any }) => new ApiError(r.body?.error ?? `Request failed (${r.status})`, r.status);
+  const fail = (r: { status: number; body: any }) => new ApiError(r.body?.error ?? `Request failed (${r.status})`, r.status, typeof r.body?.code === 'string' ? r.body.code : undefined);
 
   let refreshing: Promise<boolean> | null = null;
   /** New id token from the refresh token. One at a time. A 400/401 answer means the session is over (signed out elsewhere,
@@ -120,6 +127,8 @@ export function createSession(deps: { store: Store; fetch: Fetch; now?: () => nu
     version: () => version,
 
     startLogin: async (phone: string): Promise<LoginStart> => { const r = await raw('POST', '/auth/start', { phone }); if (!r.ok) throw fail(r); return r.body; },
+    /** A 6-digit code to the email; the phone number stays the account. Finish with verifyLogin(loginId, code). */
+    startEmailLogin: async (phone: string, email: string): Promise<LoginStart> => { const r = await raw('POST', '/auth/start', { phone, email }); if (!r.ok) throw fail(r); return r.body; },
     /** 'pending' while the WhatsApp message has not arrived (202); signed in on 200. Throws ApiError otherwise. */
     verifyLogin: async (loginId: string, code?: string): Promise<'pending' | 'done'> => {
       const r = await raw('POST', '/auth/verify', code ? { loginId, code } : { loginId });

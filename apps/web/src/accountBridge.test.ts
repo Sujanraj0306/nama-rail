@@ -51,3 +51,12 @@ describe('My trips ↔ account bridge', () => {
     expect(await b.accountTrips()).toEqual([]);
   });
 });
+
+import { tripsToMove } from './accountBridge';
+describe('after sign-in: which trips to offer to move', () => {
+  it("this phone's own trips the account does not have; never the demo or trips copied in from an account", () => {
+    const local = [{ token: 'aaaaaaaa1' }, { token: 'bbbbbbbb2', demo: true }, { token: 'cccccccc3', fromAccount: true }, { token: 'dddddddd4' }];
+    expect(tripsToMove(local, ['dddddddd4', 'zzzzzzzz9'])).toEqual(['aaaaaaaa1']);
+    expect(tripsToMove([], ['x'])).toEqual([]);
+  });
+});

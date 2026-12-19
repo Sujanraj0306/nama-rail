@@ -1,8 +1,8 @@
 // Weather watch on the trip screen: what to show (pure, tested in weather.test.ts). The card is WeatherWatch.tsx.
-import type { WeatherView, WxKind } from './api';
+import type { LegView, OfficialView, WeatherView, WxKind } from './api';
 
 export const OPEN_METEO_URL = 'https://open-meteo.com/';
-export const WX_ICON: Record<WxKind, string> = { fog: 'fog', rain: 'rain', storm: 'storm', heat: 'heat', snow: 'snow' };
+export const WX_ICON: Record<WxKind, string> = { fog: 'fog', rain: 'rain', storm: 'storm', heat: 'heat', snow: 'snow', landslide: 'landslide', flood: 'flood' };
 
 const HOUR = 3_600_000;
 /**
@@ -11,11 +11,24 @@ const HOUR = 3_600_000;
  * server does); the level is the worst item left.
  */
 export function weatherShown(w: WeatherView | undefined | null, now?: number): WeatherView | null {
-  if (!w || (w.level !== 'watch' && w.level !== 'warning') || !Array.isArray(w.items)) return null;
-  const items = w.items.filter((i) => i && typeof i.text === 'string' && i.text && (now === undefined || !(typeof i.at === 'number' && i.at < now - HOUR)));
-  if (!items.length) return null;
-  const level = items.some((i) => i.level === 'warning') ? 'warning' : items.some((i) => i.level === 'watch') ? 'watch' : w.level;
-  return { ...w, items, level };
+  if (!w || !Array.isArray(w.items)) return null;
+  const official = officialShown(w, now);
+  const items = w.level === 'watch' || w.level === 'warning' ? w.items.filter((i) => i && typeof i.text === 'string' && i.text && (now === undefined || !(typeof i.at === 'number' && i.at < now - HOUR))) : [];
+  if (!items.length && !official.length) return null;
+  const level = items.some((i) => i.level === 'warning') ? 'warning' : items.some((i) => i.level === 'watch') ? 'watch' : 'none';
+  return { ...w, items, level, official };
+}
+
+/** Official warnings still valid by the trip's clock (shown as published, with their source); [] for an older server. */
+export function officialShown(w: WeatherView | undefined | null, now?: number): OfficialView[] {
+  if (!w || !Array.isArray(w.official)) return [];
+  return w.official.filter((o) => o && typeof o.text === 'string' && o.text && typeof o.source === 'string' && (now === undefined || !(typeof o.until === 'number' && o.until < now)));
+}
+
+/** Train facts to show first: one per leg whose live status says cancelled, diverted or rescheduled (known kinds only). */
+export function trainFacts(legs: LegView[] | undefined): (NonNullable<LegView['trainFact']> & { legId: string; trainNo: string })[] {
+  return (legs ?? []).filter((l) => l.trainFact && ['cancelled', 'diverted', 'rescheduled'].includes(l.trainFact.kind) && l.trainFact.text)
+    .map((l) => ({ ...l.trainFact!, legId: l.id, trainNo: l.trainNo }));
 }
 
 /** An item's line in the user's language (the English line when a Hindi one is missing). */

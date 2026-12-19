@@ -12,6 +12,8 @@ const P: Record<string, string> = {
   users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
   calendar: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
   message: 'M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l2-5.2A8.4 8.4 0 1 1 21 11.5z',
+  // chat bubble with a handset: WhatsApp, drawn as a line icon like the rest
+  whatsapp: 'M3 21l1.6-4.7A9 9 0 1 1 7.8 19.5zM9 8.2c0 3.6 3.2 6.8 6.8 6.8l1-1.7-2.2-1.1-1 1a5 5 0 0 1-2.8-2.8l1-1L9.7 7.2z',
   play: 'M7 4v16l13-8z',
   back: 'M15 18l-6-6 6-6',
   arrow: 'M5 12h14M13 6l6 6-6 6',
@@ -55,6 +57,11 @@ const P: Record<string, string> = {
   storm: 'M6 16.33A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 .5 8.97M13 12l-3 5h4l-3 5',
   heat: 'M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0zM12 18h.01',
   snow: 'M2 12h20M12 2v20M20 16l-4-4 4-4M4 8l4 4-4 4M16 4l-4 4-4-4M8 20l4-4 4 4',
+  // landslide / flood watch (hazards): a slope with falling rocks; waves
+  landslide: 'M2 20h20L13 6l-3 5-2-2-6 11zM17 5h.01M20 9h.01M19 2h.01',
+  flood: 'M2 17c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M2 21c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M5 13V8l7-5 7 5v5',
+  // official warnings (NDMA SACHET): a megaphone
+  official: 'M3 11v2a1 1 0 0 0 1 1h3l5 4V6L7 10H4a1 1 0 0 0-1 1zM16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13',
 };
 
 export function Icon({ name, size = 18, fill }: { name: keyof typeof P | string; size?: number; fill?: boolean }) {

@@ -12,7 +12,8 @@ Built for **Winter Hacks 2026** (WeMakeDevs × AWS Builder Center).
 | On board | Every connection gets a colour: On track, Tight, At risk, Missed. One alert per change, with the reason and a decide-by time. |
 | No network | The same risk engine runs on the phone using GPS and the saved timetable, clearly marked as an estimate. |
 | Connection breaks | Onward and return trains with fares, station retiring room, hotels near the station on a map, a 3-hour refund countdown. |
-| WhatsApp | Send the trip code, ask "status?": one line and a link back to the app. No PNR or berth in the chat. |
+| WhatsApp | Send the trip code, ask "status?": one line and a link back to the app. No PNR or berth in the chat. WhatsApp updates are coming soon. The assistant is built and is pending Meta business verification. Until then, alerts reach you as notifications from this app. |
+| Accounts (optional) | Everything works without signing in: trips are kept on the phone (a random device code) and their push alerts reach it. To keep trips on every phone, sign in with your mobile number and a 6-digit code sent to your email (Amazon Cognito). |
 | Family | A read-only link to follow the journey. |
 | Shared position | Opt-in, anonymous: two phones on the same train in agreement improve its position for everyone. |
 
@@ -52,6 +53,13 @@ python3 e2e/flow.py   # 11-step UI test (Playwright for Python)
 - **GitHub Actions** (`.github/workflows/ci.yml`): tests, simulator, build, then `sam deploy` and upload on every push to `main`. Secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `ANTHROPIC_API_KEY`, optional `RAPIDAPI_KEY`, `VAPID_PUBLIC`, `VAPID_PRIVATE`, `WA_TOKEN`, `WA_PHONE_ID`, `WA_NUMBER`.
 - **AWS CloudShell** (no keys): upload the code and run `bash scripts/deploy-cloudshell.sh`.
 - **Feasibility** (`.github/workflows/feasibility.yml` or the end of the CloudShell script): checks train, hotel, map and Claude sources and prints a table.
+
+## WhatsApp switch
+
+WhatsApp is off in the app until Meta verifies the business: the app then hides "Continue with WhatsApp", "Save contact" and
+"Say hi on WhatsApp" and shows a "Coming soon" card. To switch it on without a new build, put the item
+`{ "pk": "CONFIG", "sk": "FLAGS", "waEnabled": true }` in the DynamoDB table (or deploy with `WaEnabled=true`); the app reads
+it from `GET /api/config` at start.
 
 ## Data sources and honesty notes
 

@@ -53,7 +53,7 @@ export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'e
   const results: string[] = [];
   await vapid();
   {
-    const subs = await query<{ pk: string; sk: string; sub: any }>(`TRIP#${token}`, 'PUSH#');
+    const subs = await pushSubs(token);
     for (const s of subs) {
       try { await webpush.sendNotification(s.sub, JSON.stringify({ title, body, url, level: alert.to }), { TTL: 3600, urgency: 'high' }); results.push('push'); }
       catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
@@ -63,6 +63,21 @@ export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'e
   results.push(...(await whatsappAlert(token, alert, text, title, body ?? '', link).catch((e) => { console.error('wa alert', (e as Error)?.message); return [] as string[]; })));
   return results;
 }
+
+/**
+ * Where a trip's push alerts go: the subscriptions made on the trip page (TRIP#<token> / PUSH#…) and those of the phone
+ * that made the trip (DEVICE#<id> / PUSH#…, no account needed), each endpoint once.
+ */
+export async function pushSubs(token: string): Promise<{ pk: string; sk: string; sub: any }[]> {
+  const subs = await query<{ pk: string; sk: string; sub: any }>(`TRIP#${token}`, 'PUSH#');
+  const device = (await get<{ device?: string }>(`TRIP#${token}`, 'META'))?.device;
+  if (device) subs.push(...(await query<{ pk: string; sk: string; sub: any }>(`DEVICE#${device}`, 'PUSH#')));
+  const seen = new Set<string>();
+  return subs.filter((s) => { const e = s.sub?.endpoint; if (!e || seen.has(e)) return false; seen.add(e); return true; });
+}
+
+/** Row key for one push subscription: the end of its endpoint, so the same browser subscribing again replaces its row. */
+export const pushKey = (endpoint: string) => `PUSH#${Buffer.from(endpoint).toString('base64url').slice(-40)}`;
 
 // ---- WhatsApp alerts (whatsapp unit) ----
 const H = 3_600_000, M = 60_000;
@@ -76,7 +91,8 @@ const sameAlert = (prev: { id?: string; etaAt?: number } | undefined, id: string
 /**
  * Level and arrival alerts on WhatsApp, to every number that follows the trip (TRIP#<token> / WA#<digits>: a trip code
  * sent from that number, or a trip linked to the account) and to the trip's owner. An account number gets them only while
- * its waOptIn is on; a number without an account until it sends STOP. Inside 24 h of the number's last message the alert
+ * its waOptIn is on and the number has written to us on WhatsApp (an email sign-in does not prove the number); a number
+ * without an account until it sends STOP. Inside 24 h of the number's last message the alert
  * goes as free text; after that only as the approved template WA_TEMPLATE (skipped and logged when not set).
  * The tick and a page read can raise the same alert at the same moment: the last alert sent per connection and number is
  * kept (WASENT#<token>), and an identical one is not sent again.
@@ -105,6 +121,8 @@ async function whatsappSend(token: string, m: { sk: string; id: string; etaAt?: 
     const user = await getUser('+' + d);
     const phoneLink = await get<{ waLastInbound?: number; optOut?: boolean }>(`PHONE#${d}`, 'META');
     if (user ? !user.waOptIn : phoneLink?.optOut) continue;
+    // an account number that never wrote to us on WhatsApp is not proven (email sign-in proves only the email): no messages
+    if (user && !user.waLastInbound && !phoneLink?.waLastInbound) continue;
     const key = { pk: `WASENT#${token}`, sk: `${hash(d)}#${m.sk}` };
     if (m.same(await get(key.pk, key.sk))) continue;
     const last = Math.max(user?.waLastInbound ?? 0, phoneLink?.waLastInbound ?? 0);
@@ -121,7 +139,7 @@ async function whatsappSend(token: string, m: { sk: string; id: string; etaAt?: 
 }
 
 // ---- Weather watch alerts (weather.ts): one per change of the forecast level ----
-export interface WeatherChange { seq: number; from: 'none' | 'watch' | 'warning'; level: 'none' | 'watch' | 'warning'; item?: { text: string; textHi: string } }
+export interface WeatherChange { seq: number; from: 'none' | 'watch' | 'warning'; level: 'none' | 'watch' | 'warning'; item?: { text: string; textHi: string; kind?: string } }
 
 /**
  * The weather alert's words: a title and one line (a risk, never a certain delay; no PNR, no names), in the trip's
@@ -136,19 +154,34 @@ export function weatherLines(c: WeatherChange, lang: 'en' | 'hi'): { title: stri
   return { title, body: hi ? `${c.item.textHi} यह एक जोखिम है, पक्की देरी नहीं।` : `${c.item.text} A risk, not a certain delay.` };
 }
 
-/** Push and WhatsApp for a change of the forecast level (the caller claims it once per change: weather.ts). */
+/** Push and WhatsApp for a change of the forecast level (the caller claims it once per change: weather.ts). The
+ *  landslide / flood watch (hazards.ts) rides the same level, push only (no WhatsApp when it is the item sent). */
 export async function notifyWeather(token: string, c: WeatherChange, lang: 'en' | 'hi' = 'en'): Promise<string[]> {
   const link = `${await getAppUrl()}/t/${token}`;
   const { title, body } = weatherLines(c, lang);
   const results: string[] = [];
   await vapid();
   // its own notification tag (sw.ts tags by url): never replaces a level or arrival alert
-  for (const s of await query<{ pk: string; sk: string; sub: any }>(`TRIP#${token}`, 'PUSH#')) {
+  for (const s of await pushSubs(token)  /* the trip's and its phone's */) {
     try { await webpush.sendNotification(s.sub, JSON.stringify({ title, body, url: `/t/${token}?wx=1`, level: c.level }), { TTL: 3600, urgency: 'normal' }); results.push('push'); }
     catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
   }
+  // the landslide / flood watch (Group 5b) is push only: no WhatsApp for it
+  if (c.item?.kind === 'landslide' || c.item?.kind === 'flood') return results;
   const id = `weather|${c.from}>${c.level}#${c.seq}`;
   results.push(...(await whatsappSend(token, { sk: 'WEATHER', id, same: (prev) => prev?.id === id }, `${title}: ${body}\n${link}`, title, body, link)
     .catch((e) => { console.error('wa weather', (e as Error)?.message); return [] as string[]; })));
+  return results;
+}
+
+// ---- Train facts (facts.ts): cancelled / diverted / rescheduled, from the live status ----
+/** Push only, one per fact (the caller claims it once). Its own notification tag: never replaces a level alert. */
+export async function notifyFact(token: string, legId: string, m: { title: string; body: string }): Promise<string[]> {
+  const results: string[] = [];
+  await vapid();
+  for (const s of await query<{ pk: string; sk: string; sub: any }>(`TRIP#${token}`, 'PUSH#')) {
+    try { await webpush.sendNotification(s.sub, JSON.stringify({ title: m.title, body: m.body, url: `/t/${token}?fact=${encodeURIComponent(legId)}`, level: 'red' }), { TTL: 3600, urgency: 'high' }); results.push('push'); }
+    catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
+  }
   return results;
 }

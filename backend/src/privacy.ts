@@ -25,3 +25,22 @@ export function maskPhone(phone: string | null | undefined): string {
   const d = String(phone ?? '').replace(/\D/g, '');
   return d.length < 4 ? '••••' : '••••••' + d.slice(-4);
 }
+
+/**
+ * An email address in one form (trimmed, lower case), or null if it is not one. Only used to deliver sign-in codes:
+ * the account is still the phone number.
+ */
+export function normaliseEmail(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const s = input.trim().toLowerCase();
+  if (s.length > 254 || !/^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(s) || s.includes('..')) return null;
+  return s;
+}
+
+/** "a***@gmail.com": the first letter and the domain, safe for logs and screens. */
+export function maskEmail(email: string | null | undefined): string {
+  const s = String(email ?? '');
+  const at = s.lastIndexOf('@');
+  if (at < 1) return '***';
+  return `${s[0]}***${s.slice(at)}`;
+}

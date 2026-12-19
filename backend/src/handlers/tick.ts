@@ -5,6 +5,7 @@ import { duePairs } from '../road';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
 import { weatherStep } from '../weather';
+import { sendFacts } from '../facts';
 import type { Observation } from '@nama/engine';
 import type { TripMeta } from '../trips';
 
@@ -61,6 +62,7 @@ export async function handler() {
         continue;
       }
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
+      sent += await sendFacts(t); // cancelled / diverted / rescheduled from the live status: one push per fact
       for (const r of runningRuns(t)) runs.add(r);
       const ev = await evaluate(t);
       t.state = ev.state;

@@ -104,6 +104,43 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   level last sent (`weather.sentPlaces`, `<legId>|<code>`) is still ahead of the train, so the forecast there really
   changed; a reading near a threshold never flip-flops (`weather.downAt` marks the first lower check). When the level
   falls only because those places are behind the train (or the trip is over), `sentLevel` is updated with no message.
+- **Landslide / flood watch** (hazards.ts, Group 5b): rain over the 48 h up to the hour the train is due at a place, from
+  the SAME Open-Meteo request (its `start_hour` is 48 h before the first hour asked; no extra call, same cache and cap).
+  Each cached reading carries `rain48`, `rain24max` (wettest 24 h in it) and `rainPast` (the part with times up to now).
+  Hill and ghat sections live in `backend/data/hill-sections.json` (name, nameHi, station codes; Mettupalayam–Ooty,
+  Kalka–Shimla, Konkan Roha–Thokur, Lumding–Badarpur, Darjeeling, Bhor, Thal, Sakleshpur, Braganza ghats): a section is on a
+  leg when at least `minStations` (default 2) of its codes are stops between boarding and getting off (a train that only
+  ends at NJP or KLK is not on the hill line); `mustInclude` (Darjeeling: SN..DJ) needs one real hill station among them
+  (NJP and Siliguri alone are main-line stops); `otherSide` (Thal ghat) counts the boarding or alighting station only when
+  the ride also has a station on the far side (Igatpuri to Nashik is not on the ghat, Kalyan to Igatpuri is); its first, middle and last station on the route are added to the sampled
+  places. Thresholds (IMD): watch at 64.5 mm in a day or 100 mm in 48 h, warning at 115.6 mm in a day or 200 mm in 48 h;
+  fewer than 40 of the 48 hours known: no claim. Hill place: kind `landslide`, "Heavy rain on the <section> hill section in
+  the last 2 days. Landslides and cancellations are possible. Check before you leave." (a heavy day's worth already
+  fallen), else "Heavy rain forecast on the <section> hill section before your train gets there. ..."; other places: kind
+  `flood`, "Heavy rain near <place> in the last 2 days. Flooding and delays are possible." (or the forecast wording). At most
+  2 such items (one per train and section, one flood per train), besides the 4 hourly ones. They are weather items: same
+  level, same one-alert-per-change rule, push only (no WhatsApp when a landslide/flood item is the one sent), never the
+  arithmetic level.
+- **Official warnings** (official.ts, Group 5b): NDMA SACHET (the national CAP alert system: IMD and every SDMA publish
+  there). The list of current alerts is one POST to `https://sachet.ndma.gov.in/cap_public_website/FetchAllAlertDetails`
+  (public JSON the SACHET map uses: text, source, area, centroid, area km2, validity), at most every 30 min for all trips
+  (`pk: 'SACHET', sk: 'LIST'`; a failure keeps the last list and waits 30 min), only in the tick's weather check. Forest-fire
+  pre-warnings are left out. A stop on the passenger's part of a train, due while the alert is valid (from 2 h before it
+  starts), near the alert's area (centroid within 2.5 x its radius + 100 km), is tested against the alert's CAP polygons
+  (`FetchPolygonXMLFile?identifier=`, at most 4 fetches per check, cached until the alert ends: `pk: 'SACHETPOLY#<id>',
+  sk: 'P'`; thinned to 6,000 vertices in all per alert (24 to 400 per district polygon), 4-decimal coordinates, so a
+  state-wide alert fits one DynamoDB item; an answer with no polygon, a failed fetch or a failed store waits 30 min). At most 3, soonest first; text shown exactly as
+  published, with the source and a link to https://sachet.ndma.gov.in/. Display only: no level, no push. `OFFICIAL=off`
+  stops it. IMD's district-warning API answers 401 "IP needs to be whitelisted", so it is not used. Indian government
+  sites may refuse requests from abroad: from Lambda in ap-southeast-2 the list may fail (logged `sachet <ms> fail`), and
+  the card then simply has no official part.
+- **Train facts** (facts.ts, Group 5b): the live status the tick already reads (`trackTrainV2`, no extra RailKit call; no
+  `cancelList`) says the train is cancelled, diverted or rescheduled (words in `status`/`statusText`; RailKit has no other
+  field for them). Kept on the leg (`legs[].fact`; a new kind replaces it; a later live running reading without those
+  words clears it, `factSent` stays) and pushed once per leg and kind (`SENT#<token>` / `FACT#<legId>#<kind>`, url
+  `/t/<token>?fact=<legId>`, push only). A cancelled train on a trip with more than one train gets no fact push: the
+  change's level alert ("Train X is cancelled.", red) already says it. A
+  rescheduled run that is not live yet still counts. Never inferred from weather or delays; never for the demo.
 
 ## HTTP API (all under /api; JSON). New or changed endpoints
 - `GET /stations?q=luck` → `{ stations: [{ code, name, city? }] }` (max 8; backward compatible: `city` is new).
@@ -192,6 +229,12 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   hour past are left out (the web card does the same with its own clock offline, and shows the worst item left); at most
   4 (one per train and hazard, warnings first). `at` is a whole IST hour. The demo always carries a sample
   (`sample: true`: dense fog near Kanpur), never fetched. A separate "Weather watch" card; `level` and `connections` unchanged.
+  Group 5b: `kind` may also be `'landslide'|'flood'` (48 h rain); `weather.official?: [{ event, text (verbatim), lang,
+  source (e.g. 'Uttarakhand SDMA'), sourceUrl, place, until, severity? }]` (NDMA SACHET; never part of `level`; the view may
+  carry only `official` with `level: 'none'`, also before the first good Open-Meteo check, `checkedAt` then being when the
+  warnings were matched; ended alerts left out). `legs[].trainFact?: { kind: 'cancelled'|'diverted'|
+  'rescheduled', text, textHi, feedText? (the feed's own words), at, source: 'live' }`, shown first on the trip screen.
+  The demo route (Lucknow–Kanpur–Delhi plains) has no hill section, so it shows no landslide sample.
 - `POST /trips/:token/track` → start tracking now (otherwise tracking starts 2 h before the first departure).
 - `POST /trips/:token/split { legId }` and `POST /trips/merge { tokens: [a, b] }` → fix grouping by hand.
 - Recovery response adds `checkedAt` and `note?`; real trips never contain `trainNo: 'SAMPLE'`. `stay.hotelsPending` exists already.
@@ -221,17 +264,57 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `web.source: 'none'` when nothing is cached). Polling a station already queued is not counted.
 - Auth (phone number = identity; Cognito user pool, custom auth, tokens issued by the backend):
   - `POST /auth/start { phone }` (E.164 or 10-digit Indian) → `{ loginId, waLink, waText: 'LOGIN 482913', codeSent: boolean }`
+    (WhatsApp; the app offers it only while `waEnabled`, the server keeps answering it so the bot and its tests stay as they are).
+  - `POST /auth/start { phone, email }` (19 Dec, Group 0B, backward compatible) → `{ loginId, via: 'email', emailMasked:
+    'a***@gmail.com', codeSent: true }`: a 6-digit code goes to the email; the account is still the phone number (Cognito
+    username = E.164). The first email that signs a number in stays bound to it (`USER#<phone>.emailHash`). A start for a
+    number bound to another email, or for an account made by WhatsApp that has no email yet (`waLastInbound` set: the
+    number proved itself there; its owner signs in on WhatsApp again once that is back), gets the SAME 200 answer (masked
+    typed email) but nothing is sent and every code is wrong: the answer never tells whether a number has an account or
+    which email it uses. The per-number limits are counted before that check (so a stranger can delay the owner's
+    sign-in by 10 minutes, not take it). Errors carry `code` for the app's Hindi: `email-bad` 400, `codes-10min` /
+    `codes-day` / `email-cap` / `email-limit` 429, `email-delivery` 502; `email-mismatch` 409 only from `/auth/verify`
+    when two emails raced for a new number and the other one finished first. Email logins live 10 minutes.
+    Delivery: Cognito's built-in email (`EmailSendingAccount: COGNITO_DEFAULT`, no SES, from no-reply@verificationemail.com,
+    **about 50 emails a day per account**) can send only Cognito's own messages (sign-up, attribute verification,
+    forgot-password codes; EMAIL_OTP sign-in and email MFA need SES and the Essentials plan). So the code is a forgot-password
+    code: the API makes/updates the user (`AdminCreateUser` SUPPRESS + random permanent password, `AdminUpdateUserAttributes`
+    email + `email_verified=true`), calls `ForgotPassword` (recovery: `verified_email`), and `/auth/verify` checks the code with
+    `ConfirmForgotPassword` (a fresh random password nobody uses: the client has no password flow), then issues tokens with
+    custom auth + nonce as before. Message text (VerificationMessageTemplate): "Your Nama Rail sign-in code is {####}. ...".
+    Limits: 3 email codes per number per 10 min, 10 per number per IST day, `EMAIL_DAILY_CAP` (45, template `EmailDailyCap`)
+    for everyone per IST day (`AUTHEMAIL / D#<day>`), plus the start limit per client address. Never logged: the email or
+    the code (logs say `auth email code sent ••••••3210`).
+    Local mode (no `COGNITO_POOL_ID`): the email is not sent but kept in memory; `GET /api/dev/last-email?to=<address>` →
+    `{ to, subject, text, at }` for e2e. 404 unless `LOCAL_DB` is set, there is no pool and it is not running in Lambda.
   - `POST /auth/verify { loginId, code? }` → 200 `{ idToken, accessToken, refreshToken, expiresIn, phoneMasked }`,
-     202 `{ pending: true }` while waiting for the WhatsApp message, 4xx with a clear error (wrong code, locked, expired).
+     202 `{ pending: true }` while waiting for the WhatsApp message (or no code typed yet), 4xx with a clear error (wrong code,
+     locked, expired). Same for both ways in; 4 wrong codes end that login.
   - `POST /auth/refresh { refreshToken }` → `{ idToken, accessToken, expiresIn }`. `POST /auth/signout` (revokes refresh token).
   - Limits: 10 starts per client address per 10 min; codes sent by template 3 per number per 10 min and `WA_OTP_DAILY_CAP`
     a day; 4 wrong codes end that login (the number is never locked, so a stranger cannot lock someone out); codes stored
     only as HMACs, TTL 5 min. Client addresses are keyed with an HMAC under a secret salt (`CONFIG/LIMITS` or `LIMITS_SALT`).
-  - `GET /me` → `{ phoneMasked, waOptIn, onboarded }`; `GET /me/trips` → `{ trips: [{ token, title, firstDep, lastArr, legs: n }] }`;
-    `POST /me/claim { tokens }` (device trips into the account); `POST /me/prefs { waOptIn?, onboarded? }`;
+  - `GET /me` → `{ phoneMasked, waOptIn, onboarded, emailMasked? }` (`emailMasked` new: the email that signs in); `GET /me/trips` → `{ trips: [{ token, title, firstDep, lastArr, legs: n }] }`;
+    `POST /me/claim { tokens }` (device trips into the account); `POST /me/prefs { waOptIn?, onboarded? }` (`waOptIn: true`
+    is kept only for a number that has written to us on WhatsApp; an email sign-in does not prove the number, so its
+    account gets no WhatsApp alerts: notify.ts skips account numbers without `waLastInbound`);
     `DELETE /me` (delete profile, unlink trips, stop WhatsApp alerts).
   - Auth header: `Authorization: Bearer <idToken>`. Local mode (no COGNITO_POOL_ID) signs its own HMAC tokens with the same API.
 - WhatsApp webhook `POST /whatsapp`: a message `LOGIN <6 digits>` completes a pending login for that WhatsApp number.
+- `GET /config` → `{ vapidPublic, whatsapp, waEnabled: boolean }` (`waEnabled` new, 19 Dec). Runtime switch, no build
+  needed: the table row `CONFIG / FLAGS { waEnabled: true|false }` wins, else env `WA_ENABLED` (template parameter `WaEnabled`,
+  default `'false'`), else off; read at most once a minute (flags.ts). The app reads it at start. Off: no "Continue with
+  WhatsApp", "Save contact", "Say hi on WhatsApp", "Ask on WhatsApp" or WhatsApp setup; a "Coming soon" card instead (sign-in
+  screen, menu, and once after the first own trip is added, remembered in `localStorage nama:wa-soon`). bot.ts, whatsapp.ts
+  and the `/whatsapp` webhook do not read it.
+- No account needed (19 Dec, Group 0B): the app sends `X-Device-Id: <id>` (random, 10-40 of `[A-Za-z0-9_-]`, localStorage
+  `nama:device`, apps/web/src/device.ts) on every call; `POST /trips` (header, or `body.device`) keeps it on the trip as
+  `device` (never in any view; a bad id is ignored). `POST /devices/:id/push { subscription }` (or `{ sub }`; https endpoint)
+  → `{ ok: true }` keeps the phone's push subscription (`DEVICE#<id> / PUSH#<endpoint tail>`, 30 days; 30 per client
+  address an hour). Alerts (notify.ts `pushSubs`) go to the trip's own subscriptions (`POST /trips/:token/push`, unchanged)
+  and to its device's, each endpoint once; split and merged trips keep the device. After sign-in the app asks
+  "Move the trips on this phone into your account?" (Move → `POST /me/claim` with this phone's own trips, the account keeps
+  its own; Not now → nothing); trips are no longer claimed without asking.
 
 ## Web: offline tracking (g1-offline, 19 Dec)
 No new server fields. The app relies on these view fields (all already sent, all optional for older servers):
@@ -366,4 +449,4 @@ Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports
 
 ## Ports for local server + e2e per unit
 realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121,
-g4-transfer 3134, g5-weather 3135, g3-trip 3161.
+g4-transfer 3134, g5-weather 3135, g5b-hazards 3151, g3-trip 3161.

@@ -10,6 +10,7 @@ import { addDays, istDate, validYmd } from './search';
 import { oldSchedule, oldTrainName } from './timetable';
 import { duePairs, KnownRoad, ROAD_TIMEOUT_MS, roadLookup, roadsFor } from './road';
 import { demoWeather, WeatherState, weatherView } from './weather';
+import { factView } from './facts';
 
 export { UserError };
 /** A leg as stored on a trip (rail.ts): ticket class, run date, where its stop times came from, and when. */
@@ -30,6 +31,8 @@ export interface TripMeta {
   ver?: number;
   /** read-only token for the family link /f/<family> (the trip token itself can change the trip) */
   family?: string;
+  /** random id of the phone that made the trip (no account needed): its push subscriptions get the alerts. Never in a view. */
+  device?: string;
   /**
    * Road times for changes between two different stations ('CBE>MTP'), from OSRM or Google (road.ts); a change without
    * one uses the engine's estimate. roadTried: when each pair was last asked (the tick asks again at most hourly).
@@ -38,6 +41,9 @@ export interface TripMeta {
   /** weather watch along the route (weather.ts): set by the tick only, never inside a request */
   weather?: WeatherState;
 }
+
+/** A device id from the app: random, 10-40 url-safe characters; anything else is ignored. */
+export const validDevice = (x: unknown): string | undefined => (typeof x === 'string' && /^[A-Za-z0-9_-]{10,40}$/.test(x) ? x : undefined);
 
 const B62 = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const rnd = (n: number) => Array.from(randomBytes(n), (b) => B62[b % B62.length]).join('');
@@ -95,7 +101,7 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   const fresh = await load(t.token);
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
   Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, weather: t.weather, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
-  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, reliability: o.reliability, reliabilityAt: o.reliabilityAt, reliabilityDone: o.reliabilityDone }); });
+  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, reliability: o.reliability, reliabilityAt: o.reliabilityAt, reliabilityDone: o.reliabilityDone, fact: o.fact, factSent: o.factSent }); });
   return writeTrip(fresh);
 }
 
@@ -358,13 +364,14 @@ export function assertCanChange(t: TripMeta, phone: string | undefined) {
 export const defaultTrackingFrom = (legs: Leg[]) => Math.min(...legs.map((l) => l.schedDep)) - 2 * H;
 export const trackingStarted = (t: TripMeta, now = Date.now()) => !!t.demo || now >= (t.trackingFrom ?? defaultTrackingFrom(t.legs));
 
-async function newTrip(legs: TripLeg[], opts: { lang?: 'en' | 'hi'; owner?: string; demo?: TripMeta['demo']; trackingFrom?: number } & Pick<TripMeta, 'roads' | 'roadTried'>, token = rnd(16)): Promise<TripMeta> {
+async function newTrip(legs: TripLeg[], opts: { lang?: 'en' | 'hi'; owner?: string; device?: string; demo?: TripMeta['demo']; trackingFrom?: number } & Pick<TripMeta, 'roads' | 'roadTried'>, token = rnd(16)): Promise<TripMeta> {
   // 8 characters (about 10^12 codes): a trip code links a WhatsApp number to the trip, so it must not be guessable
   const code = 'NR-' + rnd(8).toUpperCase();
   const now = Date.now();
   const t: TripMeta = {
     pk: `TRIP#${token}`, sk: 'META', token, code, createdAt: now, lang: opts.lang === 'hi' ? 'hi' : 'en', legs, state: emptyState(), demo: opts.demo, alerts: [],
     trackingFrom: opts.trackingFrom ?? defaultTrackingFrom(legs), owner: opts.owner, family: rnd(16),
+    ...(validDevice(opts.device) ? { device: opts.device } : {}),
     ...(opts.roads && Object.keys(opts.roads).length ? { roads: opts.roads } : {}), ...(opts.roadTried && Object.keys(opts.roadTried).length ? { roadTried: opts.roadTried } : {}),
   };
   await save(t, true);
@@ -375,13 +382,13 @@ async function newTrip(legs: TripLeg[], opts: { lang?: 'en' | 'hi'; owner?: stri
 const renumber = (legs: TripLeg[]) => legs.map((l, i) => ({ ...l, id: `L${i + 1}` }));
 
 /** route: the trains are one searched route (search -> Track this trip): always one trip, with warnings, never split. */
-export interface CreateInput { text?: string; pnrs?: string[]; demo?: boolean; lang?: 'en' | 'hi'; trains?: TrainInput[]; image?: string; owner?: string; route?: boolean }
+export interface CreateInput { text?: string; pnrs?: string[]; demo?: boolean; lang?: 'en' | 'hi'; trains?: TrainInput[]; image?: string; owner?: string; route?: boolean; device?: string }
 
 /** New trip(s). Tickets that do not connect (different places or days) become separate trips; `token` is the first. */
 export async function createTrip(input: CreateInput) {
   if (input.demo) {
     const token = rnd(16), now = Date.now(), clock = demoClock(now); // opens already rolling (demo.ts)
-    const t = await newTrip(demoTrip(token, clock.t0).legs, { lang: input.lang, owner: input.owner, demo: clock, trackingFrom: clock.t0 }, token);
+    const t = await newTrip(demoTrip(token, clock.t0).legs, { lang: input.lang, owner: input.owner, device: input.device, demo: clock, trackingFrom: clock.t0 }, token);
     return { token: t.token, code: t.code, warnings: [] as string[], trips: [{ token: t.token, code: t.code }] };
   }
   const started = Date.now();
@@ -399,7 +406,7 @@ export async function createTrip(input: CreateInput) {
     const r = await roadsOf(legs);
     const c = sortAndCheck(legs, roadLookup(r.roads));
     warnings.push(...c.warnings, ...c.broken.filter((b) => !c.warnings.some((w) => w.startsWith(b.slice(0, -1)))));
-    const t = await newTrip(legs, { lang: input.lang, owner: input.owner, ...r });
+    const t = await newTrip(legs, { lang: input.lang, owner: input.owner, device: input.device, ...r });
     return { token: t.token, code: t.code, warnings, trips: [{ token: t.token, code: t.code }] };
   }
   const groups = groupLegs(legs, station) as TripLeg[][];
@@ -408,7 +415,7 @@ export async function createTrip(input: CreateInput) {
   for (const g of groups) {
     const r: Pick<TripMeta, 'roads' | 'roadTried'> = g.length > 1 ? await roadsOf(g) : {};
     const { legs: sorted, warnings: w } = sortAndCheck(g, roadLookup(r.roads)); // groups connect by construction (groupLegs)
-    const t = await newTrip(renumber(sorted as TripLeg[]), { lang: input.lang, owner: input.owner, ...r });
+    const t = await newTrip(renumber(sorted as TripLeg[]), { lang: input.lang, owner: input.owner, device: input.device, ...r });
     warnings.push(...w);
     trips.push({ token: t.token, code: t.code });
   }
@@ -440,7 +447,7 @@ export async function splitTrip(token: string, legId: unknown, by?: string) {
     x.state = emptyState();
     return rest;
   });
-  const n = await newTrip(rest, { lang: t.lang, owner: t.owner });
+  const n = await newTrip(rest, { lang: t.lang, owner: t.owner, device: t.device });
   await copySubscriptions(t.token, n.token);
   return { token: n.token, code: n.code };
 }
@@ -467,6 +474,7 @@ export async function mergeTrips(tokens: unknown, by?: string) {
     a.legs = renumber(c.legs as TripLeg[]);
     a.state = emptyState();
     a.owner = a.owner ?? b.owner;
+    a.device = a.device ?? b.device;
     a.trackingFrom = trackingFrom;
   });
   await copySubscriptions(b.token, a.token);
@@ -552,6 +560,10 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
   await Promise.all(t.legs.map(async (l) => {
     if (l.arrivedAt || now < l.schedDep - 3 * H || now > l.schedArr + 6 * H) return;
     const r = await liveFeed(l.trainNo, l.runDate ?? istYmd(l.schedDep), { from: l.from, to: l.to }, now);
+    // the train itself cancelled / diverted / rescheduled: a new kind replaces it; a later normal running reading (no such
+    // words, a live observation) clears it so the card never contradicts the live status (factSent stays: no second push)
+    if (r.fact && r.fact.kind !== l.fact?.kind) l.fact = r.fact;
+    else if (!r.fact && r.obs && !r.obs.cancelled && l.fact) l.fact = undefined;
     if (r.obs) {
       worked = true;
       l.checkedAt = r.obs.at;
@@ -708,7 +720,9 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
       reliability: t.demo ? undefined : l.reliability,
       // last halt reached and platforms: only what the live feed or the timetable says, never a guess
       lastStn: o?.lastStn ? { code: o.lastStn, name: station(o.lastStn)?.name ?? l.stops?.find((s) => s.code === o.lastStn)?.name ?? o.lastStn, at: o.at } : undefined,
-      platformFrom: platformAt(o, l, l.from), platformTo: platformAt(o, l, l.to) }; }),
+      platformFrom: platformAt(o, l, l.from), platformTo: platformAt(o, l, l.to),
+      // the train itself cancelled / diverted / rescheduled, from the live status (facts.ts): shown before the weather
+      trainFact: t.demo ? undefined : factView(l) }; }),
     connections: ev.result.connections,
     alerts: t.alerts.slice(-10),
     /** stations still ahead where the passenger gets down (none after a missed change) */
