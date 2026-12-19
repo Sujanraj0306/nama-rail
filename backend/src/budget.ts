@@ -7,7 +7,7 @@ import { get, incr } from './db';
 const PK = 'RAILKIT';
 const istDate = (t: number) => new Date(t + 5.5 * 3_600_000).toISOString().slice(0, 10);
 
-export const monthlyLimit = () => Number(process.env.RAILKIT_MONTHLY_LIMIT) || 10000;
+export const monthlyLimit = () => Number(process.env.RAILKIT_MONTHLY_LIMIT) || 20000;
 /** Calls allowed per month: 90% of the plan, the rest is headroom for retries and probes. */
 export const monthlyCap = () => Math.floor(monthlyLimit() * 0.9);
 
