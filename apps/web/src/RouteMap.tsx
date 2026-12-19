@@ -33,6 +33,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
   const trainMk = useRef<maplibregl.Marker | null>(null);
   const ready = useRef(false);
   const fitted = useRef('');
+  const labelEl = useRef<HTMLDivElement>(null);
 
   const coords = legs.flatMap((l) => l.stops?.map((s) => [s.lon, s.lat] as [number, number]) ?? []);
   // a map of pins only (hotels near the station) has no route but still needs the map
@@ -66,6 +67,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     // Tiles that fail later just leave the style's own background.
     const plain = () => { if (ready.current || (m as any)._namaPlain) return; (m as any)._namaPlain = true; m.setStyle(PLAIN); m.once('style.load', () => { ready.current = true; drawRef.current(); }); };
     m.on('error', plain);
+    m.on('move', () => placeRef.current());
     const wait = setTimeout(plain, STYLE_WAIT_MS);
     return () => { clearTimeout(wait); m.remove(); map.current = null; trainMk.current = null; markers.current = []; ready.current = false; fitted.current = ''; };
   }, [fallback]);
@@ -103,9 +105,18 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     d.dataset.lat = pt[1].toFixed(6); d.dataset.lon = pt[0].toFixed(6); d.dataset.kind = kind;
     d.setAttribute('aria-label', label || 'Train'); d.title = label || 'Train';
     trainMk.current.setLngLat(pt);
+    placeLabel();
+  }
+  /** The label sits in a top corner, or a bottom one when the train is in the top half (never over the train). */
+  function placeLabel() {
+    const m = map.current, l = labelEl.current;
+    if (!m || !l || !pt) return;
+    l.classList.toggle('low', m.project(pt).y < m.getContainer().clientHeight / 2);
   }
   const drawRef = useRef(draw);
   drawRef.current = draw;
+  const placeRef = useRef(placeLabel);
+  placeRef.current = placeLabel;
   useEffect(() => draw(), [sig]);
   useEffect(() => moveTrain(), [pt?.[0], pt?.[1], kind, label]);
 
@@ -113,7 +124,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
   return (
     <div className="map-box">
       <div ref={el} className="map" style={{ height }} />
-      {label && <div className={`map-label ${kind}`} role="status" aria-live="polite"><span className="dot" />{label}</div>}
+      {label && <div ref={labelEl} className={`map-label ${kind}`} role="status" aria-live="polite"><span className="dot" />{label}</div>}
     </div>
   );
 }

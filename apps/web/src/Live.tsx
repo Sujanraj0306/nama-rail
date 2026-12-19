@@ -79,6 +79,8 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const trackingNow = !family && (!!running || (!!view.tracking?.started && !!last && now <= last.schedArr + (last.delayMin ?? 0) * M + 3_600_000));
   if (offline) {
     srcLabel = tr.summary?.source === 'gps' ? t.posGps : t.posEstimate;
+  } else if (running && running.delayMin === undefined && !view.demo) {
+    srcLabel = `${t.posEstimate} · ${t.posEstimateSub}`; // no reading yet: never "Railway feed"
   } else if (running) {
     const age = running.dataAt ? Math.round((Date.now() - running.dataAt) / 60000) : undefined;
     srcLabel = `${(t.source as any)[running.source ?? 'feed'] ?? running.source}${age !== undefined && !view.demo ? ` · ${age} ${t.minAgo}` : ''}`;

@@ -13,8 +13,8 @@ const delayText = (d: number | undefined, t: Dict, lang: Lang) => (d === undefin
 const kmText = (km: number, t: Dict) => t.km(km < 10 ? km.toFixed(1) : String(Math.round(km)));
 
 /** Why the panel is not using the GPS right now (weak, stale, off, not on the route), or null when it is. */
-export function gpsWhy(s: Pick<OfflineSummary, 'source' | 'gps' | 'offRoute'>, error: GpsError | undefined, t: Dict): string | null {
-  if (s.source === 'gps') return null;
+export function gpsWhy(s: Pick<OfflineSummary, 'source' | 'gps' | 'offRoute' | 'demo'>, error: GpsError | undefined, t: Dict): string | null {
+  if (s.source === 'gps' || s.demo) return null;
   if (error === 'denied' || error === 'unsupported') return t.gpsDenied;
   if (s.gps === 'weak') return t.gpsWeak;
   if (s.gps === 'stale') return t.gpsStale;

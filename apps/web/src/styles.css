@@ -331,6 +331,7 @@ ol.card{padding-left:36px;gap:8px}
 /* Offline tracking (g1-offline): map label, train marker kinds, offline panel, screen-on toggle, saved status */
 .map-box{position:relative;min-width:0}
 .map-label{position:absolute;top:10px;left:10px;z-index:2;display:inline-flex;align-items:center;gap:7px;max-width:calc(100% - 20px);padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.95);border:1px solid var(--line);box-shadow:0 2px 8px rgba(10,26,51,.14);font-size:13px;font-weight:700;color:var(--ink);pointer-events:none}
+.map-label.low{top:auto;bottom:10px}
 .map-label .dot{background:#64748B}.map-label.live .dot{background:#16A34A;box-shadow:0 0 0 3px #DDF3E5}.map-label.gps .dot{background:var(--blue);box-shadow:0 0 0 3px var(--blue-100)}
 .mk-train.est.gps{background:#fff;color:var(--blue);border:3px solid var(--blue)}
 .offpanel{border-color:var(--blue-100);gap:10px}
