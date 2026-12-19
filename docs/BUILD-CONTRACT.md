@@ -511,3 +511,29 @@ Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports
 ## Ports for local server + e2e per unit
 realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121,
 g4-transfer 3134, g5-weather 3135, g5b-hazards 3151, g3-trip 3161.
+
+## Map: the track, the moving train, next station (part 3, 19 Dec)
+- Route line (backend/src/route.ts): the live status the tick already reads (`trackTrainV2`, no extra RailKit call) lists
+  every station the train passes, stopping or not, with `cord {lat, lon}` and `sequence`. Its trim keeps them as a compact
+  `line: { path: [lat, lon][] (4 decimals, the same point twice in a row once), stns: [{ code, name, i (index in path),
+  halt }] }` (the halts-only `route` rows for the delay are unchanged). `liveFeed()` returns `line` whenever the feed
+  answered (live or not). Kept per train 30 days (`pk: 'ROUTE#<trainNo>', sk: 'LINE'`, at most one write a day per
+  container) and on each leg, sliced from the passenger's boarding to get-down station (`sliceRoute`, old codes too):
+  `TripLeg.path`, `pathStns`, `pathAt`. `refreshFeed` sets it from the answer; `fillPaths` (tick, every trip, before
+  tracking too) takes the saved line for legs with none, looked for at most every 6 h per leg. Never for the demo.
+- View (new, optional): `legs[].path?: [number, number][]` ([lat, lon]) and `legs[].pathStns?: { code, name, i, halt }[]`
+  (absent on the demo and until a live reading of that train was seen); `legs[].stops[].platform?` (the timetable's, when
+  RailKit gives one). The app saves them with the view (IndexedDB), so the track and next station work offline.
+- Web (track.ts, RouteMap.tsx, NextStation.tsx, i18n-map.ts): each leg is drawn along `path` (else straight between its
+  stops: the demo). Every station a dot (stops bigger; stations passed without stopping only from zoom ~8); stations
+  passed and the line behind the train grey (`route-done` layer). The train (`.mk-train`, `data-lat`/`data-lon`/`data-kind`
+  as before = where it is going, plus `data-bearing`) is moved onto its leg's track: an estimate keeps its share of the
+  stretch between the same two stops, a live/GPS place goes to the nearest point; it glides there along the track
+  (requestAnimationFrame, 1.2 s; no glide over 150 km or with reduced motion) with an arrow (`.mk-dir`) pointing the way
+  it goes (north stays up: map rotation off). Follow mode (`.map-box[data-follow=on|off]`, button `.map-follow`
+  "Stop following" / "Re-centre"): the map eases to the train on each update at zoom 8 or closer; dragging or zooming by
+  hand stops it. Under the map, `.next-stn[data-code][data-src=live|estimate]`: next stop (name, km along the track,
+  "expected <time>" = timetable + delay, or the phone's GPS ETA offline; platform: live at the get-down station, else
+  "(timetable)"), "Get down here", a station passed without stopping before it, and "then <following stop>". "Live" only
+  online from a live reading (Live Train Map or the feed's delay), never on the demo; otherwise "Estimate".
+- Not done: exact OpenStreetMap rail geometry between stations (the station-by-station line is used).
