@@ -9,11 +9,12 @@ import { mergeHotels, stayPending } from './stay';
 
 const POLL_MS = 5000, POLL_MAX = 36; // ask about the hotels and rooms for up to 3 minutes
 
-/** Plan B at a change station: continue, go back, stay the night, refund. `?i=` picks the change (default: the first at risk). */
+/** Plan B at a change station: continue, go back, stay the night, refund. `?i=` picks the change (default: the first at risk), `?tab=` the tab. */
 export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lang }) {
   const [r, setR] = useState<any>(null);
   const [err, setErr] = useState('');
-  const [tab, setTab] = useState<'on' | 'back' | 'stay' | 'refund'>('on');
+  // `?tab=refund` (the trip screen's "Claim refund (TDR)") opens that tab directly
+  const [tab, setTab] = useState<'on' | 'back' | 'stay' | 'refund'>(() => { const q = new URLSearchParams(location.search).get('tab'); return q === 'back' || q === 'stay' || q === 'refund' ? q : 'on'; });
   const [, force] = useState(0);
   useEffect(() => {
     const i = new URLSearchParams(location.search).get('i');

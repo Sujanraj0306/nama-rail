@@ -14,6 +14,8 @@ export interface LegView {
   history?: { runs: number; avgDelayMin: number; avgArrDelayMin?: number; from: string; to: string; stations?: Record<string, number> };
   /** last halt the train reached (live feed), and platforms at the passenger's stations: live, else the timetable's (live: false); never guessed */
   lastStn?: { code: string; name: string; at: number }; platformFrom?: { no: string; live: boolean }; platformTo?: { no: string; live: boolean };
+  /** on-time share (arrival <= 15 min late) at `at` over the train's last completed runs (RailKit getTrainHistory); last: delays, newest first */
+  reliability?: { runs: number; onTimePct: number; avgDelayMin: number; at: string; last: number[] };
 }
 /** The running train's position from RailKit's Live Train Map (snapshot under 15 min old): a live reading, not an estimate. */
 export interface PositionView { trainNo: string; legId: string; lat: number; lon: number; stnCode: string; stnName?: string; nextCode?: string; nextName?: string; nextLat?: number; nextLon?: number; at: number; sweepAt: number; source: 'live-map' }

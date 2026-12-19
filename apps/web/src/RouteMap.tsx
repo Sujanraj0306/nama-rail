@@ -5,6 +5,7 @@ import { estimateProgress, placeAtProgress } from '@nama/engine';
 import type { LegView } from './api';
 import type { MarkerKind } from './offline';
 import { STYLE_URL } from './tiles';
+import type { MapPoint } from './trip';
 
 export interface Pin { lat: number; lon: number; label: string; color: string; href?: string }
 /** Where to draw the train and the words beside it ("Live position · 9:41 pm", "Estimate", "Estimate from GPS"). */
@@ -16,6 +17,8 @@ const PLAIN: maplibregl.StyleSpecification = { version: 8, sources: {}, layers: 
 /** No style after this long (a hung network on the train): go plain. */
 const STYLE_WAIT_MS = 10_000;
 
+const esc = (x: string) => x.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 /** Train position along a leg from progress (0..1), else from schedule + delay (older callers). */
 function trainPoint(l: LegView, now: number, progress?: number): [number, number] | null {
   if (!l.stops || l.stops.length < 2) return null;
@@ -23,9 +26,14 @@ function trainPoint(l: LegView, now: number, progress?: number): [number, number
   return p && [p.lon, p.lat];
 }
 
-export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, estimated, train, height = 220 }: {
-  legs: LegView[]; now: number; progress?: number; runningLegId?: string; junctions: { code: string; color: string }[];
-  pins?: Pin[]; estimated?: boolean; train?: TrainAt | null; height?: number;
+/**
+ * The route: every station as a small translucent dot, labelled markers where the trip starts and ends and where the
+ * passenger changes trains (`points`, coloured by the change's level), and the one moving train marker. Needs no tiles.
+ * `junctions`: unlabelled change dots (older callers); `pins`: a map of pins only (hotels near the station).
+ */
+export function RouteMap({ legs, now, progress, runningLegId, junctions = [], points, pins, estimated, train, height = 220 }: {
+  legs: LegView[]; now: number; progress?: number; runningLegId?: string; junctions?: { code: string; color: string }[];
+  points?: MapPoint[]; pins?: Pin[]; estimated?: boolean; train?: TrainAt | null; height?: number;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -34,6 +42,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
   const ready = useRef(false);
   const fitted = useRef('');
   const labelEl = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
 
   const coords = legs.flatMap((l) => l.stops?.map((s) => [s.lon, s.lat] as [number, number]) ?? []);
   // a map of pins only (hotels near the station) has no route but still needs the map
@@ -44,7 +53,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
   const kind: MarkerKind = train?.kind ?? (estimated ? 'estimate' : 'live');
   const label = train?.label ?? '';
   // what the route layers and markers depend on (not the train: it moves on its own, without redrawing or refitting)
-  const sig = JSON.stringify([legs.map((l) => l.stops?.map((s) => s.code)), junctions, pins?.map((p) => [p.lat, p.lon, p.label])]);
+  const sig = JSON.stringify([legs.map((l) => l.stops?.map((s) => s.code)), junctions, points, pins?.map((p) => [p.lat, p.lon, p.label])]);
   // what the framing depends on: the stops and pins only (a change of colour at a junction never undoes the passenger's zoom)
   const frameSig = JSON.stringify([legs.map((l) => l.stops?.map((s) => s.code)), pins?.map((p) => [p.lat, p.lon])]);
 
@@ -80,11 +89,20 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     const dots = legs.flatMap((l) => (l.stops ?? []).map((s) => ({ type: 'Feature' as const, properties: { name: s.name }, geometry: { type: 'Point' as const, coordinates: [s.lon, s.lat] } })));
     const set = (id: string, data: GeoJSON.FeatureCollection, add: () => void) => { const src = m.getSource(id) as maplibregl.GeoJSONSource | undefined; if (src) src.setData(data); else { m.addSource(id, { type: 'geojson', data }); add(); } };
     set('route', { type: 'FeatureCollection', features: lines }, () => m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': '#1667F2', 'line-width': 4, 'line-opacity': 0.9 } }));
-    // every station on the way as a small dot (a circle layer needs no tiles or fonts)
-    set('stations', { type: 'FeatureCollection', features: dots }, () => m.addLayer({ id: 'stations', type: 'circle', source: 'stations', paint: { 'circle-radius': 3.5, 'circle-color': '#FFFFFF', 'circle-stroke-color': '#0A1A33', 'circle-stroke-width': 1.5 } }));
+    // every station on the way as a small translucent dot (a circle layer needs no tiles or fonts)
+    set('stations', { type: 'FeatureCollection', features: dots }, () => m.addLayer({ id: 'stations', type: 'circle', source: 'stations', paint: { 'circle-radius': 3, 'circle-color': '#1667F2', 'circle-opacity': 0.4, 'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.8 } }));
+    if (box.current) box.current.dataset.stations = String(dots.length);
     markers.current.forEach((x) => x.remove()); markers.current = [];
     const mk = (html: string, ll: [number, number], title?: string) => { const d = document.createElement('div'); d.innerHTML = html; d.title = title ?? ''; markers.current.push(new maplibregl.Marker({ element: d }).setLngLat(ll).addTo(m)); };
-    for (const l of legs) for (const s of l.stops ?? []) if (s === l.stops![0] || s === l.stops![l.stops!.length - 1]) mk(`<div class="mk-stop"></div>`, [s.lon, s.lat], s.name);
+    if (points) {
+      // start and end (labelled, distinct), and a bigger ring with a label at each change station
+      for (const p of points) {
+        const cls = p.kind === 'change' ? 'mk-change' : `mk-stop mk-${p.kind}`;
+        mk(`<div class="mk-pt ${cls}" data-code="${esc(p.code)}" role="img" aria-label="${esc(p.label)}"${p.color ? ` style="--pt:${esc(p.color)}"` : ''}><span class="mk-tag">${esc(p.label)}</span></div>`, [p.lon, p.lat], p.label);
+      }
+    } else {
+      for (const l of legs) for (const s of l.stops ?? []) if (s === l.stops![0] || s === l.stops![l.stops!.length - 1]) mk(`<div class="mk-stop"></div>`, [s.lon, s.lat], s.name);
+    }
     for (const j of junctions) { const s = legs.flatMap((l) => l.stops ?? []).find((x) => x.code === j.code); if (s) mk(`<div class="mk-junction" style="background:${j.color}"></div>`, [s.lon, s.lat], s.name); }
     for (const p of pins ?? []) mk(`<a class="mk-pin" style="background:${p.color}" ${p.href ? `href="${p.href}" target="_blank" rel="noopener noreferrer"` : ''}>${p.label}</a>`, [p.lon, p.lat]);
     moveTrain();
@@ -124,7 +142,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
 
   if (fallback && !pins?.length) return null;
   return (
-    <div className="map-box">
+    <div ref={box} className="map-box">
       <div ref={el} className="map" style={{ height }} />
       {label && <div ref={labelEl} className={`map-label ${kind}`} role="status" aria-live="polite"><span className="dot" />{label}</div>}
     </div>

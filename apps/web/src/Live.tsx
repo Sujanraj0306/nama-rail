@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ConnectionResult, type Level } from '@nama/engine';
 import { api, forgetTrip, LegView, newestOnly, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
-import { checkedText, countdown, COUNTDOWN_TICK_MS, impossibleChange, istYmd, pretty, riskLine, short, tripTimes } from './flow';
+import { countdown, COUNTDOWN_TICK_MS, impossibleChange, istYmd, pretty, riskLine, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
 import { serverSig, simStartFor } from './offline';
 import { RouteMap, StopList } from './RouteMap';
@@ -14,9 +14,10 @@ import { navigate } from './nav';
 import { TrainForm, WARN_KEY } from './Tickets';
 import { StationBanner } from './StationBanner';
 import { dueStation } from './arrivalBanner';
-import { TransferCard } from './TransferCard';
 import { WeatherWatch } from './WeatherWatch';
 import { waLink } from './contact';
+import { RefundButton, TrainCards } from './TripCards';
+import { mapPoints, showRefund } from './trip';
 
 const M = 60_000;
 function useDevice() { const k = 'nama:device'; let d = localStorage.getItem(k); if (!d) { d = Math.random().toString(36).slice(2, 12); localStorage.setItem(k, d); } return d; }
@@ -93,7 +94,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
     srcLabel = `${(t.source as any)[running.source ?? 'feed'] ?? running.source}${age !== undefined && !view.demo ? ` · ${age} ${t.minAgo}` : ''}`;
   }
   const focus = conns.find((c) => !c.dependsOnPlanB && c.level !== 'green') ?? conns[0];
-  const junctions = conns.map((c) => ({ code: c.at, color: LEVEL_UI[c.level].color }));
+  const points = mapPoints(view.legs, conns, lang); // start, end and each change station, labelled
   const familyUrl = view.family ? `${location.origin}/f/${view.family}` : ''; // read-only token, never the trip token
   const title = tripSummary(view, pretty).title.replace(/^Demo: /, '');
   const next = arrivals?.[0];
@@ -124,12 +125,12 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
         </div>
 
         <div className="mapwrap">
-          <RouteMap legs={view.legs} now={now} runningLegId={runningLegId} junctions={junctions} train={tr.marker && { ...tr.marker, label: markerLabel(tr.marker, t, lang) }} />
+          <RouteMap legs={view.legs} now={now} runningLegId={runningLegId} points={points} train={tr.marker && { ...tr.marker, label: markerLabel(tr.marker, t, lang) }} />
           {offline && running && <StopList leg={running} now={now} delayMin={tr.summary?.delayMin} />}
         </div>
 
         <div className="col">
-          <Timeline legs={view.legs} conns={conns} t={t} lang={lang} />
+          <TrainCards legs={view.legs} conns={conns} token={token} t={t} lang={lang} family={family} est={offline ? tr.summary : null} />
           {!family && (
             <div className="actions">
               {focus && focus.level !== 'green' && <button className="primary wide" onClick={() => navigate(`/t/${token}/recovery`)}>{t.options}<Icon name="arrow" size={17} /></button>}
@@ -218,6 +219,8 @@ function RiskLines({ conns, legs, token, t, lang, family }: { conns: ConnectionR
             <small>{line.head.toUpperCase()}</small>
             <h1>{line.level}</h1>
             <p className="strong">{line.detail}</p>
+            {/* a missed change: the refund (TDR) right here, not only inside the options */}
+            {!family && showRefund(c) && <RefundButton token={token} index={i} lang={lang} />}
             <button className="risk-toggle" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i)}>{isOpen ? t.hideDetails : t.details}<Icon name="down" size={16} /></button>
             {isOpen && (
               <div className="risk-body">
@@ -272,54 +275,6 @@ function AddMore({ view, t, lang, onAdded, onDone }: { view: TripView; t: Dict; 
       <button className="link small" onClick={() => { setByNumber(!byNumber); setMsg(''); }}>{byNumber ? t.orByPnr : t.orByNumber}</button>
       {msg && <p className="small">{msg}</p>}
     </section>
-  );
-}
-
-function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: ConnectionResult[]; t: Dict; lang: Lang }) {
-  return (
-    <section className="card timeline">
-      {legs.map((l, i) => {
-        const c = conns[i];
-        return (
-          <div key={l.id} className="leg">
-            <div className="row">
-              <div><div className="name">{l.trainName ?? l.trainNo}</div><div className="muted small">{l.trainNo}{l.pnr ? ` · PNR ${l.pnr}` : ''}</div></div>
-              {/* no reading is not "on time": a grey pill that says so */}
-              <div className={`delay ${l.cancelled ? 'bad' : l.delayMin === undefined ? 'unknown' : l.delayMin > 15 ? 'late' : 'ok'}`}>{l.cancelled ? t.cancelled : l.delayMin === undefined ? t.noLive : l.delayMin <= 0 ? (lang === 'hi' ? 'समय पर' : 'on time') : '+' + mins(l.delayMin, lang)}</div>
-            </div>
-            <div className="when"><span>{short(l.fromName, l.from)}</span><span>{dayTime(l.schedDep, lang)}</span><span>{short(l.toName, l.to)}</span><span>{dayTime(l.schedArr, lang)}</span></div>
-            {(l.scheduleSource || l.checkedAt) && (
-              <div className="leg-src small">
-                {l.scheduleSource && <span className={`src-tag ${l.scheduleSource}`}>{t.schedSrc[l.scheduleSource] ?? l.scheduleSource}</span>}
-                {l.checkedAt && <span className="muted">{t.schedSrc.live} · {checkedText(l.checkedAt, Date.now(), (x) => time(x, lang), lang)}</span>}
-              </div>
-            )}
-            <TrackRecord trainNo={l.trainNo} t={t} lang={lang} />
-            {c && (
-              <div className="chip" style={{ color: LEVEL_UI[c.level].ink, background: LEVEL_UI[c.level].tint }}>
-                <span className="dot" style={{ background: LEVEL_UI[c.level].color }} />
-                {short(l.toName, c.at)} · {impossibleChange(c) ? t.diffCities : c.marginMin >= 0 ? mins(c.marginMin, lang) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin, lang)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
-              </div>
-            )}
-            {/* a change between two different stations by road: distance, time, approx. fares, directions (Group 4) */}
-            {c?.transfer && <TransferCard tr={c.transfer} t={t} lang={lang} />}
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
-function TrackRecord({ trainNo, t, lang }: { trainNo: string; t: Dict; lang: Lang }) {
-  const [r, setR] = useState<any>(null);
-  useEffect(() => { api.record(trainNo).then(setR).catch(() => {}); }, [trainNo]);
-  if (!r?.runs) return null;
-  const col = (d: number) => (d <= 15 ? '#16A34A' : d <= 60 ? '#D97706' : d <= 120 ? '#EA580C' : '#DC2626');
-  return (
-    <div className="record small">
-      <span className="muted">{t.record}: </span>{t.recordLine(mins(r.typicalDelayMin, lang), r.onTime, r.runs)}{r.rating ? <> · <Icon name="star" size={12} fill /> {r.rating}</> : ''}{r.sample ? ` · ${t.sample}` : ''}
-      <div className="dots">{r.last.map((d: number, i: number) => <span key={i} style={{ background: col(d) }} />)}</div>
-    </div>
   );
 }
 
