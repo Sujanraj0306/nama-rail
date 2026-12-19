@@ -218,22 +218,62 @@ export function offlineSummary(v: TripView, r: LocalResult, fix: GpsFix | null, 
   };
 }
 
-/** Where to draw the train, and what the label says. live: RailKit's Live Train Map (under 15 min old). */
+/** Where to draw the train, and what the label says. live: RailKit's Live Train Map (a station-level reading). */
 export type MarkerKind = 'live' | 'estimate' | 'gps';
 export interface TrainMarker { lat: number; lon: number; kind: MarkerKind; legId: string; at?: number }
 export const LIVE_POSITION_MAX_AGE_MS = 15 * M;
+/** A new live reading is shown as "Live position" this long after the phone first sees it, then the estimate moves on. */
+export const LIVE_SNAP_MS = 75_000;
+/** A live reading this far (km) behind the estimate is not a step back: the estimate stays. */
+const LIVE_BEHIND_KM = 1;
 const ms = (x: unknown) => (typeof x === 'number' ? x : typeof x === 'string' ? Date.parse(x) : NaN);
 
-/** Online: the Live Train Map position when fresh, else the timetable with the last known delay at `now`. */
-export function onlineMarker(v: TripView, now: number, realNow: number): TrainMarker | null {
-  const p = v.position;
-  if (p && Number.isFinite(p.lat) && Number.isFinite(p.lon) && v.legs.some((l) => l.id === p.legId)) {
-    const at = ms(p.sweepAt ?? p.at);
-    if (Number.isFinite(at) && realNow - at <= LIVE_POSITION_MAX_AGE_MS) return { lat: p.lat, lon: p.lon, kind: 'live', legId: p.legId, at };
+/** The live reading's place on its leg (progress 0..1 along the stops) and the delay it implies. */
+function livePlace(leg: LegView, p: NonNullable<TripView['position']>, at: number): { progress: number; km: number; delayMin?: number } | null {
+  if (!leg.stops || leg.stops.length < 2) return null;
+  const pl = placeOnRoute(leg.stops, p.lat, p.lon);
+  if (!pl) return null;
+  const d = Number.isFinite(at) ? delayAtPlace(leg.stops, pl, at) : undefined;
+  return { progress: pl.progress, km: pl.progressKm, delayMin: d === undefined ? undefined : Math.max(-MAX_EARLY_MIN, d) };
+}
+
+/**
+ * Online: where the train is now.
+ * - A good phone GPS fix on the route (not a test replay) beats everything ('gps').
+ * - The Live Train Map gives the station the train is at or last passed (`at`: when that changed). A NEW reading
+ *   (first seen by the phone under LIVE_SNAP_MS ago) that is not behind the estimate is shown as it is ('live').
+ * - Otherwise the timetable with the current delay (the leg's, else the one the live reading implies) moves the train
+ *   on ('estimate'), never behind the last live station: a reading that is older than a minute does not freeze the icon.
+ * `seenAt`: when the phone first saw this live reading (default: the reading's own time).
+ */
+export function onlineMarker(v: TripView, now: number, realNow: number, o: { seenAt?: number; fix?: GpsFix | null; mem?: GpsMemory } = {}): TrainMarker | null {
+  if (!v.demo && o.fix && gpsQuality(o.fix, realNow) === 'good') {
+    const g = matchGps(v, now, o.fix, o.mem);
+    if (g) return { lat: g.place.lat, lon: g.place.lon, kind: 'gps', legId: g.leg.id };
   }
-  const leg = legByClock(v, now);
-  if (!leg?.stops || leg.stops.length < 2) return null;
-  const pl = placeAtProgress(leg.stops, estimateProgress(leg.stops, leg.delayMin ?? 0, now));
+  const p = v.position;
+  const pLeg = p && Number.isFinite(p.lat) && Number.isFinite(p.lon) ? v.legs.find((l) => l.id === p.legId) : undefined;
+  const pAt = p ? ms(p.at) : NaN, sweep = p ? ms(p.sweepAt ?? p.at) : NaN;
+  const fresh = !!pLeg && Number.isFinite(sweep) && realNow - sweep <= LIVE_POSITION_MAX_AGE_MS;
+  const leg = fresh ? pLeg : legByClock(v, now);
+  if (!leg) return null;
+  const lp = fresh && p ? livePlace(leg, p, pAt) : null;
+  const liveNew = fresh && p && realNow - (o.seenAt ?? (Number.isFinite(pAt) ? pAt : sweep)) <= LIVE_SNAP_MS;
+  if (!leg.stops || leg.stops.length < 2) {
+    return fresh && p ? { lat: p.lat, lon: p.lon, kind: 'live', legId: leg.id, at: Number.isFinite(pAt) ? pAt : sweep } : null;
+  }
+  const delay = leg.delayMin ?? lp?.delayMin ?? 0;
+  let prog = estimateProgress(leg.stops, delay, now);
+  if (lp && prog < lp.progress) {
+    // the train is further on than the timetable says: go on from the live station at the timetable's pace since then
+    // (or the delay the reading implies, whichever is further), so the icon never waits at the station
+    const since = Number.isFinite(pAt) ? Math.max(0, estimateProgress(leg.stops, delay, now) - estimateProgress(leg.stops, delay, Math.min(now, pAt))) : 0;
+    prog = Math.max(lp.progress + since, lp.delayMin !== undefined ? estimateProgress(leg.stops, lp.delayMin, now) : 0);
+  }
+  const total = cumulativeKm(leg.stops).slice(-1)[0] || 1;
+  if (lp && liveNew && p && lp.km >= prog * total - LIVE_BEHIND_KM) return { lat: p.lat, lon: p.lon, kind: 'live', legId: leg.id, at: Number.isFinite(pAt) ? pAt : sweep };
+  if (lp) prog = Math.max(prog, lp.progress); // never behind the last live station
+  const pl = placeAtProgress(leg.stops, prog);
   return pl && { lat: pl.lat, lon: pl.lon, kind: 'estimate', legId: leg.id };
 }
 

@@ -178,11 +178,38 @@ describe('online marker: never frozen between polls, live position when fresh', 
     expect(a.kind).toBe('estimate');
     expect(b.lat).not.toBe(a.lat);
   });
-  it('a Live Train Map position under 15 min old is the marker, labelled live; older is ignored', () => {
+  it('a new Live Train Map reading is the marker (labelled live) for about a minute; older than 15 min is ignored', () => {
     const at = T0 + 200 * M;
-    const v = { ...cached(), position: { trainNo: '12554', legId: 'L1', lat: 27.1, lon: 79.9, stnCode: 'ETW', at, sweepAt: at, source: 'live-map' as const } };
-    expect(onlineMarker(v, at + 5 * M, at + 5 * M)).toMatchObject({ kind: 'live', lat: 27.1, lon: 79.9, at });
+    // ETW lies on the straight line NDLS -> CNB, a little ahead of the timetable place at T0 + 200 min
+    const etw = { lat: 28.643 + (26.454 - 28.643) * 0.65, lon: 77.219 + (80.351 - 77.219) * 0.65 };
+    const v = { ...cached(), position: { trainNo: '12554', legId: 'L1', ...etw, stnCode: 'ETW', at, sweepAt: at, source: 'live-map' as const } };
+    expect(onlineMarker(v, at + 30_000, at + 30_000, { seenAt: at })).toMatchObject({ kind: 'live', lat: etw.lat, lon: etw.lon, at });
     expect(onlineMarker(v, at + 20 * M, at + 20 * M)!.kind).toBe('estimate');
+  });
+  it('between live readings the train moves on as an estimate, never behind the last live station (the stuck icon)', () => {
+    const at = T0 + 200 * M;
+    const cbe = { lat: 28.643 + (26.454 - 28.643) * 0.3, lon: 77.219 + (80.351 - 77.219) * 0.3 }; // behind the timetable place
+    const v = { ...cached(), legs: cached().legs.map((l, i) => (i ? l : { ...l, delayMin: 7 })), position: { trainNo: '12554', legId: 'L1', ...cbe, stnCode: 'X', at, sweepAt: at + 4 * M, source: 'live-map' as const } };
+    const a = onlineMarker(v, at + 5 * M, at + 5 * M, { seenAt: at + 5 * M })!;
+    expect(a.kind).toBe('estimate'); // a fresh reading behind the estimate is not a step back
+    const b = onlineMarker(v, at + 8 * M, at + 8 * M, { seenAt: at + 5 * M })!;
+    expect(b.kind).toBe('estimate');
+    expect(b.lat).not.toBe(a.lat); // keeps moving with the clock
+    // the reading is ahead of the timetable (the delay it implies is smaller): the estimate starts from it and moves on
+    const ahead = { lat: 28.643 + (26.454 - 28.643) * 0.8, lon: 77.219 + (80.351 - 77.219) * 0.8 };
+    const w = { ...v, position: { ...v.position, ...ahead } };
+    expect(onlineMarker(w, at + 30_000, at + 30_000, { seenAt: at })!.kind).toBe('live');
+    const c = onlineMarker(w, at + 3 * M, at + 3 * M, { seenAt: at })!, d = onlineMarker(w, at + 6 * M, at + 6 * M, { seenAt: at })!;
+    expect(c.kind).toBe('estimate');
+    expect(c.lat).toBeLessThanOrEqual(ahead.lat + 1e-9); // never behind the live station (latitude falls towards Kanpur)
+    expect(d.lat).toBeLessThan(c.lat);
+  });
+  it('online, a good GPS fix on the route beats the live reading and the estimate', () => {
+    const now = T0 + 400 * M;
+    const v = { ...cached(), now };
+    const m = onlineMarker(v, now, now, { fix: fixAt(400, now) })!;
+    expect(m.kind).toBe('gps');
+    expect(onlineMarker({ ...v, demo: true }, now, now, { fix: fixAt(400, now) })!.kind).toBe('estimate');
   });
 });
 

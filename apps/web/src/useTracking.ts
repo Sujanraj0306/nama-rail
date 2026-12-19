@@ -35,12 +35,19 @@ export function useTracking(p: { view: TripView | null; offline: { savedAt: numb
   const [clock, setClock] = useState(0);
   useEffect(() => { const i = setInterval(() => setClock((x) => x + 1), 10_000); return () => clearInterval(i); }, []); // the 2-minute GPS rule and the estimate move without new fixes
   const toShow = useRef<LocalAlert[]>([]);
+  // when the phone first saw each live reading (station + time): a new one shows as "Live position" for a minute
+  const seen = useRef<{ key: string; at: number } | null>(null);
   const res = useMemo<Tracking | null>(() => {
     if (!view) return null;
     const realNow = Date.now();
     if (!offline) {
       const now = view.now + Math.max(0, realNow - fetchedAt) * (view.demo ? view.speed || 30 : 1); // the clock moves between polls
-      return { conns: view.connections, now, arrivals: view.arrivals, runningLegId: legByClock(view, now)?.id, marker: onlineMarker(view, now, realNow), summary: null, gps: gpsQuality(fix, realNow), localAlerts: [] };
+      const pos = view.position, key = pos ? `${pos.legId}:${pos.stnCode}:${pos.at}` : '';
+      if (key && seen.current?.key !== key) seen.current = { key, at: realNow };
+      // a real fix only (a test replay never moves the train online); the family link has no GPS of its own
+      const gpsFix = family || p.test ? null : fix;
+      const marker = onlineMarker(view, now, realNow, { seenAt: key ? seen.current?.at : undefined, fix: gpsFix, mem: family ? undefined : pruneMemory(read<GpsMemory>(GPSMEM(token)), realNow) });
+      return { conns: view.connections, now, arrivals: view.arrivals, runningLegId: legByClock(view, now)?.id, marker, summary: null, gps: gpsQuality(fix, realNow), localAlerts: [] };
     }
     const st: OffState = offStateFor(read<OffState>(STATE(token)), view, offline.savedAt);
     const r = localEvaluate(view, realNow, offline.savedAt, family ? null : fix, st.mon, family ? undefined : pruneMemory(read<GpsMemory>(GPSMEM(token)), realNow));
