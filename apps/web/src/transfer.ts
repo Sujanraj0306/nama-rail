@@ -28,9 +28,11 @@ const km = (x: number, lang: Lang) => `${x >= 10 ? Math.round(x) : Math.round(x 
 export function transferText(tr: TransferInfo, t: Dict, lang: Lang): TransferText {
   const road = mins(roundRoadMin(tr.roadMin), lang), allowMin = mins(tr.transferMin, lang);
   const route = `${short(tr.fromName, tr.from)} → ${short(tr.toName, tr.to)}`;
-  const line = t.trLine(km(tr.km, lang), road);
-  // a change inside one city keeps the city's cross-town time until the real road time is known
-  const allow = tr.kind === 'same-city' && tr.source === 'estimate' ? t.trAllowCity(allowMin) : t.trAllow(allowMin);
+  // a change inside one city keeps the city's cross-town time until the real road time is known: then no guessed road
+  // minutes next to it (a straight-line guess of '4 min' would contradict the 75 min allowed)
+  const city = crossTown(tr);
+  const line = city ? t.trLineKm(km(tr.km, lang)) : t.trLine(km(tr.km, lang), road);
+  const allow = city ? t.trAllowCity(allowMin) : t.trAllow(allowMin);
   const list: [TransferText['fares'][number]['key'], FareRange | undefined][] = [['cab', tr.cabFare], ['auto', tr.autoFare], ['bus', tr.busFare]];
   const fares = list.filter((x): x is [TransferText['fares'][number]['key'], FareRange] => !!x[1]).map(([key, f]) => ({ key, label: t.trMode[key], text: fareText(f) }));
   const estimate = tr.source === 'estimate';
@@ -38,5 +40,10 @@ export function transferText(tr: TransferInfo, t: Dict, lang: Lang): TransferTex
   return { route, line, estimate, allow, fares, label };
 }
 
-/** The search route chip's road part: 'about 50 min by road'. */
-export const transferChip = (tr: TransferInfo, t: Dict, lang: Lang) => t.trChip(mins(roundRoadMin(tr.roadMin), lang)) + (tr.source === 'estimate' ? ` (${t.trEstimate})` : '');
+/** A change across one city without a known road time: the city's fixed cross-town time applies. */
+const crossTown = (tr: TransferInfo) => tr.kind === 'same-city' && tr.source === 'estimate';
+
+/** The search route chip's road part: 'about 50 min by road', or '1 h 15 min to cross town' (one city, road time unknown). */
+export const transferChip = (tr: TransferInfo, t: Dict, lang: Lang) => crossTown(tr)
+  ? t.trChipCity(mins(tr.transferMin, lang))
+  : t.trChip(mins(roundRoadMin(tr.roadMin), lang)) + (tr.source === 'estimate' ? ` (${t.trEstimate})` : '');

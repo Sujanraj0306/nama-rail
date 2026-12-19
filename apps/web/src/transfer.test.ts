@@ -8,7 +8,7 @@ const POS: Record<string, { lat: number; lon: number }> = {
   CBE: { lat: 10.9976, lon: 76.9663 }, MTP: { lat: 11.2997, lon: 76.9345 }, MS: { lat: 13.0777, lon: 80.2602 }, MAS: { lat: 13.0848, lon: 80.2749 },
 };
 const NAMES: Record<string, string> = { CBE: 'COIMBATORE JN', MTP: 'Mettupalayam', MS: 'Chennai Egmore', MAS: 'MGR Chennai Central (Chennai Central)' };
-const osrm = transferPlan('CBE', 'MTP', (c) => POS[c], () => ({ km: 45.2, min: 51, source: 'osrm' }), (c) => NAMES[c]).info!;
+const osrm = transferPlan('CBE', 'MTP', (c) => POS[c], () => ({ km: 45.2, min: 42.5, source: 'osrm' }), (c) => NAMES[c]).info!;
 
 describe('transfer card text', () => {
   it('English: route, km and road time, allowance, approx. fares', () => {
@@ -36,7 +36,13 @@ describe('transfer card text', () => {
     const x = transferText(city, dict('en'), 'en');
     expect(x.route).toBe('Chennai Egmore → MGR Chennai Central');
     expect(x.allow).toBe('We allow 1 h 15 min to cross town.');
-    expect(x.line).toBe('about 2.3 km · about 4 min by road');
+    expect(x.line).toBe('about 2.3 km by road'); // no straight-line minutes next to the 75 min allowed
+    expect(transferChip(city, dict('en'), 'en')).toBe('1 h 15 min to cross town');
+    expect(transferChip(city, dict('hi'), 'hi')).toBe('शहर पार करने के लिए 1 घंटे 15 मिनट');
+    expect(transferText(city, dict('hi'), 'hi').line).toBe('सड़क से लगभग 2.3 किमी');
+    // once the road time is known, the card and chip show it
+    const known = transferPlan('MS', 'MAS', (c) => POS[c], () => ({ km: 3.4, min: 11, source: 'osrm' }), (c) => NAMES[c]).info!;
+    expect(transferChip(known, dict('en'), 'en')).toBe('about 13 min by road');
     const far: TransferInfo = { ...osrm, km: 58, autoFare: undefined };
     expect(transferText(far, dict('en'), 'en').fares.map((f) => f.key)).toEqual(['cab', 'bus']);
   });
@@ -60,7 +66,7 @@ describe('offline: the phone keeps the road time the server knew', () => {
       { id: 'L1', trainNo: '16609', from: 'MS', to: 'CBE', toName: 'COIMBATORE JN', schedDep: T0, schedArr: T0 + 450 * M, stops: [st('MS', 'Chennai Egmore', undefined, T0), st('CBE', 'COIMBATORE JN', T0 + 450 * M)] },
       { id: 'L2', trainNo: '56136', from: 'MTP', to: 'UAM', schedDep: T0 + 550 * M, schedArr: T0 + 840 * M, stops: [st('MTP', 'Mettupalayam', undefined, T0 + 550 * M), { code: 'UAM', name: 'Udagamandalam', lat: 11.4046, lon: 76.6947, arr: T0 + 840 * M }] },
     ];
-    const road = () => ({ km: 45.2, min: 51, source: 'osrm' as const });
+    const road = () => ({ km: 45.2, min: 42.5, source: 'osrm' as const });
     const server = evaluateTrip({ id: 'x', legs }, [], T0 + 60 * M, { road });
     const view = { token: 'tok', code: 'NR-TEST', demo: false, speed: 1, now: T0 + 60 * M, lang: 'en' as const, level: server.level, connections: server.connections, alerts: [], legs };
     const r = localEvaluate(view, T0 + 70 * M, T0 + 60 * M, null);

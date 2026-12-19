@@ -83,6 +83,7 @@ const D = {
     trMode: { cab: 'Cab', auto: 'Auto', bus: 'Bus' } as Record<'cab' | 'auto' | 'bus', string>, trFares: 'Fares', trApprox: 'approx.',
     trFareNote: 'Approx. fares from typical rates. Agree the fare before you set off.', trOpensMaps: 'opens Google Maps',
     trChip: (d: string) => `about ${d} by road`,
+    trLineKm: (km: string) => `about ${km} by road`, trChipCity: (d: string) => `${d} to cross town`,
   },
   hi: {
     tagline: 'आपकी पूरी रेल यात्रा, हमारी नज़र में।',
@@ -164,6 +165,7 @@ const D = {
     trMode: { cab: 'कैब', auto: 'ऑटो', bus: 'बस' } as Record<'cab' | 'auto' | 'bus', string>, trFares: 'किराया', trApprox: 'अनुमानित',
     trFareNote: 'आम दरों से अनुमानित किराया। चलने से पहले किराया तय कर लें।', trOpensMaps: 'Google Maps खुलेगा',
     trChip: (d: string) => `सड़क से लगभग ${d}`,
+    trLineKm: (km: string) => `सड़क से लगभग ${km}`, trChipCity: (d: string) => `शहर पार करने के लिए ${d}`,
   },
 };
 export type Dict = typeof D.en;
