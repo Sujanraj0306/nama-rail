@@ -53,7 +53,7 @@ export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'e
   const results: string[] = [];
   await vapid();
   {
-    const subs = await query<{ pk: string; sk: string; sub: any }>(`TRIP#${token}`, 'PUSH#');
+    const subs = await pushSubs(token);
     for (const s of subs) {
       try { await webpush.sendNotification(s.sub, JSON.stringify({ title, body, url, level: alert.to }), { TTL: 3600, urgency: 'high' }); results.push('push'); }
       catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
@@ -63,6 +63,21 @@ export async function notify(token: string, alert: Alert, lang: 'en' | 'hi' = 'e
   results.push(...(await whatsappAlert(token, alert, text, title, body ?? '', link).catch((e) => { console.error('wa alert', (e as Error)?.message); return [] as string[]; })));
   return results;
 }
+
+/**
+ * Where a trip's push alerts go: the subscriptions made on the trip page (TRIP#<token> / PUSH#…) and those of the phone
+ * that made the trip (DEVICE#<id> / PUSH#…, no account needed), each endpoint once.
+ */
+export async function pushSubs(token: string): Promise<{ pk: string; sk: string; sub: any }[]> {
+  const subs = await query<{ pk: string; sk: string; sub: any }>(`TRIP#${token}`, 'PUSH#');
+  const device = (await get<{ device?: string }>(`TRIP#${token}`, 'META'))?.device;
+  if (device) subs.push(...(await query<{ pk: string; sk: string; sub: any }>(`DEVICE#${device}`, 'PUSH#')));
+  const seen = new Set<string>();
+  return subs.filter((s) => { const e = s.sub?.endpoint; if (!e || seen.has(e)) return false; seen.add(e); return true; });
+}
+
+/** Row key for one push subscription: the end of its endpoint, so the same browser subscribing again replaces its row. */
+export const pushKey = (endpoint: string) => `PUSH#${Buffer.from(endpoint).toString('base64url').slice(-40)}`;
 
 // ---- WhatsApp alerts (whatsapp unit) ----
 const H = 3_600_000, M = 60_000;
