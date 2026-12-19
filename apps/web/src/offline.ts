@@ -13,8 +13,8 @@ export type LocalFix = GpsFix;
 const M = 60_000, H = 3_600_000;
 
 /** The leg the train is on by the clock: from its departure to an hour after its arrival with the last known delay. */
-export function legByClock(v: TripView, now: number): LegView | undefined {
-  return v.legs.find((l) => now >= l.schedDep && now <= l.schedArr + (l.delayMin ?? 0) * M + H);
+export function legByClock(v: TripView, now: number, mem?: GpsMemory): LegView | undefined {
+  return v.legs.find((l) => now >= l.schedDep && now <= l.schedArr + lastKnownDelay(l, mem).delayMin * M + H);
 }
 
 /** Monitor state at the levels the server already alerted, so going offline never repeats the server's last alert. */
@@ -27,43 +27,92 @@ export function seedMonitorState(v: TripView): MonitorState {
   return { conn };
 }
 
-export function localEvaluate(v: TripView, realNow: number, savedAt: number, fix: GpsFix | null, state?: MonitorState) {
+/** The delay GPS last showed on each leg (legId -> minutes and when): the "last known delay" when GPS turns weak. */
+export type GpsMemory = Record<string, { delayMin: number; at: number }>;
+/** A GPS memory older than this is forgotten. */
+export const GPS_MEMORY_MS = 6 * H;
+/** A fix in the wider corridor (routeCorridorKm) counts only when its delay is within this of the last known one. */
+export const CORRIDOR_DELAY_FIT_MIN = 120;
+/** Mid-route, GPS never makes a train more than this early (straight lines and station coordinates are rough). */
+export const MAX_EARLY_MIN = 5;
+/** Within this of the last stop, an early arrival is allowed (trains often arrive early at the end). */
+const FINAL_EARLY_KM = 15;
+
+/** The last known delay of a leg: what GPS showed, or the server's reading, whichever is newer. */
+export function lastKnownDelay(l: LegView, mem?: GpsMemory): { delayMin: number; at?: number; gps: boolean } {
+  const g = mem?.[l.id], srv = l.delayMin !== undefined ? { delayMin: l.delayMin, at: l.dataAt } : undefined;
+  if (g && (!srv || g.at >= (srv.at ?? 0))) return { ...g, gps: true };
+  return { delayMin: srv?.delayMin ?? 0, at: srv?.at, gps: false };
+}
+
+/**
+ * Which leg a good fix is on, where, and the delay it shows. A fix within routeToleranceKm of a leg's line counts; one
+ * in the wider corridor counts only when its delay fits the last known one (within 2 h). When it fits more than one leg,
+ * the one whose delay is closest to its last known delay wins, the earlier leg on a tie. Delays are never negative
+ * before the leg's departure, and never more than 5 min early mid-route.
+ */
+export function matchGps(v: TripView, now: number, fix: GpsFix, mem?: GpsMemory): { leg: LegView; place: RoutePlace; delayMin: number } | null {
+  let best: { leg: LegView; place: RoutePlace; delayMin: number; score: number } | null = null;
+  for (const l of v.legs) {
+    if ((l.stops?.length ?? 0) < 2 || now < l.schedDep - H || now > l.schedArr + 12 * H) continue;
+    const p = placeOnRoute(l.stops!, fix.lat, fix.lon);
+    if (!p?.nearRoute) continue;
+    let d = delayAtPlace(l.stops!, p, fix.at);
+    if (d === undefined) continue;
+    if (d < 0) {
+      // waiting at the start (or at any station before its departure time) is not running early
+      const cum = cumulativeKm(l.stops!);
+      const waiting = fix.at < l.schedDep || (p.lastIdx >= 0 && p.progressKm - cum[p.lastIdx] < 1);
+      if (waiting) d = 0;
+      else if (p.totalKm - p.progressKm > FINAL_EARLY_KM) d = Math.max(d, -MAX_EARLY_MIN);
+    }
+    const expect = lastKnownDelay(l, mem).delayMin;
+    if (!p.onRoute && Math.abs(d - expect) > CORRIDOR_DELAY_FIT_MIN) continue;
+    const score = Math.abs(d - expect);
+    if (!best || score < best.score) best = { leg: l, place: p, delayMin: d, score };
+  }
+  return best && { leg: best.leg, place: best.place, delayMin: best.delayMin };
+}
+
+export function localEvaluate(v: TripView, realNow: number, savedAt: number, fix: GpsFix | null, state?: MonitorState, memIn?: GpsMemory) {
   // demo trips run on a fast clock; keep it moving offline too
   const now = v.demo ? v.now + (realNow - savedAt) * (v.speed || 30) : realNow;
   const trip: Trip = { id: v.token, legs: v.legs.map((l) => ({ ...l, stops: l.stops })) };
   const obs: Observation[] = [];
+  const mem: GpsMemory = Object.fromEntries(Object.entries(memIn ?? {}).filter(([id, m]) => !v.demo && realNow - m.at < GPS_MEMORY_MS && v.legs.some((l) => l.id === id)));
   let source: 'gps' | 'estimate' = 'estimate';
   for (const l of v.legs) {
     if (l.delayMin !== undefined && l.dataAt) obs.push({ trainNo: l.trainNo, at: l.dataAt, delayMin: l.delayMin, source: (l.source as any) ?? 'feed' });
+    // what GPS showed on this train earlier stays an observation (a weak fix or a switch of legs never resets it)
+    const g = mem[l.id];
+    if (g && g.at > (l.dataAt ?? 0)) obs.push({ trainNo: l.trainNo, at: g.at, delayMin: g.delayMin, source: 'gps' });
   }
   // the demo runs on its own clock, so a real GPS cannot place it
   const gps: GpsQuality = v.demo ? 'none' : gpsQuality(fix, realNow);
-  let running = legByClock(v, now);
+  let running = legByClock(v, now, mem);
   let place: RoutePlace | null = null;
   let delayMin: number | undefined;
-  if (fix && gps === 'good') {
-    // the leg whose route the fix is on: the one the clock says first, then any near its time (a late train runs past it)
-    const near = v.legs.filter((l) => (l.stops?.length ?? 0) >= 2 && now >= l.schedDep - H && now <= l.schedArr + 12 * H);
-    for (const l of running ? [running, ...near.filter((x) => x !== running)] : near) {
-      const p = placeOnRoute(l.stops!, fix.lat, fix.lon);
-      if (!p?.onRoute) continue;
-      let d = delayAtPlace(l.stops!, p, fix.at);
-      if (d === undefined) continue;
-      // standing at a station before its departure time is waiting there, not running early
-      const atStop = p.lastIdx >= 0 && p.progressKm - cumulativeKm(l.stops!)[p.lastIdx] < 0.3;
-      if (atStop && d < 0) d = 0;
-      running = l; place = p; delayMin = d; source = 'gps';
-      obs.push({ trainNo: l.trainNo, at: fix.at, delayMin: d, source: 'gps', progress: p.progress });
-      break;
-    }
+  const m = fix && gps === 'good' ? matchGps(v, now, fix, mem) : null;
+  if (m && fix) {
+    running = m.leg; place = m.place; delayMin = m.delayMin; source = 'gps';
+    mem[m.leg.id] = { delayMin: m.delayMin, at: fix.at };
+    obs.push({ trainNo: m.leg.trainNo, at: fix.at, delayMin: m.delayMin, source: 'gps', progress: m.place.progress });
   }
   if (!place && running?.stops && running.stops.length >= 2) {
-    const last = running.delayMin ?? 0;
-    obs.push({ trainNo: running.trainNo, at: now, delayMin: last, source: 'estimate' });
-    place = placeAtProgress(running.stops, estimateProgress(running.stops, last, now));
-    delayMin = running.delayMin;
+    // weak, stale or no GPS: the timetable with the last known delay (GPS's own if newer than the server's)
+    const last = lastKnownDelay(running, mem);
+    obs.push({ trainNo: running.trainNo, at: now, delayMin: last.delayMin, source: 'estimate' });
+    place = placeAtProgress(running.stops, estimateProgress(running.stops, last.delayMin, now));
+    delayMin = last.gps || running.delayMin !== undefined ? last.delayMin : undefined;
   }
-  const r = tick(trip, obs, now, state ?? seedMonitorState(v));
+  const before = state ?? seedMonitorState(v);
+  const r = tick(trip, obs, now, before);
+  // a guess never announces good news: with no GPS place, a level only eases once GPS or the server confirms it
+  if (source === 'estimate') r.alerts = r.alerts.filter((a) => {
+    if (a.kind !== 'better') return true;
+    if (a.key) r.state.conn[a.key] = before.conn[a.key] ?? r.state.conn[a.key];
+    return false;
+  });
   // Without live data, never show a better picture than the last one the server confirmed. One saved reading has no
   // trend (the server saw the train still losing time), so where the estimate looks better, the server's connection
   // stays: its level, projected arrival, time to change and decide-by, with the clock and the map marker moving on.
@@ -81,7 +130,7 @@ export function localEvaluate(v: TripView, realNow: number, savedAt: number, fix
   r.result.level = r.result.connections.reduce((l, c) => (c.dependsOnPlanB || rank(c.level) <= rank(l) ? l : c.level), 'green' as Level);
   // a good fix that is on no leg's route (not on the train yet, or the route is not known well): the timetable instead
   const offRoute = !!fix && gps === 'good' && source === 'estimate';
-  return { now, source, gps, offRoute, place, progress: place?.progress, delayMin, runningLegId: running?.id, obs, ...r };
+  return { now, source, gps, offRoute, place, progress: place?.progress, delayMin, runningLegId: running?.id, obs, mem, ...r };
 }
 export type LocalResult = ReturnType<typeof localEvaluate>;
 
@@ -216,23 +265,45 @@ export function simStartFor(v: TripView | null, realNow: number): { stops: NonNu
   return { stops: leg.stops, progress: estimateProgress(leg.stops, leg.delayMin ?? 0, realNow) };
 }
 
-/** How long a shown alert blocks the same one again (offline, back online, offline again). */
+/** How long a shown arrival alert blocks the same one again (offline, back online, offline again). */
 export const SEEN_FOR_MS = 3 * H;
-/** Alerts to show now: never one the server already sent (in the saved view), never one this phone showed in the last 3 h. */
-export function freshLocalAlerts(cands: LocalAlert[], seen: Record<string, number>, server: TripView['alerts'], realNow: number): LocalAlert[] {
+const levelKey = (sig: string) => sig.slice(0, sig.lastIndexOf(':'));
+/**
+ * Alerts to show now. A level change: unless the last level alerted for that change (by this phone since the saved
+ * copy, else the server's latest alert in it) is the same level; a real change back to an earlier level is a new alert.
+ * An arrival alert ("Lucknow in 20 min"): never one the server sent or this phone showed in the last 3 h.
+ */
+export function freshLocalAlerts(cands: LocalAlert[], seen: Record<string, number>, server: TripView['alerts'], realNow: number, savedAt = 0): LocalAlert[] {
   const sent = new Set(server.map(serverSig));
   const out: LocalAlert[] = [];
+  const lastLevel = (key: string): string | undefined => {
+    const mine = out.filter((x) => x.kind === 'level' && levelKey(x.sig) === key).pop();
+    if (mine) return mine.sig;
+    const phone = Object.entries(seen).filter(([k, t]) => !k.startsWith('arrive:') && levelKey(k) === key && t >= savedAt).sort((x, y) => x[1] - y[1]).pop();
+    if (phone) return phone[0];
+    const srv = server.filter((x) => x.kind !== 'arrival' && x.key === key).sort((x, y) => x.time - y.time).pop();
+    return srv && levelKey(serverSig(srv)) === key ? serverSig(srv) : undefined;
+  };
   for (const a of cands) {
-    if (sent.has(a.sig) || realNow - (seen[a.sig] ?? -Infinity) < SEEN_FOR_MS || out.some((x) => x.sig === a.sig)) continue;
+    if (a.kind === 'level') { if (lastLevel(levelKey(a.sig)) === a.sig) continue; }
+    else if (sent.has(a.sig) || realNow - (seen[a.sig] ?? -Infinity) < SEEN_FOR_MS || out.some((x) => x.sig === a.sig)) continue;
     out.push(a);
   }
   return out;
 }
 
 /** What the phone keeps between renders and reloads while offline (per trip and saved copy), and what it has shown. */
-export interface OffState { savedAt: number; mon: MonitorState; arr?: ArrivalState; alerts: LocalAlert[] }
+export interface OffState {
+  savedAt: number; mon: MonitorState; arr?: ArrivalState; alerts: LocalAlert[];
+  /** when the alert state last moved (real time): at most once a minute, like the server's tick */
+  stepAt?: number;
+}
+/** The alert state (hysteresis, arrival thresholds) moves at most this often; the map and panel move on every fix. */
+export const STEP_EVERY_MS = 60_000;
+export const stepDue = (st: Pick<OffState, 'stepAt'>, realNow: number) => st.stepAt === undefined || realNow - st.stepAt >= STEP_EVERY_MS || realNow < st.stepAt;
 export function offStateFor(saved: OffState | null | undefined, v: TripView, savedAt: number): OffState {
   // a newer saved copy means the server has spoken since: start again from its levels
   return saved && saved.savedAt === savedAt && saved.mon ? saved : { savedAt, mon: seedMonitorState(v), alerts: [] };
 }
 export const pruneSeen = (seen: Record<string, number>, realNow: number) => Object.fromEntries(Object.entries(seen).filter(([, t]) => realNow - t < SEEN_FOR_MS));
+export const pruneMemory = (mem: GpsMemory | null | undefined, realNow: number): GpsMemory => Object.fromEntries(Object.entries(mem ?? {}).filter(([, m]) => realNow - m.at < GPS_MEMORY_MS));

@@ -8,8 +8,8 @@ import type { TripView } from './api';
 import { gpsQuality, type GpsFix, type GpsQuality } from './gps';
 import { Dict, Lang, LEVEL_UI, time } from './i18n';
 import {
-  freshLocalAlerts, legByClock, localAlertsFrom, localArrivals, localEvaluate, LocalAlert, offlineMarker, offlineSummary, OfflineSummary, offStateFor,
-  OffState, onlineMarker, pruneSeen, TrainMarker,
+  freshLocalAlerts, GpsMemory, legByClock, localAlertsFrom, localArrivals, localEvaluate, LocalAlert, offlineMarker, offlineSummary, OfflineSummary, offStateFor,
+  OffState, onlineMarker, pruneMemory, pruneSeen, stepDue, TrainMarker,
 } from './offline';
 
 export interface Tracking {
@@ -21,6 +21,7 @@ export interface Tracking {
 
 const STATE = (token: string) => `nama:off:${token}`;
 const SEEN = (token: string) => `nama:offseen:${token}`;
+const GPSMEM = (token: string) => `nama:offgps:${token}`; // kept across reconnects: the server may have no reading of its own
 const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(k) ?? 'null'); } catch { return null; } };
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or private mode */ } };
 
@@ -42,14 +43,21 @@ export function useTracking(p: { view: TripView | null; offline: { savedAt: numb
       return { conns: view.connections, now, arrivals: view.arrivals, runningLegId: legByClock(view, now)?.id, marker: onlineMarker(view, now, realNow), summary: null, gps: gpsQuality(fix, realNow), localAlerts: [] };
     }
     const st: OffState = offStateFor(read<OffState>(STATE(token)), view, offline.savedAt);
-    const r = localEvaluate(view, realNow, offline.savedAt, family ? null : fix, st.mon);
+    const r = localEvaluate(view, realNow, offline.savedAt, family ? null : fix, st.mon, family ? undefined : pruneMemory(read<GpsMemory>(GPSMEM(token)), realNow));
     const ar = localArrivals(view, r, family ? null : fix, st.arr);
-    const seen = pruneSeen(read<Record<string, number>>(SEEN(token)) ?? {}, realNow);
-    const fresh = freshLocalAlerts(localAlertsFrom(r.alerts, ar.alerts, r.now, r.source), seen, view.alerts, realNow);
-    for (const a of fresh) seen[a.sig] = realNow;
-    const next: OffState = { savedAt: offline.savedAt, mon: r.state, arr: ar.state, alerts: [...st.alerts, ...fresh].slice(-10) };
-    write(STATE(token), next); write(SEEN(token), seen);
-    toShow.current.push(...fresh);
+    if (!family) write(GPSMEM(token), r.mem);
+    // the alert state moves at most once a minute (the engine's "better must hold for 2 checks" is sized for the
+    // server's 1-minute tick; a GPS fix comes every second): between steps the map and the panel still move
+    const step = stepDue(st, realNow);
+    let fresh: LocalAlert[] = [], next: OffState = st;
+    if (step) {
+      const seen = pruneSeen(read<Record<string, number>>(SEEN(token)) ?? {}, realNow);
+      fresh = freshLocalAlerts(localAlertsFrom(r.alerts, ar.alerts, r.now, r.source), seen, view.alerts, realNow, offline.savedAt);
+      for (const a of fresh) seen[a.sig] = realNow;
+      next = { savedAt: offline.savedAt, mon: r.state, arr: ar.state, alerts: [...st.alerts, ...fresh].slice(-10), stepAt: realNow };
+      write(STATE(token), next); write(SEEN(token), seen);
+      toShow.current.push(...fresh);
+    }
     return { conns: r.result.connections, now: r.now, arrivals: ar.arrivals, runningLegId: r.runningLegId, marker: offlineMarker(r), summary: offlineSummary(view, r, family ? null : fix, ar.arrivals), gps: r.gps, localAlerts: next.alerts };
   }, [view, offline?.savedAt, fix, clock, fetchedAt, family, token]);
 

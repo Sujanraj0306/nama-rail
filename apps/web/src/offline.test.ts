@@ -229,3 +229,114 @@ describe('ETA from GPS', () => {
     expect(e).toBeLessThan(now + 20 * M);
   });
 });
+
+import { matchGps, stepDue } from './offline';
+import { distKm, evaluateTrip } from '@nama/engine';
+
+describe('review fixes: GPS on long stretches, weak GPS keeps the GPS delay, legs, early trains, alerts', () => {
+  const LKO = { lat: 26.8307, lon: 80.9253 }, CNB = { lat: 26.4542, lon: 80.351 };
+  /** a point on the line from Kanpur, `km` before Lucknow */
+  const beforeLko = (km: number, at: number) => { const f = km / distKm(CNB.lat, CNB.lon, LKO.lat, LKO.lon); return { lat: LKO.lat + (CNB.lat - LKO.lat) * f, lon: LKO.lon + (CNB.lon - LKO.lon) * f, at, accuracyM: 30 }; };
+  const l2stops = [
+    { code: 'LKO', name: 'LUCKNOW', lat: 26.832, lon: 80.923, dep: T0 + 600 * M },
+    { code: 'GKP', name: 'GORAKHPUR', lat: 26.7606, lon: 83.3732, arr: T0 + 900 * M, dep: T0 + 905 * M },
+    { code: 'DBG', name: 'DARBHANGA JN', lat: 26.1542, lon: 85.8918, arr: T0 + 1060 * M },
+  ];
+  /** two trains, the server's last reading: train 1 on time, the change green */
+  const twoLegs = (): TripView => {
+    const v = cached();
+    const legs = v.legs.map((l, i) => (i ? { ...l, stops: l2stops } : l));
+    const c = evaluateTrip({ id: 'tok', legs }, [{ trainNo: '12554', at: T0 + 300 * M, delayMin: 0, source: 'feed' }], T0 + 300 * M).connections[0];
+    return { ...v, legs, connections: [{ ...c, alertLevel: c.level }], level: c.level };
+  };
+
+  it('Rajdhani NDLS-CNB: a fix at Tundla (63 km off the line) moves the marker when its delay fits; not when it is hours off', () => {
+    const raj = [
+      { code: 'NDLS', name: 'NEW DELHI', lat: 28.6423, lon: 77.22, dep: T0 },
+      { code: 'CNB', name: 'KANPUR CENTRAL', lat: 26.4542, lon: 80.351, arr: T0 + 300 * M },
+    ];
+    const v: TripView = { ...cached(), legs: [{ ...cached().legs[0], to: 'CNB', toName: 'KANPUR CENTRAL', schedArr: T0 + 300 * M, stops: raj, delayMin: 10, dataAt: T0 }] };
+    const now = T0 + 140 * M; // Tundla is about a third of the way (the straight-line place is near minute 125)
+    const r = localEvaluate(v, now, T0, { lat: 27.2077, lon: 78.2333, at: now, accuracyM: 20 });
+    expect(r.source).toBe('gps');
+    expect(offlineMarker(r)!.kind).toBe('gps');
+    expect(Math.abs(r.delayMin! - 10)).toBeLessThan(60);
+    // the same place 5 h later does not fit a train last seen 10 min late: the timetable instead
+    const late = T0 + 440 * M;
+    expect(localEvaluate(v, late, T0, { lat: 27.2077, lon: 78.2333, at: late, accuracyM: 20 }).source).toBe('estimate');
+  });
+
+  it('GPS 90 min late, then weak GPS: the delay stays 90, no false "On track", no early "station coming"', () => {
+    const v = twoLegs();
+    expect(v.connections[0].level).toBe('green');
+    const now = T0 + 430 * M;
+    const a = localEvaluate(v, now, T0 + 300 * M, { ...fixAt(340, now), accuracyM: 30 }, undefined, {});
+    expect(a.source).toBe('gps');
+    expect(a.delayMin).toBe(90);
+    expect(a.alerts.map((x) => x.kind)).toEqual(['worse']);
+    const ar1 = localArrivals(v, a, fixAt(340, now));
+    const later = now + 10_000;
+    const weakFix = { ...fixAt(342, later), accuracyM: 900 };
+    const b = localEvaluate(v, later, T0 + 300 * M, weakFix, a.state, a.mem);
+    expect(b.source).toBe('estimate');
+    expect(b.delayMin).toBe(90);
+    expect(b.alerts).toEqual([]);
+    expect(localArrivals(v, b, weakFix, ar1.state).alerts).toEqual([]);
+    // the marker stays near the GPS place, not 90 min of travel ahead
+    expect(Math.abs(b.place!.progress - a.place!.progress)).toBeLessThan(0.02);
+    // and many checks later, still no good news from a guess
+    let st = b.state;
+    for (let i = 1; i <= 3; i++) { const x = localEvaluate(v, later + i * 60_000, T0 + 300 * M, weakFix, st, b.mem); expect(x.alerts).toEqual([]); st = x.state; }
+  });
+
+  it('a fix 20 km before Lucknow on train 1 (3.5 h late) is not train 2 leaving Lucknow', () => {
+    const v = twoLegs();
+    const t1 = T0 + 605 * M, t2 = T0 + 620 * M;
+    const a = localEvaluate(v, t1, T0 + 300 * M, beforeLko(30, t1), undefined, {});
+    expect(a.runningLegId).toBe('L1');
+    expect(a.delayMin!).toBeGreaterThan(180);
+    const b = localEvaluate(v, t2, T0 + 300 * M, beforeLko(20, t2), a.state, a.mem);
+    expect(b.runningLegId).toBe('L1');
+    expect(b.delayMin!).toBeGreaterThan(180);
+    expect(b.alerts.filter((x) => x.to === 'green')).toEqual([]);
+    expect(b.result.connections[0].level).toBe('red');
+    // later, waiting at Lucknow for train 2 (train 1 arrived): train 2's leg
+    const t3 = T0 + 700 * M; // train 2 leaves at 600 + its own delay; nothing known: at the station before its departure is 0
+    const atLko = { lat: 26.832, lon: 80.925, at: t3, accuracyM: 30 };
+    const m = matchGps({ ...v, legs: v.legs.map((l, i) => (i ? { ...l, schedDep: T0 + 720 * M, stops: l2stops.map((s, j) => (j ? s : { ...s, dep: T0 + 720 * M })) } : l)) }, t3, atLko, b.mem)!;
+    expect(m.leg.id).toBe('L2');
+    expect(m.delayMin).toBe(0);
+  });
+
+  it('on the platform 0.8 km from New Delhi 30 min before departure: not 31 min early; mid-route never more than 5 min early', () => {
+    const now = T0 - 30 * M;
+    const f = 0.8 / distKm(stops[0].lat, stops[0].lon, stops[1].lat, stops[1].lon);
+    const fix = { lat: stops[0].lat + (stops[1].lat - stops[0].lat) * f, lon: stops[0].lon + (stops[1].lon - stops[0].lon) * f, at: now, accuracyM: 30 };
+    const r = localEvaluate(cached(), now, T0 - 40 * M, fix);
+    expect(r.source).toBe('gps');
+    expect(r.delayMin).toBe(0);
+    const mid = T0 + 370 * M;
+    expect(localEvaluate(cached(), mid, T0 + 300 * M, fixAt(400, mid)).delayMin).toBe(-5);
+  });
+
+  it('a real change back to an earlier level alerts offline (orange, amber, then orange again)', () => {
+    const now = T0 + 400 * M;
+    const server = [
+      { to: 'orange' as const, at: 'LKO', reason: 'x', time: now - 100 * M, kind: 'worse', key: 'L1>L2' },
+      { to: 'amber' as const, at: 'LKO', reason: 'y', time: now - 10 * M, kind: 'better', key: 'L1>L2' },
+    ];
+    const lvl = (to: 'orange' | 'amber') => localAlertsFrom([{ key: 'L1>L2', at: 'LKO', from: 'amber', to, kind: 'worse', reason: 'z', time: now }], [], now, 'gps');
+    expect(freshLocalAlerts(lvl('orange'), {}, server, now, now - 5 * M).map((a) => a.sig)).toEqual(['L1>L2:orange']);
+    expect(freshLocalAlerts(lvl('amber'), {}, server, now, now - 5 * M)).toEqual([]); // the server's latest
+    // this phone: orange, then amber, then orange again: each one shows
+    const seen = { 'L1>L2:orange': now - 20 * M, 'L1>L2:amber': now - 5 * M };
+    expect(freshLocalAlerts(lvl('orange'), seen, server, now, now - 30 * M).length).toBe(1);
+    expect(freshLocalAlerts(lvl('amber'), seen, server, now, now - 30 * M)).toEqual([]);
+  });
+
+  it('the alert state moves at most once a minute', () => {
+    expect(stepDue({}, 1000)).toBe(true);
+    expect(stepDue({ stepAt: 1000 }, 30_000)).toBe(false);
+    expect(stepDue({ stepAt: 1000 }, 61_000)).toBe(true);
+  });
+});
