@@ -38,7 +38,7 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - `fareLookup(no, from, to, 'DD-MM-YYYY', cls, 'GN')` → data.totalFare (number). `getAvailability(no, from, to, date, cls, 'GN')`
     → data.availability[]{date, status, availabilityText, canBook}. Both fail for days the train does not run from that station:
     only call them for a date matching running_days. Many trains have no fare data: fail soft (no fare shown, not an error).
-- **Budget**: plan limit `RAILKIT_MONTHLY_LIMIT` (default 10000). Count every SDK call per day and per month in DynamoDB
+- **Budget**: plan limit `RAILKIT_MONTHLY_LIMIT` (default 20000, the Scale plan; 600 calls per 10 min). Count every SDK call per day and per month in DynamoDB
   (`pk: 'RAILKIT', sk: 'D#YYYY-MM-DD'` and `'M#YYYY-MM'`, atomic ADD). At 90% of the monthly limit stop calling and fall back
   to cache/timetable with an honest note. Log one line per call: `railkit <fn> <ms> ok|fail month=<n>` (no keys, no PNRs).
   An answer saying the quota is used up (or the key is not subscribed) pauses every call for an hour, a plain 429 for a
@@ -136,6 +136,16 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 - `GET /trips/:token` view adds: `tracking: { from: epoch, started: boolean }`, `dataNote?: string`,
   `legs[].scheduleSource: 'live'|'railkit'|'timetable2016'|'demo'`, `legs[].checkedAt?`,
   `arrivals: [{ code, name, etaAt, minutesAway, final: boolean }]` (stations where the user gets down).
+- `GET /trips/:token` (19 Dec, Group 0) also carries `position?: { trainNo, legId, lat, lon, stnCode, stnName?, nextCode?, nextName?,
+  nextLat?, nextLon?, at, sweepAt, source: 'live-map' }`: the running train's station and the next one from RailKit's Live
+  Train Map, only when its snapshot is under 15 min old (real trips; the tick calls the map at most every 5 min, one call
+  for every tracked run, and keeps `LIVEPOS#<trainNo>#<runDate>` for an hour). `legs[].history?: { runs, avgDelayMin,
+  avgArrDelayMin?, from, to, stations? }`: the train's average delays over its last 3 months (RailKit `getTrainDelays`,
+  fetched by the tick once per leg, cached a day per train, retried every 12 h when unknown; `stations` = average arrival
+  delay at this leg's stops). Live status (`trackTrainV2`) stops say `arrived` for reached stops and may carry `platform`.
+  `legs[].lastStn?: { code, name, at }` (last halt the live feed says the train reached) and `legs[].platformFrom?` /
+  `platformTo?: { no, live }`: the live feed's platform at the passenger's stations, else the timetable's (`live: false`,
+  RailKit train info); absent when neither gives one (never guessed).
 - `POST /trips/:token/track` → start tracking now (otherwise tracking starts 2 h before the first departure).
 - `POST /trips/:token/split { legId }` and `POST /trips/merge { tokens: [a, b] }` → fix grouping by hand.
 - Recovery response adds `checkedAt` and `note?`; real trips never contain `trainNo: 'SAMPLE'`. `stay.hotelsPending` exists already.

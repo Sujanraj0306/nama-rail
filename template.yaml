@@ -31,7 +31,7 @@ Parameters:
   SearchApiKey: { Type: String, NoEcho: true, Default: '' }
   SearchProvider: { Type: String, Default: tavily, AllowedValues: [tavily, serper] }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
-  RailkitMonthlyLimit: { Type: Number, Default: 10000, MinValue: 1 }
+  RailkitMonthlyLimit: { Type: Number, Default: 20000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
   UseCdn: { Type: String, Default: 'true', AllowedValues: ['true', 'false'] }
   # Optional address for alarm emails (SNS; AWS sends a confirmation email that must be clicked first).

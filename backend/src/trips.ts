@@ -3,7 +3,7 @@ import { Alert, aggregate, ArrivalState, changeRelation, cityOf, currentCode, du
 import { ACTIVE, del, get, put, putIf, query, ttl } from './db';
 import { DEMO_SPEED, demoClock, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
-import { istToEpoch, istYmd, legFromPnr, liveFeed, PnrInfo, pnrStatus, schedule, ScheduleSource, station, TripLeg, within } from './rail';
+import { istToEpoch, istYmd, legFromPnr, liveFeed, LivePos, liveMapPositions, PnrInfo, pnrStatus, schedule, ScheduleSource, station, trainHistory, TripLeg, within } from './rail';
 import { pnrsFromImage, pnrsFromText } from './llm';
 import { queueHotels } from './recovery';
 import { addDays, istDate, validYmd } from './search';
@@ -92,7 +92,7 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   const fresh = await load(t.token);
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
   Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
-  fresh.legs.forEach((l, i) => { l.checkedAt = t.legs[i].checkedAt; l.arrivedAt = t.legs[i].arrivedAt; });
+  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt }); });
   return writeTrip(fresh);
 }
 
@@ -572,6 +572,49 @@ export async function refreshRoads(t: TripMeta, now = Date.now()): Promise<boole
   return true;
 }
 
+/** A train's 3-month delay record (RailKit getTrainDelays), once per leg, retried every 12 h when unknown. True when asked. */
+export async function fillHistory(t: TripMeta, now = Date.now()): Promise<boolean> {
+  if (t.demo) return false;
+  const due = t.legs.filter((l) => !l.history && (!l.historyAt || now - l.historyAt > 12 * H) && l.schedArr > now && l.schedDep < now + 7 * DAY);
+  await Promise.all(due.map(async (l) => {
+    l.historyAt = now;
+    const h = await trainHistory(l.trainNo, (l.stops ?? []).map((s) => s.code));
+    if (h) l.history = h;
+  }));
+  return due.length > 0;
+}
+
+/** Runs being tracked right now ("<trainNo>#<runDate>"), for the Live Train Map. */
+export function runningRuns(t: TripMeta, now = Date.now()): string[] {
+  if (t.demo || !trackingStarted(t, now)) return [];
+  return t.legs.filter((l) => !l.arrivedAt && now >= l.schedDep - 30 * M && now <= l.schedArr + 6 * H).map((l) => `${l.trainNo}#${l.runDate ?? istYmd(l.schedDep)}`);
+}
+const MAP_EVERY = 5 * M, POS_FRESH = 15 * M;
+/**
+ * One Live Train Map call for every run being tracked, at most every 5 minutes (RAILKIT / MAPAT), from the tick only.
+ * The runs found are kept as LIVEPOS#<trainNo>#<runDate> for an hour. Returns how many were found (null: not called).
+ */
+export async function refreshPositions(want: Set<string>, now = Date.now()): Promise<number | null> {
+  if (!want.size) return null;
+  const last = await get<{ at: number }>('RAILKIT', 'MAPAT');
+  if (last && now - last.at < MAP_EVERY) return null;
+  await put({ pk: 'RAILKIT', sk: 'MAPAT', at: now, ttl: Math.floor(now / 1000) + 3600 });
+  const list = await liveMapPositions(want);
+  for (const p of list ?? []) await put({ pk: `LIVEPOS#${p.trainNo}#${p.runDate}`, sk: 'V', ...p, ttl: Math.floor(now / 1000) + 3600 });
+  return list ? list.length : null;
+}
+export interface Position { trainNo: string; legId: string; lat: number; lon: number; stnCode: string; stnName?: string; nextCode?: string; nextName?: string; nextLat?: number; nextLon?: number; at: number; sweepAt: number; source: 'live-map' }
+/** The running train's position from the Live Train Map when the snapshot is under 15 minutes old (real trips only). */
+export async function tripPosition(t: TripMeta, now = Date.now()): Promise<Position | undefined> {
+  if (t.demo) return undefined;
+  const l = t.legs.find((x) => !x.arrivedAt && now >= x.schedDep - 30 * M && now <= x.schedArr + 6 * H);
+  if (!l) return undefined;
+  const p = await get<LivePos>(`LIVEPOS#${l.trainNo}#${l.runDate ?? istYmd(l.schedDep)}`, 'V').catch(() => undefined);
+  if (!p || now - p.sweepAt > POS_FRESH) return undefined;
+  return { trainNo: l.trainNo, legId: l.id, lat: p.lat, lon: p.lon, stnCode: p.stnCode, stnName: station(p.stnCode)?.name, at: p.at, sweepAt: p.sweepAt, source: 'live-map',
+    ...(p.nextCode ? { nextCode: p.nextCode, nextName: station(p.nextCode)?.name, nextLat: p.nextLat, nextLon: p.nextLon } : {}) };
+}
+
 export async function evaluate(t: TripMeta, realNow = Date.now()) {
   const now = tripNow(t, realNow);
   const obs = await observations(t, now);
@@ -615,6 +658,14 @@ function dataNoteCodes(t: TripMeta): ('liveDown' | 'timetable2016')[] | undefine
   return codes.length ? codes : undefined;
 }
 
+/** Platform at a station: the live feed's, else the timetable's (`live: false`); undefined when neither gives one. */
+function platformAt(o: Observation | undefined, l: TripLeg, code: string): { no: string; live: boolean } | undefined {
+  const live = o?.platforms?.[code];
+  if (live) return { no: live, live: true };
+  const sched = l.stops?.find((s) => s.code === code)?.platform;
+  return sched ? { no: sched, live: false } : undefined;
+}
+
 /** Public view: never includes PNRs or phone numbers. */
 export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
   const latestBy = (trainNo: string) => ev.obs.filter((o) => o.trainNo === trainNo).sort((a, b) => b.at - a.at)[0];
@@ -625,7 +676,11 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
     dataNote: dataNote(t), dataNotes: dataNoteCodes(t),
     token: t.token, code: t.code, family: t.family, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
     legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined, trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
-      scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt }; }),
+      scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt,
+      history: t.demo ? undefined : l.history,
+      // last halt reached and platforms: only what the live feed or the timetable says, never a guess
+      lastStn: o?.lastStn ? { code: o.lastStn, name: station(o.lastStn)?.name ?? l.stops?.find((s) => s.code === o.lastStn)?.name ?? o.lastStn, at: o.at } : undefined,
+      platformFrom: platformAt(o, l, l.from), platformTo: platformAt(o, l, l.to) }; }),
     connections: ev.result.connections,
     alerts: t.alerts.slice(-10),
     /** stations still ahead where the passenger gets down (none after a missed change) */

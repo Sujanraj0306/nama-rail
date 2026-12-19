@@ -9,14 +9,21 @@ export interface LegView {
   delayMin?: number; source?: string; dataAt?: number; cancelled?: boolean;
   /** where the stop times came from, and when live data last answered for this train */
   scheduleSource?: ScheduleSource; checkedAt?: number;
+  /** the train's average delays over its last 3 months of runs (RailKit); stations: average arrival delay at this leg's stops */
+  history?: { runs: number; avgDelayMin: number; avgArrDelayMin?: number; from: string; to: string; stations?: Record<string, number> };
+  /** last halt the train reached (live feed), and platforms at the passenger's stations: live, else the timetable's (live: false); never guessed */
+  lastStn?: { code: string; name: string; at: number }; platformFrom?: { no: string; live: boolean }; platformTo?: { no: string; live: boolean };
 }
+/** The running train's position from RailKit's Live Train Map (snapshot under 15 min old): a live reading, not an estimate. */
+export interface PositionView { trainNo: string; legId: string; lat: number; lon: number; stnCode: string; stnName?: string; nextCode?: string; nextName?: string; nextLat?: number; nextLon?: number; at: number; sweepAt: number; source: 'live-map' }
 export interface TripView { token: string; code: string; /** read-only token for the family link /f/<family> */ family?: string; demo: boolean; speed: number; now: number; lang: 'en' | 'hi'; level: Level; legs: LegView[]; connections: ConnectionResult[]; alerts: { to: Level; at: string; reason: string; time: number; kind: string; key?: string; arrival?: { code: string; name: string; minutes: number; threshold: number; etaAt: number; final: boolean } }[];
   /** stations ahead where the passenger gets down ("your station is coming") */
   arrivals?: ArrivalView[];
   /** live checks start at `from` (2 h before the first train unless the user starts them) */
   tracking?: { from: number; started: boolean };
   /** honest note when live data failed or the 2016 timetable was used; dataNotes: the same as codes (for Hindi) */
-  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016')[] }
+  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016')[];
+  position?: PositionView }
 
 /** GET /search (contract shapes) */
 export interface Option {

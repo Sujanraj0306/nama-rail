@@ -322,6 +322,11 @@ ol.card{padding-left:36px;gap:8px}
   .stay-links{grid-template-columns:1.4fr 1fr 1fr}.stay-links .gmaps{grid-column:auto}
   .stay-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
 }
+.banner.live-down{background:#FFF1E6;border-color:#F5C9A3;color:#6B3200}
+.banner.live-down b{display:block;font-size:15px}
+.banner.live-down p{margin:4px 0 6px}
+.banner.confirm-old{margin-top:10px}
+.banner.confirm-old p{margin:0 0 8px}
 /* A change between two different stations by road (TransferCard, between the trains on the trip screen) */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .transfer-card{margin-top:12px;border:1px solid var(--blue-100);background:linear-gradient(180deg,var(--blue-50),#fff 75%);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}

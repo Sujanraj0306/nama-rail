@@ -5,7 +5,7 @@ const sdk = vi.hoisted(() => ({ configure: vi.fn(), checkPNRStatus: vi.fn(), get
 vi.mock('railkit', () => sdk);
 vi.mock('./db', () => import('./testing/memdb'));
 import { store } from './testing/memdb';
-import { availability, fare, legFromPnr, within, liveFeed, parseBetween, parsePnr, parseSchedule, parseTrack, pnrDate, pnrStatus, schedule, seats, trainsBetween } from './rail';
+import { availability, fare, legFromPnr, within, liveFeed, platformOf, parseBetween, parsePnr, parseSchedule, parseTrack, pnrDate, pnrStatus, schedule, seats, trainsBetween } from './rail';
 
 // Real RailKit responses (fixtures/railkit/*.json) unless the file name says synthetic.
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/railkit/${name}`, import.meta.url), 'utf8'));
@@ -97,6 +97,34 @@ describe('live status (trackTrainV2)', () => {
     const before = parseTrack('12554', '2026-12-17', { route: route.slice(0, 2).concat({ ...route[2], status: 'upcoming' }) }, 5, { from: 'GZB', to: 'ALJN' })!;
     expect(before).toMatchObject({ delayMin: 40, departedAt: IST('2026-12-17T22:05:00') });
     expect(before.arrivedAt).toBeUndefined();
+  });
+  it('real Scale-plan answer (Dec 2026): reached stops say "arrived", platforms kept, delay from the feed when no actual times', () => {
+    const d = fx('live-12637.scale.json').data;
+    expect(new Set(d.route.map((r: any) => r.status))).toEqual(new Set(['arrived']));
+    // mid-run copy of the real answer: reached up to Tiruchchirappalli (real actual departure 02:53 for 02:50)
+    const tpj = d.route.findIndex((r: any) => r.stnCode === 'TPJ');
+    const mid = { ...d, isLive: true, lastUpdatedAt: 'Dec 19, 2026, 02:10', currentLocation: { ...d.currentLocation, stnCode: 'TPJ', delayMinutes: 14 },
+      route: d.route.map((r: any, i: number) => (i > tpj ? { ...r, status: 'upcoming' } : r)) };
+    const o = parseTrack('12637', '2026-12-18', mid, IST('2026-12-19T02:15:00'), { from: 'MS', to: 'MDU' })!;
+    expect(o.delayMin).toBe(3);
+    expect(o.arrivedAt).toBeUndefined();
+    // no actual times at any reached stop: the feed's own figure
+    const bare = { ...mid, route: mid.route.map((r: any) => ({ ...r, arrival: { scheduled: r.arrival.scheduled }, departure: { scheduled: r.departure.scheduled } })) };
+    expect(parseTrack('12637', '2026-12-18', bare, IST('2026-12-19T02:15:00'))!.delayMin).toBe(14);
+    // with actual times at the last reached stop the delay comes from them
+    const withActual = { ...mid, route: mid.route.map((r: any) => (r.stnCode === 'TPJ' ? { ...r, departure: { scheduled: '02:00 19-Dec', actual: '02:21 19-Dec' } } : r)) };
+    expect(parseTrack('12637', '2026-12-18', withActual, IST('2026-12-19T02:15:00'))!.delayMin).toBe(21);
+    // finished run (isLive false): no reading
+    expect(parseTrack('12637', '2026-12-18', d, IST('2026-12-19T08:23:00'))).toBeNull();
+    // last halt reached and the passenger's platforms, as the feed gives them (Egmore 4; Madurai has none in this answer)
+    expect(o.lastStn).toBe('TPJ');
+    const pf = parseTrack('12637', '2026-12-18', mid, IST('2026-12-19T02:15:00'), { from: 'MS', to: 'TBM' })!;
+    expect(pf.platforms).toEqual({ MS: '4', TBM: '7' });
+  });
+  it('platforms: the timetable\'s per stop; 0, blanks and dashes are not platforms', () => {
+    const s = parseSchedule(fx('info-12637.scale.json').data, '2026-12-18')!;
+    expect(s.stops.find((x) => x.code === 'MS')?.platform).toBe('4');
+    expect(platformOf(0)).toBeUndefined(); expect(platformOf('--')).toBeUndefined(); expect(platformOf(' ')).toBeUndefined(); expect(platformOf('1A')).toBe('1A');
   });
   it('not started is null; cancelled is flagged; feed delay used when no stop has times; New Year rollover', () => {
     expect(parseTrack('1', '2026-12-17', { route: [route[3]] }, 1)).toBeNull();

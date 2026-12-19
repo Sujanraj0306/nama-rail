@@ -88,7 +88,10 @@ with sync_playwright() as pw:
         p.get_by_role('radio', name=re.compile('3A')).click()
         p.get_by_role('button', name='Search trains', exact=True).click()
         p.locator('.results').wait_for(timeout=30000)
-        p.get_by_text(re.compile('2016 timetable')).first.wait_for()  # local mode: honest note, no live data
+        # local mode (no RailKit): "Live train search is unavailable" first, the 2016 trains folded away until asked for
+        p.get_by_text('Live train search is unavailable right now').wait_for()
+        if p.locator('.results .opt').count(): raise Exception('2016 results shown before the user asked for them')
+        p.get_by_role('button', name=re.compile('from the 2016 timetable')).click()
         if not p.locator('.results .opt').count(): raise Exception('no results')
         p.locator('.results h3', has_text='With one change').wait_for()
         # 3+ direct trains: the server skips one-change routes (saves lookups) and the app offers them on demand (changes=1)
@@ -101,6 +104,7 @@ with sync_playwright() as pw:
     def track_route():
         card = p.locator('.route').first if p.locator('.route').count() else p.locator('.opt').first
         card.get_by_role('button', name='Track this trip').click()
+        card.get_by_role('button', name='Track with 2016 times').click()  # 2016 times need a confirm
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
         p.locator('.departs').filter(has_text=re.compile('Departs in|Starts in')).wait_for()
         p.get_by_text(re.compile(r'Old timetable \(2016\)')).first.wait_for()
@@ -179,9 +183,11 @@ with sync_playwright() as pw:
         q.fill('input[name=from]', 'NDLS'); q.get_by_role('option', name=re.compile('NDLS')).first.click()
         q.fill('input[name=to]', 'LKO'); q.get_by_role('option', name=re.compile('LKO')).first.click()
         q.fill('input[name=date]', TOMORROW); q.get_by_role('button', name='Search trains', exact=True).click()
+        q.get_by_role('button', name=re.compile('from the 2016 timetable')).click(timeout=30000)
         q.locator('.results .opt').first.wait_for(timeout=30000); q.wait_for_timeout(600)
         q.screenshot(path=f'{OUT}/21-laptop-search.png', full_page=True)
-        q.locator('.opt').first.get_by_role('button', name='Track this trip').click(); q.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
+        q.locator('.opt').first.get_by_role('button', name='Track this trip').click()
+        q.locator('.opt').first.get_by_role('button', name='Track with 2016 times').click(); q.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
         q.locator('.departs').first.wait_for()
         try: q.locator('.mk-stop').first.wait_for(timeout=15000)  # map tiles come from the internet; the page works without them
         except Exception: print('  (map markers not drawn yet)')

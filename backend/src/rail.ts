@@ -86,7 +86,7 @@ export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
  * A trip leg as stored: the engine's Leg plus the ticket class, the run's start date (for live status), where its times
  * came from, the last live reading time, and the train's actual arrival at `to` once known.
  */
-export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: ScheduleSource; checkedAt?: number; arrivedAt?: number };
+export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: ScheduleSource; checkedAt?: number; arrivedAt?: number; history?: TrainHistory; historyAt?: number };
 export interface PnrInfo { pnr: string; trainNo: string; trainName?: string; from: string; to: string; date: string; schedDep?: number; schedArr?: number; cls?: string; status?: string; chartPrepared?: boolean }
 export interface TrainOption {
   trainNo: string; trainName: string; from: string; to: string; fromName?: string; toName?: string;
@@ -161,9 +161,11 @@ export async function pnrStatus(pnr: string, opts: { timeoutMs?: number } = {}):
 
 // ---------- Timetable ----------
 
+/** A platform as the source gives it ("4", "1A"); 0, blanks and dashes are "not given". */
+export const platformOf = (p: unknown): string | undefined => { const s = String(p ?? '').trim(); return s && !/^(0|-+|na|null)$/i.test(s) ? s : undefined; };
 const trimTrainInfo = (d: any) => ({
   trainInfo: d?.trainInfo,
-  route: (Array.isArray(d?.route) ? d.route : []).map((r: any) => ({ stnCode: r?.stnCode, stnName: r?.stnName, arrival: r?.arrival, departure: r?.departure, day: r?.day, distance: r?.distance, coordinates: r?.coordinates })),
+  route: (Array.isArray(d?.route) ? d.route : []).map((r: any) => ({ stnCode: r?.stnCode, stnName: r?.stnName, arrival: r?.arrival, departure: r?.departure, day: r?.day, distance: r?.distance, coordinates: r?.coordinates, ...(platformOf(r?.platform) ? { platform: platformOf(r.platform) } : {}) })),
 });
 
 /**
@@ -190,7 +192,8 @@ export function parseSchedule(d: any, dateYmd: string, at?: string): Schedule | 
     const lat = s?.lat ?? num(r?.coordinates?.latitude), lon = s?.lon ?? num(r?.coordinates?.longitude);
     if (!code || lat === undefined || lon === undefined) continue;
     if (!s) rememberStation({ code, name: String(r?.stnName ?? code), lat, lon });
-    stops.push({ code, name: s?.name ?? String(r?.stnName ?? code), lat, lon, arr: arr === undefined ? undefined : start + arr * M, dep: dep === undefined ? undefined : start + dep * M });
+    const pf = platformOf(r?.platform);
+    stops.push({ code, name: s?.name ?? String(r?.stnName ?? code), lat, lon, arr: arr === undefined ? undefined : start + arr * M, dep: dep === undefined ? undefined : start + dep * M, ...(pf ? { platform: pf } : {}) });
   }
   const trainName = String(d?.trainInfo?.train_name ?? '').trim() || undefined;
   const days = String(d?.trainInfo?.running_days ?? '').trim();
@@ -218,8 +221,14 @@ const trimTrack = (d: any) => ({
   status: d?.status, statusText: d?.statusText, isLive: d?.isLive, delayMinutes: d?.delayMinutes, lastUpdatedAt: d?.lastUpdatedAt,
   currentLocation: d?.currentLocation ? { stnCode: d.currentLocation.stnCode, status: d.currentLocation.status, delayMinutes: d.currentLocation.delayMinutes } : undefined,
   // intermediate (non-halt) points carry scheduled times only, so they add nothing
-  route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false).map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure })),
+  route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false)
+    .map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure, ...(platformOf(r?.platform) ? { platform: platformOf(r.platform) } : {}) })),
 });
+
+// RailKit marks stops the train has reached as 'arrived' (live answers, Dec 2026) and older answers as 'passed';
+// 'at-station' is where it stands now. Anything else known ('departed', ...) except 'upcoming' counts as reached.
+const reachedStop = (s: any) => typeof s?.status === 'string' && s.status !== '' && s.status !== 'upcoming';
+const atStop = (s: any) => s?.status === 'at-station';
 
 /** "Dec 17, 2026, 20:40" (IST) -> epoch ms */
 function updatedAt(s: unknown): number | undefined {
@@ -248,12 +257,12 @@ export function parseTrack(trainNo: string, startYmd: string, d: any, at: number
   if (/cancel/i.test(`${d?.status ?? ''} ${d?.statusText ?? ''}`)) return { trainNo, at, delayMin: 0, source: 'feed', cancelled: true };
   if (staleTrack(d, at)) return null;
   const route: any[] = Array.isArray(d?.route) ? d.route : [];
-  const reached = route.filter((s) => s?.status === 'passed' || s?.status === 'at-station');
+  const reached = route.filter(reachedStop);
   if (!reached.length) return null;
   let delay: number | undefined;
   for (let i = reached.length - 1; i >= 0 && delay === undefined; i--) {
     const s = reached[i];
-    for (const ev of s.status === 'passed' ? [s.departure, s.arrival] : [s.arrival, s.departure]) {
+    for (const ev of atStop(s) ? [s.arrival, s.departure] : [s.departure, s.arrival]) {
       const a = trackTime(ev?.actual, startYmd), sc = trackTime(ev?.scheduled, startYmd);
       if (a !== undefined && sc !== undefined) { delay = Math.round((a - sc) / M); break; }
     }
@@ -261,11 +270,17 @@ export function parseTrack(trainNo: string, startYmd: string, d: any, at: number
   delay ??= num(d?.currentLocation?.delayMinutes) ?? num(d?.delayMinutes);
   if (delay === undefined) return null;
   const o: Observation = { trainNo, at, delayMin: delay, source: 'feed' };
+  if (reached.length && reached[reached.length - 1]?.stnCode) o.lastStn = String(reached[reached.length - 1].stnCode);
   if (leg) {
-    const left = route.find((s) => s?.stnCode === leg.from && s.status === 'passed');
+    const platforms: Record<string, string> = {};
+    for (const code of [leg.from, leg.to]) { const pf = platformOf(route.find((s) => s?.stnCode === code)?.platform); if (pf) platforms[code] = pf; }
+    if (Object.keys(platforms).length) o.platforms = platforms;
+    // left the boarding station: a later stop is reached (its own 'arrived' can mean standing there)
+    const i = route.findIndex((s) => s?.stnCode === leg.from);
+    const left = i >= 0 && (/^(passed|departed)$/.test(route[i]?.status) || route.slice(i + 1).some(reachedStop)) ? route[i] : undefined;
     const dep = trackTime(left?.departure?.actual, startYmd);
     if (dep !== undefined) o.departedAt = dep;
-    const there = route.find((s) => s?.stnCode === leg.to && (s.status === 'passed' || s.status === 'at-station'));
+    const there = route.find((s) => s?.stnCode === leg.to && reachedStop(s));
     const arr = trackTime(there?.arrival?.actual, startYmd);
     if (arr !== undefined) o.arrivedAt = arr;
   }
@@ -286,6 +301,56 @@ export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: 
 
 export async function liveStatus(trainNo: string, startDateYmd: string, leg?: { from: string; to: string }): Promise<Observation | null> {
   return (await liveFeed(trainNo, startDateYmd, leg)).obs;
+}
+
+// ---------- Live Train Map: every running train's position in one call ----------
+
+/** Where a run is now (Live Train Map). runDate = the run's start date (YYYY-MM-DD), as on a leg. */
+export interface LivePos { trainNo: string; runDate: string; stnCode: string; lat: number; lon: number; nextCode?: string; nextLat?: number; nextLon?: number; at: number; sweepAt: number }
+const dmyToYmd = (s: unknown) => { const m = String(s ?? '').match(/^(\d{2})-(\d{2})-(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : undefined; };
+/** The runs asked for (`want`: "<trainNo>#<runDate>") from a Live Train Map answer; stale snapshots give nothing. */
+export function parseLiveMap(d: any, want: Set<string>): LivePos[] {
+  if (!d || d.stale === true) return [];
+  const sweepAt = Date.parse(String(d.lastSweepAt ?? '')) || 0;
+  const out: LivePos[] = [];
+  for (const t of Array.isArray(d.trains) ? d.trains : []) {
+    const trainNo = String(t?.trainNo ?? ''), runDate = dmyToYmd(t?.journeyDate);
+    if (!runDate || !want.has(`${trainNo}#${runDate}`)) continue;
+    const c = t.currentStation, n = t.upcomingStation;
+    const lat = num(c?.lat), lon = num(c?.lon);
+    if (lat === undefined || lon === undefined || !c?.code) continue;
+    out.push({ trainNo, runDate, stnCode: String(c.code), lat, lon, sweepAt, at: Date.parse(String(t.lastChangedAt ?? '')) || sweepAt,
+      ...(n?.code && num(n.lat) !== undefined && num(n.lon) !== undefined ? { nextCode: String(n.code), nextLat: num(n.lat), nextLon: num(n.lon) } : {}) });
+  }
+  return out;
+}
+/** One Live Train Map call (no cache row: the caller stores the runs it wants). Null when RailKit is not available. */
+export async function liveMapPositions(want: Set<string>): Promise<LivePos[] | null> {
+  if (!want.size) return [];
+  const r = await call('getLiveTrainMap', [], 0, { cache: false, timeoutMs: 15_000, trim: (d) => ({ stale: d?.stale, lastSweepAt: d?.lastSweepAt, trains: parseLiveMap(d, want) }) });
+  return r?.ok ? (r.data?.trains ?? []) : null;
+}
+
+// ---------- A train's record: average delays over its last 3 months of runs ----------
+
+export interface TrainHistory { runs: number; avgDelayMin: number; avgArrDelayMin?: number; from: string; to: string; stations?: Record<string, number> }
+const dmy = (s: unknown) => dmyToYmd(s) ?? '';
+/** getTrainDelays answer -> averages; `stops` keeps only those stations' average arrival delays. */
+export function parseDelays(d: any, stops?: string[]): TrainHistory | null {
+  const runs = num(d?.summary?.totalRuns), avg = num(d?.summary?.averageDelayMinutes);
+  if (!runs || avg === undefined) return null;
+  const keep = stops ? new Set(stops) : undefined, stations: Record<string, number> = {};
+  for (const st of Array.isArray(d?.stations) ? d.stations : []) {
+    const v = num(st?.arrival?.averageDelayMinutes) ?? num(st?.departure?.averageDelayMinutes);
+    if (st?.stationCode && v !== undefined && (!keep || keep.has(st.stationCode))) stations[st.stationCode] = Math.round(v);
+  }
+  const arr = num(d?.summary?.averageDestinationArrivalDelayMinutes);
+  return { runs, avgDelayMin: Math.round(avg), ...(arr !== undefined ? { avgArrDelayMin: Math.round(arr) } : {}), from: dmy(d?.period?.fromDate), to: dmy(d?.period?.toDate), ...(Object.keys(stations).length ? { stations } : {}) };
+}
+/** Cached a day per train. Null when unknown (no runs in 3 months, RailKit down). */
+export async function trainHistory(trainNo: string, stops?: string[]): Promise<TrainHistory | null> {
+  const r = await call('getTrainDelays', [trainNo], 86400);
+  return r?.ok ? parseDelays(r.data, stops) : null;
 }
 
 // ---------- Trains between stations, fares, seats ----------
