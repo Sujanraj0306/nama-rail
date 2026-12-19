@@ -1,6 +1,7 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notifyOnce } from '../notify';
 import { evaluate, fillHistory, load, refreshFeed, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
+import { duePairs } from '../road';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
 
@@ -8,9 +9,9 @@ import { sendArrivals } from '../arrivals';
 const FEED_BUDGET_MS = 35_000;
 // The whole run stops here, well inside the 55 s timeout; the trips left are evaluated next minute.
 const RUN_BUDGET_MS = 45_000;
-// Road times for changes between two different stations (road.ts, 4 s each): a few trips per run, early in the run only,
-// so a slow routing server never delays an alert.
-const ROAD_TRIPS_PER_RUN = 3, ROAD_BUDGET_MS = 15_000;
+// Road times for changes between two different stations (road.ts, up to 4 s each): a few trips per run, asked after
+// every trip has been evaluated and alerted, so a slow routing server never delays an alert or a live-status refresh.
+export const ROAD_TRIPS_PER_RUN = 3;
 
 /** Real trips first, then demo trips (rows written before the demo flag count as real): many demo trips can never
  *  push a real trip's alert past the run's time. Otherwise the stored order is kept. */
@@ -27,7 +28,8 @@ export async function handler() {
   // The API function can't get APP_URL from the template (dependency cycle); it reads this row instead.
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
   const active = tickOrder(await query<{ sk: string; end: number; demo?: boolean }>(ACTIVE));
-  let sent = 0, done = 0, roadTrips = 0;
+  let sent = 0, done = 0;
+  const roadDue: string[] = []; // trips with a change by road still on the estimate, asked after the loop
   const runs = new Set<string>(); // trains running on tracked trips: one Live Train Map call after the loop
   for (const a of active) {
     if (Date.now() - started > RUN_BUDGET_MS) { console.log(`tick out of time: ${active.length - done} trips left for the next run`); break; }
@@ -39,9 +41,8 @@ export async function handler() {
       // the train's 3-month delay record, once per leg (shown before departure too)
       const filled = Date.now() - started < FEED_BUDGET_MS && (await fillHistory(t));
       // a change by road still on the estimate (asked at most hourly per station pair), also before tracking starts
-      const roads = !t.demo && roadTrips < ROAD_TRIPS_PER_RUN && Date.now() - started < ROAD_BUDGET_MS && (await refreshRoads(t).catch(() => false));
-      if (roads) roadTrips++;
-      if (!trackingStarted(t)) { if (filled || roads) await saveEvaluated(t); continue; } // before tracking starts: no live calls, no alerts
+      if (!t.demo && roadDue.length < ROAD_TRIPS_PER_RUN && duePairs(t.legs, t.roads, t.roadTried).length) roadDue.push(t.token);
+      if (!trackingStarted(t)) { if (filled) await saveEvaluated(t); continue; } // before tracking starts: no live calls, no alerts
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
       for (const r of runningRuns(t)) runs.add(r);
       const ev = await evaluate(t);
@@ -59,6 +60,14 @@ export async function handler() {
   // where each running train is now (Live Train Map), at most every 5 minutes, for every tracked run at once
   const found = Date.now() - started < RUN_BUDGET_MS ? await refreshPositions(runs).catch((e) => { console.error('tick positions', e); return null; }) : null;
   if (found !== null) console.log(`tick positions ${found}/${runs.size}`);
+  // road times last, with the time left (the new road time counts from the next run)
+  for (const token of roadDue) {
+    if (Date.now() - started > RUN_BUDGET_MS) break;
+    try {
+      const t = await load(token);
+      if (t && (await refreshRoads(t))) await saveEvaluated(t);
+    } catch (e) { console.error('tick roads', token.slice(0, 4), e); }
+  }
   return { trips: active.length, sent };
 }
 

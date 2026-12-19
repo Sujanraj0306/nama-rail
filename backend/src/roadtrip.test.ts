@@ -15,6 +15,7 @@ const { handler } = await import('./handlers/api');
 const { handler: tick } = await import('./handlers/tick');
 const { load, sortAndCheck } = await import('./trips');
 const { pairRoutes } = await import('./search');
+const { changeGap } = await import('./recovery');
 const { addDays, istDate } = await import('./search');
 const { istToEpoch } = rail;
 const schedule = vi.mocked(rail.schedule);
@@ -62,7 +63,7 @@ describe('Coimbatore Jn -> Mettupalayam by road', () => {
     expect(c.body.trips).toHaveLength(1);
     expect(c.body.warnings).toEqual(['You change stations by road: Coimbatore JN → Mettupalayam, about 45 km and 50 min by road. We allow 1 h 11 min with getting out and in at the stations.']);
     const t = (await load(c.body.token))!;
-    expect(t.roads?.['CBE>MTP']).toMatchObject({ km: 45.2, min: 51, source: 'osrm' });
+    expect(t.roads?.['CBE>MTP']).toMatchObject({ km: 45.2, min: 42.5, source: 'osrm' });
     const v = (await call('GET', `/trips/${c.body.token}`)).body;
     expect(v.connections).toHaveLength(1);
     const conn = v.connections[0];
@@ -113,6 +114,46 @@ describe('Coimbatore Jn -> Mettupalayam by road', () => {
     expect(conn.impossible).toBeUndefined();
     expect(conn.reason).toMatch(/Mettupalayam is about 50 min by road from Coimbatore JN; with getting out and in at the stations allow 1 h 11 min, and you have 50 min\.$/);
   });
+  it('slow train lookups at POST /trips leave less time for the road: never past the request budget (Lambda 29 s)', async () => {
+    fetchMock.mockImplementation(() => new Promise(() => {})); // the routing server hangs
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    // each schedule takes 12.5 s (on the clock the budget reads): 25 s of the 26 s budget gone when the road is asked
+    schedule.mockImplementation(async (no: string, date: string) => { vi.setSystemTime(Date.now() + 12_500); return no === '16609' ? night(date) : nilgiri(date); });
+    const t0 = performance.now();
+    const c = await call('POST', '/trips', { route: true, trains });
+    expect(c.status).toBe(201);
+    expect(performance.now() - t0).toBeLessThan(2_000); // the 1 s left, not a fresh 4 s
+    expect(osrmCalls()).toBe(1);
+    const v = (await call('GET', `/trips/${c.body.token}`)).body;
+    expect(v.connections[0].transfer).toMatchObject({ source: 'estimate' });
+  });
+  it('no time left after the train lookups: no road call at all; the tick asks later', async () => {
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    schedule.mockImplementation(async (no: string, date: string) => { vi.setSystemTime(Date.now() + 13_000); return no === '16609' ? night(date) : nilgiri(date); });
+    const c = await call('POST', '/trips', { route: true, trains });
+    expect(c.status).toBe(201);
+    expect(osrmCalls()).toBe(0);
+    expect((await load(c.body.token))!.roadTried).toBeUndefined(); // not asked: due at the next tick
+    osrmUp();
+    await tick();
+    expect(osrmCalls()).toBe(1);
+    expect((await load(c.body.token))!.roads?.['CBE>MTP']).toMatchObject({ source: 'osrm' });
+  });
+  it('the tick asks road times for at most 3 trips a run; the rest next run', async () => {
+    const tokens: string[] = [];
+    for (let i = 0; i < 5; i++) tokens.push((await call('POST', '/trips', { route: true, trains })).body.token); // OSRM down: estimates
+    expect(osrmCalls()).toBe(5);
+    fetchMock.mockClear();
+    const t0 = Date.now();
+    vi.useFakeTimers({ now: t0 + 61 * M, toFake: ['Date'] });
+    await tick();
+    expect(osrmCalls()).toBe(3);
+    await tick();
+    expect(osrmCalls()).toBe(5); // the other two next run
+    await tick();
+    expect(osrmCalls()).toBe(5); // all asked within the hour
+  });
   it('a different city beyond 60 km is still not possible', () => {
     const at = (d: string, hm: string) => istToEpoch(d, hm);
     const legs = [
@@ -125,12 +166,21 @@ describe('Coimbatore Jn -> Mettupalayam by road', () => {
   });
 });
 
+describe('recovery: onward trains', () => {
+  it('from the same station or another station of the city, never from a nearby town', () => {
+    expect(changeGap('CBE', 'CBE')).toBe(20);
+    expect(changeGap('MS', 'MAS')).toBe(75); // Chennai: cross-town time
+    expect(changeGap('CBE', 'MTP')).toBeNull(); // Mettupalayam, 34 km: a road trip the recovery list does not offer
+    expect(changeGap('CBE', 'SBC')).toBeNull();
+  });
+});
+
 describe('search routes with a change by road', () => {
   const opt = (trainNo: string, from: string, to: string, dep: number, arr: number) => ({ trainNo, trainName: trainNo, from, to, fromName: rail.station(from)!.name, toName: rail.station(to)!.name, dep, arr, durationMin: (arr - dep) / M, classes: [], runsOnDate: true, bookUrl: '' });
   const a = opt('16609', 'MDU', 'CBE', istToEpoch(D, '23:15'), istToEpoch(D1, '04:30'));
   const b = opt('56136', 'MTP', 'UAM', istToEpoch(D1, '07:10'), istToEpoch(D1, '12:00'));
   it('uses the cached road time, else the estimate; the route carries the transfer', () => {
-    const cached = pairRoutes([a], [b], (x, y) => (x === 'CBE' && y === 'MTP' ? { km: 45.2, min: 51, source: 'osrm' } : undefined));
+    const cached = pairRoutes([a], [b], (x, y) => (x === 'CBE' && y === 'MTP' ? { km: 45.2, min: 42.5, source: 'osrm' } : undefined));
     expect(cached).toHaveLength(1);
     expect(cached[0]).toMatchObject({ changeAt: 'CBE', changeMin: 160, transferMin: 71, level: 'green' });
     expect(cached[0].transfer).toMatchObject({ source: 'osrm', roadMin: 51, toName: 'Mettupalayam' });
@@ -140,6 +190,6 @@ describe('search routes with a change by road', () => {
   });
   it('a change that the road cannot make in time is not offered', () => {
     const late = { ...a, arr: istToEpoch(D1, '06:20') };
-    expect(pairRoutes([late], [b], () => ({ km: 45.2, min: 51, source: 'osrm' }))).toEqual([]);
+    expect(pairRoutes([late], [b], () => ({ km: 45.2, min: 42.5, source: 'osrm' }))).toEqual([]);
   });
 });

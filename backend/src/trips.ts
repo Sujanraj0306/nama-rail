@@ -387,8 +387,9 @@ export async function createTrip(input: CreateInput) {
   if (input.trains !== undefined) { const r = await legsFromTrains(input.trains); legs = r.legs; warnings.push(...r.warnings); }
   else if (input.image !== undefined) legs = await legsFromPnrs(await pnrsFromPicture(input.image), 0, started);
   else legs = await legsFromInput(input.text, input.pnrs, 0, started);
-  // changes between two different stations: the road time (OSRM or Google, road.ts), 4 s for the whole request
-  const roadsBy = Date.now() + ROAD_TIMEOUT_MS;
+  // changes between two different stations: the road time (OSRM or Google, road.ts), 4 s for the whole request and
+  // never past the request's budget (slow PNR or schedule lookups leave less; the tick fills the road time in later)
+  const roadsBy = Math.min(Date.now() + ROAD_TIMEOUT_MS, started + REQUEST_BUDGET);
   const roadsOf = async (ls: Leg[]) => { const r = await roadsFor([...ls].sort((a, b) => a.schedDep - b.schedDep), Math.max(0, roadsBy - Date.now())); return { roads: r.found, roadTried: r.tried }; };
   if (input.route === true && input.trains !== undefined && legs.length > 1) {
     // the user picked these trains as one journey: keep them together, in their order, and say what looks wrong
