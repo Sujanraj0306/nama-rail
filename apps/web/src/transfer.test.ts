@@ -49,3 +49,22 @@ describe('join with the next trip: a nearby town by road', () => {
     expect(tripsConnect({ legs: [leg('MS', 'CBE', T0, T0 + 8 * H)] }, { legs: [leg('MTP', 'CBE', T0 + 10 * H, T0 + 11 * H)] })).toBe(true);
   });
 });
+
+describe('offline: the phone keeps the road time the server knew', () => {
+  it('re-running the engine on the phone gives the same transfer, not the straight-line estimate', async () => {
+    const { localEvaluate } = await import('./offline');
+    const { evaluateTrip } = await import('@nama/engine');
+    const T0 = Date.UTC(2026, 11, 24, 17, 0), M = 60_000;
+    const st = (code: string, name: string, arr?: number, dep?: number) => ({ code, name, ...POS[code], arr, dep });
+    const legs = [
+      { id: 'L1', trainNo: '16609', from: 'MS', to: 'CBE', toName: 'COIMBATORE JN', schedDep: T0, schedArr: T0 + 450 * M, stops: [st('MS', 'Chennai Egmore', undefined, T0), st('CBE', 'COIMBATORE JN', T0 + 450 * M)] },
+      { id: 'L2', trainNo: '56136', from: 'MTP', to: 'UAM', schedDep: T0 + 550 * M, schedArr: T0 + 840 * M, stops: [st('MTP', 'Mettupalayam', undefined, T0 + 550 * M), { code: 'UAM', name: 'Udagamandalam', lat: 11.4046, lon: 76.6947, arr: T0 + 840 * M }] },
+    ];
+    const road = () => ({ km: 45.2, min: 51, source: 'osrm' as const });
+    const server = evaluateTrip({ id: 'x', legs }, [], T0 + 60 * M, { road });
+    const view = { token: 'tok', code: 'NR-TEST', demo: false, speed: 1, now: T0 + 60 * M, lang: 'en' as const, level: server.level, connections: server.connections, alerts: [], legs };
+    const r = localEvaluate(view, T0 + 70 * M, T0 + 60 * M, null);
+    expect(r.result.connections[0].transfer).toMatchObject({ source: 'osrm', roadMin: 51, transferMin: 71 });
+    expect(r.result.connections[0].marginMin).toBe(100 - 71);
+  });
+});
