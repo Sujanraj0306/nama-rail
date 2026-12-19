@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, ArrivalState, changeRelation, cityOf, currentCode, durText, emptyState, extractPnrs, groupLegs, kmText, Leg, maskPnr, MonitorState, Observation, planArrivals, prettyStation, RoadLookup, roundRoadMin, sameCity, Stop, tick, transferPlan, Trip, upcomingArrivals } from '@nama/engine';
+import { Alert, aggregate, ArrivalState, changeRelation, cityOf, complete, CompleteTicket, currentCode, durText, emptyState, extractPnrs, groupLegs, kmText, Leg, maskPnr, MonitorState, Observation, parseTickets, planArrivals, prettyStation, RoadLookup, roundRoadMin, sameCity, Stop, TicketFields, tick, transferPlan, Trip, upcomingArrivals } from '@nama/engine';
 import { ACTIVE, del, get, put, putIf, query, ttl } from './db';
 import { DEMO_SPEED, demoClock, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
-import { istToEpoch, istYmd, legFromPnr, liveFeed, LivePos, liveMapPositions, PnrInfo, pnrStatus, runningDaysOf, schedule, ScheduleSource, station, trainHistory, trainRuns, TripLeg, within } from './rail';
-import { pnrsFromImage, pnrsFromText } from './llm';
+import { istToEpoch, istYmd, legFromPnr, liveFeed, LivePos, liveMapPositions, PnrFail, PnrInfo, pnrStatus, runningDaysOf, schedule, ScheduleSource, station, trainHistory, trainRuns, TripLeg, within } from './rail';
+import { llmEnabled, pnrsFromText, ticketsFromDocument, ticketsFromText } from './llm';
 import { queueHotels } from './recovery';
 import { addDays, istDate, validYmd } from './search';
 import { oldSchedule, oldTrainName } from './timetable';
@@ -101,7 +101,8 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   const fresh = await load(t.token);
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
   Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, weather: t.weather, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
-  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, reliability: o.reliability, reliabilityAt: o.reliabilityAt, reliabilityDone: o.reliabilityDone, fact: o.fact, factSent: o.factSent }); });
+  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, reliability: o.reliability, reliabilityAt: o.reliabilityAt, reliabilityDone: o.reliabilityDone, fact: o.fact, factSent: o.factSent,
+    pnr: o.pnr, pendingPnr: o.pendingPnr, pendingAt: o.pendingAt, fromTicket: o.fromTicket, pnrMismatch: o.pnrMismatch, cls: o.cls, bookingStatus: o.bookingStatus }); });
   return writeTrip(fresh);
 }
 
@@ -120,42 +121,98 @@ export async function loadFamily(fam: string): Promise<TripMeta | undefined> {
   return t?.family === fam ? t : undefined;
 }
 
+const isStation = (c: string) => !!station(c);
+
 async function legsFromInput(text: unknown, pnrs: unknown, startIdx: number, started = Date.now()): Promise<TripLeg[]> {
   // fields of the wrong type are the caller's mistake: a clear 400, never a crash
   if (text !== undefined && text !== null && typeof text !== 'string') throw new UserError('Send the ticket as text.');
   if (pnrs !== undefined && pnrs !== null && !Array.isArray(pnrs)) throw new UserError('Send the PNRs as a list of 10-digit numbers.');
   let list = Array.isArray(pnrs) ? pnrs.filter((p): p is string => typeof p === 'string' && /^\d{10}$/.test(p)) : [];
   const txt = typeof text === 'string' ? text : '';
+  // the ticket's own details (SMS or e-ticket text): the trip is built from them when the PNR cannot be checked
+  const tickets: TicketFields[] = txt ? parseTickets(txt, isStation) : [];
   if (!list.length && txt) list = extractPnrs(txt);
-  if (!list.length && txt.length > 20) list = await pnrsFromText(txt);
-  if (!list.length) throw new UserError('No 10-digit PNR found. Paste the booking SMS or type the PNR.', 400, 'no-pnr');
-  return legsFromPnrs(list, startIdx, started);
+  if (!list.length && !tickets.length && txt.length > 20) list = await pnrsFromText(txt);
+  if (!list.length && !tickets.length) throw new UserError('No 10-digit PNR found. Paste the booking SMS or type the PNR.', 400, 'no-pnr');
+  return legsFromPnrs(list, startIdx, started, { tickets, text: txt });
 }
 
 /** Time left for schedule lookups inside one request (API Gateway allows 29 s). */
 const REQUEST_BUDGET = 26_000;
 
-/** `started` is when the request began: reading a picture or an SMS with the AI helper uses up part of the budget. */
-async function legsFromPnrs(list: string[], startIdx: number, started = Date.now()): Promise<TripLeg[]> {
+export const PNR_PENDING_TEXT = "We couldn't check this PNR yet (new bookings can take a while to appear). Add the train by number instead.";
+export const PNR_NOT_FOUND_TEXT = 'PNR not found. Check the 10 digits. If you booked in the last few minutes it can take a while to appear: add the train by number instead.';
+/** Notes on the trip screen for a leg whose PNR is not confirmed yet (built from the ticket, or added by number with a PNR). */
+export const FROM_TICKET_NOTE = 'From your ticket. PNR details not confirmed yet.';
+export const PNR_PENDING_NOTE = 'PNR not checked yet. We keep trying and add it when it appears.';
+/** The lookup failed and the ticket gave no train to build from: a definite not-found, else "not checked yet". */
+const pnrError = (pnr: string, why: PnrFail['why']) => (why === 'not-found'
+  ? new UserError(PNR_NOT_FOUND_TEXT, 404, 'pnr-not-found', { pnr: maskPnr(pnr) })
+  : new UserError(PNR_PENDING_TEXT, 502, 'pnr-pending', { pnr: maskPnr(pnr) }));
+
+/**
+ * `started` is when the request began: reading a picture or an SMS with the AI helper uses up part of the budget.
+ * A PNR whose lookup fails is built from the ticket's own details when the paste or picture has them (train number,
+ * date and both stations), with the PNR kept as `pendingPnr` for the tick; otherwise the error says what to do next.
+ */
+async function legsFromPnrs(list: string[], startIdx: number, started = Date.now(), from: { tickets?: TicketFields[]; text?: string } = {}): Promise<TripLeg[]> {
   if (list.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
   // in parallel, and the timetable only while time is left: a PNR lookup alone can take 10-25 s.
   // Without a current timetable the 2016 timetable fills in (labelled); without either the leg keeps the ticket's own times.
-  return Promise.all(list.map(async (p, i) => {
+  const failed: { pnr: string; why: PnrFail['why']; i: number }[] = [];
+  const got = await Promise.all(list.map(async (p, i) => {
     // the lookup gets what is left of the request's time, at least 5 s (the AI helper may have used some already)
-    const info = await pnrStatus(p, { timeoutMs: Math.max(5_000, started + REQUEST_BUDGET - 2_000 - Date.now()) });
-    if (!info) throw new UserError(`Could not look up PNR ${maskPnr(p)} right now. Try again in a minute, or use the demo trip.`, 502);
-    const live = await within(schedule(info.trainNo, info.date, info.from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
-    // checkedAt stays unset until a live reading arrives (refreshFeed): it is the time of the last live check
-    if (live) return legFromPnr(info, `L${startIdx + i + 1}`, live.stops, live.runDate);
-    const ymd = toYmd(info.date);
-    const old = ymd ? fitToTicket(aligned(oldSchedule(info.trainNo, ymd), info.from, ymd), info) : null;
-    if (old) {
-      const leg: TripLeg = { ...legFromPnr(info, `L${startIdx + i + 1}`, old.stops, old.runDate), scheduleSource: 'timetable2016' };
-      if (info.schedArr && leg.stops?.length) { leg.schedArr = info.schedArr; leg.stops[leg.stops.length - 1].arr = info.schedArr; }
-      return leg;
-    }
-    return legFromPnr(info, `L${startIdx + i + 1}`);
+    let why: PnrFail['why'] = 'unavailable';
+    const info = await pnrStatus(p, { timeoutMs: Math.max(5_000, started + REQUEST_BUDGET - 2_000 - Date.now()), onFail: (f) => { why = f.why; } });
+    if (!info) { failed.push({ pnr: p, why, i }); return null; }
+    return legFromInfo(info, `L${startIdx + i + 1}`, started);
   }));
+  const legs = got.filter((l): l is TripLeg => !!l);
+  let tickets = (from.tickets ?? []).filter(complete);
+  // tickets for the failed PNRs: the ticket that names the PNR, or the only ticket when only one PNR was given
+  const ticketFor = (p: string) => tickets.find((t) => t.pnr === p) ?? (list.length === 1 && tickets.length === 1 && !tickets[0].pnr ? tickets[0] : undefined);
+  const unmatched = () => failed.filter((f) => !ticketFor(f.pnr));
+  if (unmatched().length && from.text && from.text.length > 40 && llmEnabled() && Date.now() < started + REQUEST_BUDGET - 14_000) {
+    // text the regex could not read (another layout): the AI helper, kept to the same strict fields
+    const read = (await ticketsFromText(from.text, Math.max(3_000, started + REQUEST_BUDGET - 12_000 - Date.now()))).filter(complete).filter((t) => isStation(t.from) && isStation(t.to));
+    tickets = [...tickets, ...read.filter((t) => !tickets.some((x) => x.pnr && x.pnr === t.pnr))];
+  }
+  const miss = unmatched()[0];
+  if (miss) throw pnrError(miss.pnr, miss.why);
+  const built = await Promise.all([
+    ...failed.map((f) => legFromTicket(ticketFor(f.pnr)!, startIdx + f.i, started, f.pnr)),
+    // tickets without any PNR in the text (an SMS cut short): built as they are
+    ...(list.length ? [] : tickets.map((t, k) => legFromTicket(t, startIdx + k, started))),
+  ]);
+  return [...legs, ...built];
+}
+
+/** A leg from a PNR's details: current timetable, else the 2016 timetable fitted to the ticket, else the ticket's times. */
+async function legFromInfo(info: PnrInfo, id: string, started: number): Promise<TripLeg> {
+  const live = await within(schedule(info.trainNo, info.date, info.from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
+  // checkedAt stays unset until a live reading arrives (refreshFeed): it is the time of the last live check
+  if (live) return legFromPnr(info, id, live.stops, live.runDate);
+  const ymd = toYmd(info.date);
+  const old = ymd ? fitToTicket(aligned(oldSchedule(info.trainNo, ymd), info.from, ymd), info) : null;
+  if (old) {
+    const leg: TripLeg = { ...legFromPnr(info, id, old.stops, old.runDate), scheduleSource: 'timetable2016' };
+    if (info.schedArr && leg.stops?.length) { leg.schedArr = info.schedArr; leg.stops[leg.stops.length - 1].arr = info.schedArr; }
+    return leg;
+  }
+  return legFromPnr(info, id);
+}
+
+/** A leg from the ticket's own details (the PNR could not be checked): the train-number path, PNR kept for the tick. */
+async function legFromTicket(f: CompleteTicket, n: number, started: number, pnr?: string): Promise<TripLeg> {
+  const inp = parseTrainInput({ trainNo: f.trainNo, date: f.date, from: f.from, to: f.to, cls: f.cls, trainName: f.trainName });
+  const dep = f.dep ? istToEpoch(f.date, f.dep) : undefined;
+  let arr = f.arr ? istToEpoch(f.arrDate ?? f.date, f.arr) : undefined;
+  if (dep !== undefined && arr !== undefined && arr <= dep && !f.arrDate) arr += DAY; // overnight, date not printed
+  const leg = await buildTrainLeg({ ...inp, ticket: { dep, arr: arr !== undefined && dep !== undefined && arr > dep && arr - dep <= 4 * DAY ? arr : undefined } }, n, started, []);
+  leg.fromTicket = true;
+  if (pnr) leg.pendingPnr = pnr;
+  console.log(`trip leg from ticket ${pnr ? maskPnr(pnr) : 'no-pnr'} ${f.trainNo} ${leg.from}-${leg.to} ${leg.scheduleSource}`);
+  return leg;
 }
 
 /** 2016 times can be hours out: move them so the train leaves `from` exactly when the ticket says (the ticket is current). */
@@ -210,7 +267,7 @@ function sliceTrip(stops: Stop[] | null | undefined, from: string, to: string, d
  * and where they came from (`source`): when the current timetable cannot be read, they pick the right run of the 2016
  * timetable or, failing that, become the leg's times (they are the search's times, never made up).
  */
-export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string; dep?: number; arr?: number; source?: 'live' | 'timetable' }
+export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string; dep?: number; arr?: number; source?: 'live' | 'timetable'; /** a PNR not checked yet (kept as pendingPnr) */ pnr?: string }
 /** A 2016 run counts as the searched train when it leaves within this of the searched time. */
 const OLD_RUN_SLACK = 60 * M;
 const CLASS_RE = /^(SL|3A|2A|1A|CC|3E|2S|EC)$/;
@@ -238,57 +295,87 @@ function sliceNear(trainNo: string, stops: Stop[] | null | undefined, from: stri
   return { got: null, from, to };
 }
 
+type ParsedTrain = { trainNo: string; date: string; from: string; to: string; cls?: string; trainName?: unknown; pnr?: string;
+  searched?: { dep: number; arr: number; live: boolean }; ticket?: { dep?: number; arr?: number } };
+
+/** Check one train of a request (or a ticket): a clear 400 for anything wrong. */
+function parseTrainInput(x: Partial<TrainInput> | undefined): ParsedTrain {
+  const today = istDate(Date.now());
+  const trainNo = String(x?.trainNo ?? '').trim(), date = String(x?.date ?? '').trim();
+  const from = currentCode(String(x?.from ?? '')), to = currentCode(String(x?.to ?? '')); // old codes (CSTM) work too
+  if (!/^\d{4,5}$/.test(trainNo)) throw new UserError('Train number must be 5 digits, like 12554.');
+  if (!validYmd(date)) throw new UserError('Date must look like 2026-12-24.');
+  if (date < addDays(today, -2) || date > addDays(today, 120)) throw new UserError('Pick a date from 2 days ago up to 120 days ahead.');
+  if (!station(from) || !station(to) || from === to) throw new UserError(`Check the stations for train ${trainNo}: pick them from the list.`);
+  const cls = typeof x?.cls === 'string' && CLASS_RE.test(x.cls.toUpperCase()) ? x.cls.toUpperCase() : undefined;
+  // searched times: only a sane pair that leaves `from` on that date (else ignored, as from an older app)
+  const dep = Number(x?.dep), arr = Number(x?.arr);
+  const searched = Number.isFinite(dep) && Number.isFinite(arr) && arr > dep && arr - dep <= 4 * DAY && istDate(dep) === date
+    ? { dep, arr, live: x?.source === 'live' } : undefined;
+  // a PNR the app kept from a lookup that failed (POST /trips said pnr-pending): the tick checks it later
+  const pnr = typeof x?.pnr === 'string' && /^\d{10}$/.test(x.pnr) ? x.pnr : undefined;
+  return { trainNo, date, from, to, cls, trainName: x?.trainName, searched, pnr };
+}
+
 /** Track a train without a PNR (e.g. a searched route): current timetable (RailKit) first, then the 2016 timetable. */
 async function legsFromTrains(trains: unknown): Promise<{ legs: TripLeg[]; warnings: string[] }> {
   if (!Array.isArray(trains) || !trains.length) throw new UserError('Add at least one train.');
   if (trains.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
-  const today = istDate(Date.now());
-  const inputs = (trains as Partial<TrainInput>[]).map((x) => {
-    const trainNo = String(x?.trainNo ?? '').trim(), date = String(x?.date ?? '').trim();
-    const from = currentCode(String(x?.from ?? '')), to = currentCode(String(x?.to ?? '')); // old codes (CSTM) work too
-    if (!/^\d{4,5}$/.test(trainNo)) throw new UserError('Train number must be 5 digits, like 12554.');
-    if (!validYmd(date)) throw new UserError('Date must look like 2026-12-24.');
-    if (date < addDays(today, -2) || date > addDays(today, 120)) throw new UserError('Pick a date from 2 days ago up to 120 days ahead.');
-    if (!station(from) || !station(to) || from === to) throw new UserError(`Check the stations for train ${trainNo}: pick them from the list.`);
-    const cls = typeof x?.cls === 'string' && CLASS_RE.test(x.cls.toUpperCase()) ? x.cls.toUpperCase() : undefined;
-    // searched times: only a sane pair that leaves `from` on that date (else ignored, as from an older app)
-    const dep = Number(x?.dep), arr = Number(x?.arr);
-    const searched = Number.isFinite(dep) && Number.isFinite(arr) && arr > dep && arr - dep <= 4 * DAY && istDate(dep) === date
-      ? { dep, arr, live: x?.source === 'live' } : undefined;
-    return { trainNo, date, from, to, cls, trainName: x?.trainName, searched };
-  });
+  const inputs = (trains as Partial<TrainInput>[]).map(parseTrainInput);
   const started = Date.now();
   const warnings: string[] = [];
-  const legs = await Promise.all(inputs.map(async ({ trainNo, date, from, to, cls, trainName, searched }, n) => {
-    let source: ScheduleSource = 'railkit';
-    const live = await within(schedule(trainNo, date, from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
-    let s = sliceNear(trainNo, live?.stops, from, to, date);
-    if (s.got && live?.runningDays && !runsOn(live.runningDays, s.got.runDate)) {
-      // the current timetable says no run starts that day: never save times for a train that does not run
-      const k = [1, 2, 3, 4, 5, 6, 7].find((i) => runsOn(live.runningDays!, addDays(s.got!.runDate, i)));
-      throw new UserError(`Train ${trainNo} does not run from ${s.from} on ${dayName(date)}.${k ? ` The next one leaves on ${dayName(addDays(date, k))}.` : ''}`, 400, 'not-running', { trainNo, from: s.from, date, ...(k ? { next: addDays(date, k) } : {}) });
-    }
-    if (!s.got && searched) {
-      // a searched train: the 2016 run that leaves nearest the searched time, at the searched stations only; else the
-      // search's own times (a 2016 run can be a day out, and a station the 2016 data lacks must not be swapped)
-      const old = nearestOldRun(trainNo, from, to, date, searched.dep);
-      if (old && Math.abs(old.stops[0].dep! - searched.dep) <= OLD_RUN_SLACK) { s = { got: old, from, to }; source = 'timetable2016'; }
-      else { s = { got: searchedStops(from, to, searched, old), from, to }; source = searched.live ? 'railkit' : 'timetable2016'; }
-    }
-    if (!s.got) { s = sliceNear(trainNo, oldSchedule(trainNo, date), from, to, date); source = 'timetable2016'; }
-    if (!s.got) {
-      const on = (live?.stops ?? oldSchedule(trainNo, date) ?? []).map((x) => x.code);
-      const hint = on.length ? ` It stops at ${on.length > 12 ? `${on.slice(0, 12).join(', ')}, …` : on.join(', ')}.` : ' Check the train number.';
-      throw new UserError(`Could not find train ${trainNo} going from ${from} to ${to}.${hint}`, 400, 'train-not-found', { trainNo, from, to, ...(on.length ? { stops: on.slice(0, 12).join(', ') } : {}) });
-    }
-    if (s.warning) warnings.push(s.warning);
-    const { stops, runDate } = s.got;
-    const name = typeof trainName === 'string' && trainName.trim() ? trainName.trim().slice(0, 80) : (live?.trainName ?? oldTrainName(trainNo));
-    const leg: TripLeg = { id: `L${n + 1}`, trainNo, trainName: name, from: s.from, to: s.to, schedDep: stops[0].dep!, schedArr: stops[stops.length - 1].arr!, stops, runDate, scheduleSource: source };
-    if (cls) leg.cls = cls;
-    return leg;
-  }));
+  const legs = await Promise.all(inputs.map((x, n) => buildTrainLeg(x, n, started, warnings)));
   return { legs, warnings };
+}
+
+/**
+ * One train's leg: current timetable (RailKit), else the searched times or the 2016 timetable. A ticket's own times
+ * (`ticket`) move the 2016 times so the train leaves when the ticket says, and are the leg's times when no timetable has
+ * the train.
+ */
+async function buildTrainLeg({ trainNo, date, from, to, cls, trainName, searched, ticket, pnr }: ParsedTrain, n: number, started: number, warnings: string[]): Promise<TripLeg> {
+  let source: ScheduleSource = 'railkit';
+  const live = await within(schedule(trainNo, date, from).catch(() => null), Math.max(1_000, started + REQUEST_BUDGET - Date.now()));
+  let s = sliceNear(trainNo, live?.stops, from, to, date);
+  if (s.got && live?.runningDays && !runsOn(live.runningDays, s.got.runDate)) {
+    // the current timetable says no run starts that day: never save times for a train that does not run
+    const k = [1, 2, 3, 4, 5, 6, 7].find((i) => runsOn(live.runningDays!, addDays(s.got!.runDate, i)));
+    throw new UserError(`Train ${trainNo} does not run from ${s.from} on ${dayName(date)}.${k ? ` The next one leaves on ${dayName(addDays(date, k))}.` : ''}`, 400, 'not-running', { trainNo, from: s.from, date, ...(k ? { next: addDays(date, k) } : {}) });
+  }
+  if (!s.got && searched) {
+    // a searched train: the 2016 run that leaves nearest the searched time, at the searched stations only; else the
+    // search's own times (a 2016 run can be a day out, and a station the 2016 data lacks must not be swapped)
+    const old = nearestOldRun(trainNo, from, to, date, searched.dep);
+    if (old && Math.abs(old.stops[0].dep! - searched.dep) <= OLD_RUN_SLACK) { s = { got: old, from, to }; source = 'timetable2016'; }
+    else { s = { got: searchedStops(from, to, searched, old), from, to }; source = searched.live ? 'railkit' : 'timetable2016'; }
+  }
+  if (!s.got) {
+    s = sliceNear(trainNo, oldSchedule(trainNo, date), from, to, date); source = 'timetable2016';
+    if (s.got && ticket?.dep !== undefined && s.from === from) s = { ...s, got: fitTimes(s.got, ticket.dep, s.to === to ? ticket.arr : undefined) };
+  }
+  if (!s.got && ticket?.dep !== undefined && ticket.arr !== undefined) { s = { got: searchedStops(from, to, { dep: ticket.dep, arr: ticket.arr }, null), from, to }; source = 'railkit'; }
+  if (!s.got) {
+    const on = (live?.stops ?? oldSchedule(trainNo, date) ?? []).map((x) => x.code);
+    const hint = on.length ? ` It stops at ${on.length > 12 ? `${on.slice(0, 12).join(', ')}, …` : on.join(', ')}.` : ' Check the train number.';
+    throw new UserError(`Could not find train ${trainNo} going from ${from} to ${to}.${hint}`, 400, 'train-not-found', { trainNo, from, to, ...(on.length ? { stops: on.slice(0, 12).join(', ') } : {}) });
+  }
+  if (s.warning) warnings.push(s.warning);
+  const { stops, runDate } = s.got;
+  const name = typeof trainName === 'string' && trainName.trim() ? trainName.trim().slice(0, 80) : (live?.trainName ?? oldTrainName(trainNo));
+  const leg: TripLeg = { id: `L${n + 1}`, trainNo, trainName: name, from: s.from, to: s.to, schedDep: stops[0].dep!, schedArr: stops[stops.length - 1].arr!, stops, runDate, scheduleSource: source };
+  if (cls) leg.cls = cls;
+  if (pnr) leg.pendingPnr = pnr;
+  return leg;
+}
+
+/** Move 2016 times so the train leaves at the ticket's time (when within 6 h: the ticket is current), and arrives at its time. */
+function fitTimes(got: { stops: Stop[]; runDate: string }, dep: number, arr?: number): { stops: Stop[]; runDate: string } {
+  const off = dep - got.stops[0].dep!;
+  if (Math.abs(off) > 6 * H) return got;
+  const sh = (x?: number) => (x === undefined ? undefined : x + off);
+  const stops = got.stops.map((x) => ({ ...x, arr: sh(x.arr), dep: sh(x.dep) }));
+  if (arr !== undefined && arr > dep) stops[stops.length - 1].arr = arr;
+  return { stops, runDate: got.runDate };
 }
 
 /** The 2016 run of a train from `from` to `to` (these stations exactly) whose departure is nearest `dep`. */
@@ -311,15 +398,16 @@ function searchedStops(from: string, to: string, t: { dep: number; arr: number }
   return { stops: [at(from, { dep: t.dep }), at(to, { arr: t.arr })], runDate: addDays(istYmd(t.dep), -days) };
 }
 
-/** Ticket screenshot -> PNRs. */
-async function pnrsFromPicture(image: unknown): Promise<string[]> {
-  if (typeof image !== 'string' || !image.startsWith('data:image/')) throw new UserError('Send the ticket as a picture (PNG or JPEG).');
-  let list: string[] | null;
-  try { list = await pnrsFromImage(image); }
-  catch (e) { throw new UserError(String((e as Error).message) === 'too-large' ? 'That picture is too large. Use one under 4 MB.' : 'Could not read that picture. Use a PNG or JPEG screenshot.'); }
-  if (list === null) throw new UserError('Reading ticket pictures is not available right now. Type or paste the PNR instead.', 400, 'vision-off');
-  if (!list.length) throw new UserError('No 10-digit PNR found in the picture. Type or paste the PNR instead.', 400, 'no-pnr-picture');
-  return list;
+/** Ticket screenshot or e-ticket PDF -> PNRs and each ticket's details (train, date, stations), read by the AI helper. */
+async function readPicture(image: unknown): Promise<{ pnrs: string[]; tickets: CompleteTicket[] }> {
+  if (typeof image !== 'string' || !/^data:(image\/|application\/pdf)/.test(image)) throw new UserError('Send the ticket as a picture (PNG or JPEG) or the e-ticket PDF.');
+  let r: Awaited<ReturnType<typeof ticketsFromDocument>>;
+  try { r = await ticketsFromDocument(image); }
+  catch (e) { throw new UserError(String((e as Error).message) === 'too-large' ? 'That file is too large. Use one under 4 MB.' : 'Could not read that file. Use a PNG or JPEG screenshot or the e-ticket PDF.'); }
+  if (r === null) throw new UserError('Reading ticket pictures is not available right now. Type the PNR in the Paste tab, or add the train in the Train no. tab.', 400, 'vision-off');
+  const tickets = r.tickets.filter(complete).filter((t) => isStation(t.from) && isStation(t.to));
+  if (!r.pnrs.length && !tickets.length) throw new UserError('No 10-digit PNR found in the picture. Type or paste the PNR, or add the train in the Train no. tab.', 400, 'no-pnr-picture');
+  return { pnrs: r.pnrs, tickets };
 }
 
 /** Where a station is: the station list, else the legs' own stop lists. */
@@ -395,7 +483,7 @@ export async function createTrip(input: CreateInput) {
   let legs: TripLeg[];
   const warnings: string[] = [];
   if (input.trains !== undefined) { const r = await legsFromTrains(input.trains); legs = r.legs; warnings.push(...r.warnings); }
-  else if (input.image !== undefined) legs = await legsFromPnrs(await pnrsFromPicture(input.image), 0, started);
+  else if (input.image !== undefined) { const r = await readPicture(input.image); legs = await legsFromPnrs(r.pnrs, 0, started, { tickets: r.tickets }); }
   else legs = await legsFromInput(input.text, input.pnrs, 0, started);
   // changes between two different stations: the road time (OSRM or Google, road.ts), 4 s for the whole request and
   // never past the request's budget (slow PNR or schedule lookups leave less; the tick fills the road time in later)
@@ -501,8 +589,10 @@ export async function addLegs(token: string, input: { text?: string; pnrs?: stri
   const more = await legsFromInput(input.text, input.pnrs, first.legs.length); // slow (PNR lookups): before the write
   const { r: warnings } = await mutate(token, (t) => {
     check(t);
-    const known = new Set(t.legs.map((l) => l.pnr));
-    const add = more.filter((l) => !known.has(l.pnr));
+    // the same PNR twice is one train (a leg without any PNR is never a duplicate)
+    const pnrOf = (l: TripLeg) => l.pnr ?? l.pendingPnr;
+    const known = new Set(t.legs.map(pnrOf).filter(Boolean));
+    const add = more.filter((l) => !pnrOf(l) || !known.has(pnrOf(l)));
     if (t.legs.length + add.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
     const c = sortAndCheck([...t.legs, ...add]);
     if (c.broken.length) throw notConnected(c.broken);
@@ -542,6 +632,41 @@ export async function observations(t: TripMeta, now: number): Promise<Observatio
   const rows = await query<{ obs: Observation }>(`TRIP#${t.token}`, 'OBS#', { since: `OBS#${new Date(now - 12 * 3_600_000).toISOString()}` });
   // "sk >= OBS#<time>" also returns the trip's PUSH# and WA# rows (they sort after OBS#): keep observations only
   return rows.map((r) => r.obs).filter((o): o is Observation => !!o);
+}
+
+/** A pending PNR is asked again at most this often, and only until the journey ends. */
+export const PNR_RETRY_EVERY = 10 * M;
+const pnrDue = (l: TripLeg, now: number) => !!l.pendingPnr && !l.pnrMismatch && now < l.schedArr && (!l.pendingAt || now - l.pendingAt >= PNR_RETRY_EVERY);
+/** A leg of this trip has a PNR to check again now (no call made). */
+export const pendingPnrDue = (t: TripMeta, now = Date.now()) => !t.demo && t.legs.some((l) => pnrDue(l, now));
+/**
+ * From the tick only: check each pending PNR again (RailKit budget applies, at most `max` lookups). When it works and the
+ * train is the same, it becomes the leg's PNR (class and booking status from it) and the "not confirmed" note goes; when
+ * it names another train, the note stays and nothing changes (a masked line in the log). The caller saves t.
+ * Returns how many lookups were made.
+ */
+export async function retryPendingPnrs(t: TripMeta, now = Date.now(), max = 3): Promise<number> {
+  if (t.demo) return 0;
+  let n = 0;
+  for (const l of t.legs) {
+    if (n >= max || !pnrDue(l, now)) continue;
+    n++;
+    l.pendingAt = now;
+    const p = l.pendingPnr!;
+    const info = await pnrStatus(p, { timeoutMs: 10_000 });
+    if (!info) continue;
+    if (info.trainNo !== l.trainNo) {
+      l.pnrMismatch = true;
+      console.log(`pnr ${maskPnr(p)} names train ${info.trainNo}, trip has ${l.trainNo}: not applied`);
+      continue;
+    }
+    l.pnr = p;
+    l.pendingPnr = undefined; l.pendingAt = undefined; l.fromTicket = undefined;
+    if (info.cls) l.cls = info.cls;
+    if (info.status) l.bookingStatus = info.status;
+    console.log(`pnr ${maskPnr(p)} confirmed for ${l.trainNo}`);
+  }
+  return n;
 }
 
 export const DATA_NOTE = 'Live data unavailable, showing timetable';
@@ -684,15 +809,18 @@ function crowdDelay(l: Leg, progressKm: number, now: number): number {
 }
 
 /** Honest notes for a real trip: live data failed (realdata) and/or times from the 2016 timetable (trips). */
+const ticketNote = (t: TripMeta) => (t.legs.some((l) => l.fromTicket) ? 'fromTicket' as const : t.legs.some((l) => l.pendingPnr) ? 'pnrPending' as const : undefined);
 function dataNote(t: TripMeta): string | undefined {
   if (t.demo) return undefined;
-  const notes = [t.dataNote, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? OLD_TIMETABLE_NOTE : undefined].filter(Boolean);
+  const tn = ticketNote(t);
+  const notes = [tn === 'fromTicket' ? FROM_TICKET_NOTE.slice(0, -1) : tn === 'pnrPending' ? PNR_PENDING_NOTE.slice(0, -1) : undefined, t.dataNote, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? OLD_TIMETABLE_NOTE : undefined].filter(Boolean);
   return notes.length ? notes.join('. ') : undefined;
 }
 /** The same notes as codes, for the app to show in the user's language. */
-function dataNoteCodes(t: TripMeta): ('liveDown' | 'timetable2016')[] | undefined {
+type NoteCode = 'fromTicket' | 'pnrPending' | 'liveDown' | 'timetable2016';
+function dataNoteCodes(t: TripMeta): NoteCode[] | undefined {
   if (t.demo) return undefined;
-  const codes = [t.dataNote ? 'liveDown' as const : undefined, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? 'timetable2016' as const : undefined].filter((x): x is 'liveDown' | 'timetable2016' => !!x);
+  const codes = [ticketNote(t), t.dataNote ? 'liveDown' as const : undefined, t.legs.some((l) => l.scheduleSource === 'timetable2016') ? 'timetable2016' as const : undefined].filter((x): x is NoteCode => !!x);
   return codes.length ? codes : undefined;
 }
 
@@ -713,7 +841,9 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
     tracking: { from: trackingFrom, started: trackingStarted(t) },
     dataNote: dataNote(t), dataNotes: dataNoteCodes(t),
     token: t.token, code: t.code, family: t.family, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
-    legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined, trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
+    legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined,
+      // the PNR is not confirmed yet (never the PNR itself): built from the ticket, or added by number with a PNR
+      ...(l.pendingPnr || l.fromTicket ? { pnrPending: true } : {}), ...(l.fromTicket ? { fromTicket: true } : {}), trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
       scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt,
       history: t.demo ? undefined : l.history,
       // on-time share at the get-down station over the train's last completed runs (never for the demo)

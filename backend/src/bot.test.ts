@@ -209,7 +209,8 @@ describe('whatsapp bot', () => {
     vi.mocked(rail.pnrStatus).mockResolvedValue(null);
     await wa({ buttonId: 'menu:add', title: 'Add a PNR' });
     const failed = await wa('2412345699');
-    expect(textOf(failed[1])).toMatch(/Could not look up PNR ••••99/);
+    expect(textOf(failed[1])).toMatch(/couldn't check PNR ••••99 yet .*Paste the booking SMS here/);
+    expect(textOf(failed[1])).not.toMatch(/demo/i);
   });
 
   it('mid-journey questions are answered from the data: how late, where, the connection, when do I reach', async () => {
