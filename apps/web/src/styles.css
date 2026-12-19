@@ -324,3 +324,8 @@ ol.card{padding-left:36px;gap:8px}
   .stay-links{grid-template-columns:1.4fr 1fr 1fr}.stay-links .gmaps{grid-column:auto}
   .stay-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
 }
+.banner.live-down{background:#FFF1E6;border-color:#F5C9A3;color:#6B3200}
+.banner.live-down b{display:block;font-size:15px}
+.banner.live-down p{margin:4px 0 6px}
+.banner.confirm-old{margin-top:10px}
+.banner.confirm-old p{margin:0 0 8px}

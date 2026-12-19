@@ -1,0 +1,22 @@
+{
+ "success": true,
+ "data": {
+  "trainNo": "12510",
+  "trainName": "GHY SMVB EXP",
+  "from": "PER",
+  "to": "SMVB",
+  "class": "SL",
+  "distance": 347,
+  "baseFare": 220,
+  "reservation": 20,
+  "superfast": 30,
+  "fuelAmount": 0,
+  "concession": 0,
+  "tatkalFare": 0,
+  "gst": 0,
+  "otherCharge": 0,
+  "catering": 0,
+  "dynamicFare": 0,
+  "totalFare": 270
+ }
+}

@@ -1,0 +1,294 @@
+{
+ "success": true,
+ "data": {
+  "lastSweepAt": "2026-12-19T08:22:40.765+05:30",
+  "count": 2618,
+  "mappedCount": 2567,
+  "trains": [
+   {
+    "trainNo": "22503",
+    "journeyDate": "16-12-2026",
+    "trainName": "DBRG VIVEK EXP",
+    "trainType": "SUPERFAST",
+    "currentStation": {
+     "code": "KMRJ",
+     "name": "KMRJ",
+     "lat": 25.21833333,
+     "lon": 88.06555556
+    },
+    "upcomingStation": {
+     "code": "SRPU",
+     "name": "SRPU",
+     "lat": 25.257076157,
+     "lon": 88.044016948
+    },
+    "lastChangedAt": "2026-12-19T08:13:36.766+05:30"
+   },
+   {
+    "trainNo": "22504",
+    "journeyDate": "16-12-2026",
+    "trainName": "VIVEK EXPRESS",
+    "trainType": "SUPERFAST",
+    "currentStation": {
+     "code": "MBL",
+     "name": "MBL",
+     "lat": 14.226551,
+     "lon": 79.87707
+    },
+    "upcomingStation": {
+     "code": "GDR",
+     "name": "GDR",
+     "lat": 14.148227,
+     "lon": 79.845121
+    },
+    "lastChangedAt": "2026-12-19T07:30:22.096+05:30"
+   },
+   {
+    "trainNo": "15910",
+    "journeyDate": "16-12-2026",
+    "trainName": "AVADH ASSAM EXP",
+    "trainType": "MAIL EXPRESS",
+    "currentStation": {
+     "code": "NNGE",
+     "name": "NNGE",
+     "lat": 26.1821,
+     "lon": 91.8333
+    },
+    "upcomingStation": {
+     "code": "PHI",
+     "name": "PHI",
+     "lat": 26.211964886,
+     "lon": 91.875700543
+    },
+    "lastChangedAt": "2026-12-19T08:12:28.579+05:30"
+   },
+   {
+    "trainNo": "12509",
+    "journeyDate": "16-12-2026",
+    "trainName": "GUWAHATI EXP",
+    "trainType": "SUPERFAST",
+    "currentStation": {
+     "code": "KYQ",
+     "name": "KAMAKHYA",
+     "lat": 26.1571,
+     "lon": 91.6907
+    },
+    "upcomingStation": {
+     "code": "GHY",
+     "name": "GUWAHATI",
+     "lat": 26.182635,
+     "lon": 91.751851
+    },
+    "lastChangedAt": "2026-12-19T07:54:17.665+05:30"
+   },
+   {
+    "trainNo": "00761",
+    "journeyDate": "16-12-2026",
+    "trainName": "RU-NZM",
+    "trainType": "PARCEL EXPRESS",
+    "currentStation": {
+     "code": "MTJ",
+     "name": "MTJ",
+     "lat": 27.480145,
+     "lon": 77.673117
+    },
+    "upcomingStation": {
+     "code": "BTSR",
+     "name": "BTSR",
+     "lat": 27.50137,
+     "lon": 77.66784
+    },
+    "lastChangedAt": "2026-12-19T08:05:14.974+05:30"
+   },
+   {
+    "trainNo": "16031",
+    "journeyDate": "17-12-2026",
+    "trainName": "ANDAMAN EXPRESS",
+    "trainType": "MAIL EXPRESS",
+    "currentStation": {
+     "code": "SJNP",
+     "name": "SJNP",
+     "lat": 32.31198,
+     "lon": 75.613465
+    },
+    "upcomingStation": {
+     "code": "MDPB",
+     "name": "MDPB",
+     "lat": 32.359168,
+     "lon": 75.594728
+    },
+    "lastChangedAt": "2026-12-19T08:11:22.837+05:30"
+   },
+   {
+    "trainNo": "13352",
+    "journeyDate": "17-12-2026",
+    "trainName": "ALLP DHN EXPRESS",
+    "trainType": "MAIL EXPRESS",
+    "currentStation": {
+     "code": "NKM",
+     "name": "NKM",
+     "lat": 23.351755,
+     "lon": 85.376672
+    },
+    "upcomingStation": {
+     "code": "TIS",
+     "name": "TIS",
+     "lat": 23.369845,
+     "lon": 85.435706
+    },
+    "lastChangedAt": "2026-12-19T08:15:40.561+05:30"
+   },
+   {
+    "trainNo": "12511",
+    "journeyDate": "17-12-2026",
+    "trainName": "RAPTISAGAR EXP",
+    "trainType": "SUPERFAST",
+    "currentStation": {
+     "code": "KJKD",
+     "name": "KJKD",
+     "lat": 10.800919,
+     "lon": 76.755316
+    },
+    "upcomingStation": {
+     "code": "KTKU",
+     "name": "KTKU",
+     "lat": 10.815731,
+     "lon": 76.693457
+    },
+    "lastChangedAt": "2026-12-19T08:14:39.108+05:30"
+   },
+   {
+    "trainNo": "15660",
+    "journeyDate": "17-12-2026",
+    "trainName": "AGTL LTT AC EXP",
+    "trainType": "MAIL EXPRESS",
+    "currentStation": {
+     "code": "BNJH",
+     "name": "BNJH"
+    },
+    "upcomingStation": {
+     "code": "GAR",
+     "name": "GAR",
+     "lat": 22.899459,
+     "lon": 78.791734
+    },
+    "lastChangedAt": "2026-12-19T08:14:39.100+05:30"
+   },
+   {
+    "trainNo": "18190",
+    "journeyDate": "17-12-2026",
+    "trainName": "ERS TATA EXPRESS",
+    "trainType": "MAIL EXPRESS",
+    "currentStation": {
+     "code": "GMH",
+     "name": "GMH",
+     "lat": 22.796889,
+     "lon": 86.102793
+    },
+    "upcomingStation": {
+     "code": "ADTP",
+     "name": "ADTP",
+     "lat": 22.782212,
+     "lon": 86.158954
+    },
+    "lastChangedAt": "2026-12-19T08:06:12.586+05:30"
+   },
+   {
+    "trainNo": "22687",
+    "journeyDate": "17-12-2026",
+    "trainName": "MYS BSB EXP",
+    "trainType": "SUPERFAST",
+    "currentStation": {
+     "code": "KEI",
+     "name": "KEI",
+     "lat": 25.3268,
+     "lon": 83.0321
+    },
+    "upcomingStation": {
+     "code": "BSB",
+     "name": "VARANASI",
+     "lat": 25.327281,
+     "lon": 82.986468
+    },
+    "lastChangedAt": "2026-12-19T08:12:28.745+05:30"
+   },
+   {
+    "trainNo": "16601",
+    "journeyDate": "17-12-2026",
+    "trainName": "JBN AMRIT BHARAT",
+    "trainType": "AMRIT BHARAT",
+    "currentStation": {
+     "code": "BWH",
+     "name": "BWH",
+     "lat": 25.4504253,
+     "lon": 83.738354
+    },
+    "upcomingStation": {
+     "code": "KKRH",
+     "name": "KKRH",
+     "lat": 25.471614,
+     "lon": 83.771397
+    },
+    "lastChangedAt": "2026-12-19T08:08:15.568+05:30"
+   },
+   {
+    "trainNo": "19559",
+    "journeyDate": "17-12-2026",
+    "trainName": "TPTY OKHA EXP",
+    "trainType": "MAIL EXPRESS",
+    "currentStation": {
+     "code": "KMBL",
+     "name": "KHAMBHALIYA",
+     "lat": 22.216944444,
+     "lon": 69.655833333
+    },
+    "upcomingStation": {
+     "code": "VQD",
+     "name": "VQD",
+     "lat": null,
+     "lon": null
+    },
+    "lastChangedAt": "2026-12-19T08:05:15.025+05:30"
+   },
+   {
+    "trainNo": "12905",
+    "journeyDate": "17-12-2026",
+    "trainName": "SHALIMAR SF EXP",
+    "trainType": "SUPERFAST",
+    "currentStation": {
+     "code": "SMCK",
+     "name": "SMCK",
+     "lat": 22.363451,
+     "lon": 87.500479
+    },
+    "upcomingStation": {
+     "code": "BCK",
+     "name": "BCK",
+     "lat": 22.35818589,
+     "lon": 87.55335416
+    },
+    "lastChangedAt": "2026-12-19T08:16:45.446+05:30"
+   },
+   {
+    "trainNo": "12295",
+    "journeyDate": "17-12-2026",
+    "trainName": "SANGHAMITRA EXP",
+    "trainType": "SUPERFAST",
+    "currentStation": {
+     "code": "SDE",
+     "name": "SDE",
+     "lat": 25.566169,
+     "lon": 84.916992
+    },
+    "upcomingStation": {
+     "code": "GNHI",
+     "name": "GNHI",
+     "lat": 25.5715,
+     "lon": 84.95766
+    },
+    "lastChangedAt": "2026-12-19T08:13:36.991+05:30"
+   }
+  ],
+  "stale": false
+ }
+}

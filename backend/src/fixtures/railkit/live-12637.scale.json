@@ -1,0 +1,1845 @@
+{
+ "success": true,
+ "data": {
+  "startDate": "18-12-2026",
+  "lastUpdatedAt": "Dec 19, 2026, 04:55",
+  "status": "end",
+  "trainInfo": [
+   {
+    "number": "12637",
+    "name": "PANDIAN SF EXP",
+    "type": "SUF",
+    "category": "express",
+    "source": {
+     "code": "MS",
+     "name": "Chennai Egmore",
+     "lat": 13.07855,
+     "lng": 80.26119
+    },
+    "destination": {
+     "code": "MDU",
+     "name": "Madurai Junction",
+     "lat": 9.92062,
+     "lng": 78.10996
+    },
+    "runDays": [
+     "mon",
+     "tue",
+     "wed",
+     "thu",
+     "fri",
+     "sat",
+     "sun"
+    ],
+    "distance": 492.78,
+    "duration": 465,
+    "avgSpeed": 63.58,
+    "totalHalts": 13,
+    "coachPosition": "L,SLR,UR,UR,S7,S6,S5,S4,S3,S2,S1,B5,B4,B3,B2,B1,A3,A2,A1,H1,UR,UR,EOG,L",
+    "rakeType": "LHB Rake"
+   }
+  ],
+  "isLive": false,
+  "statusText": "end",
+  "currentLocation": {
+   "sequence": 97,
+   "stnCode": "MDU",
+   "stnName": "Madurai Junction",
+   "status": "arrived",
+   "distanceToNextStationKm": null,
+   "nextStation": null,
+   "distanceFromOriginKm": 492.94,
+   "distanceFromLastStationKm": 0,
+   "delayMinutes": 2
+  },
+  "previousHalt": {
+   "sequence": 90,
+   "stnCode": "KQN",
+   "stnName": "Kodaikanal Road",
+   "distance": 452.61
+  },
+  "nextHalt": null,
+  "delayMinutes": 2,
+  "route": [
+   {
+    "sequence": 1,
+    "stnCode": "MS",
+    "stnName": "Chennai Egmore",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 0,
+    "platform": "4",
+    "day": 1,
+    "cord": {
+     "lat": 13.07855,
+     "lon": 80.26119
+    },
+    "arrival": {
+     "scheduled": "21:40 18-Dec",
+     "actual": "SRC",
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:40 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 2,
+    "stnCode": "MSC",
+    "stnName": "Chetpet",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 2.08,
+    "cord": {
+     "lat": 13.0741,
+     "lon": 80.24248
+    },
+    "arrival": {
+     "scheduled": "21:42 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:42 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 3,
+    "stnCode": "NBK",
+    "stnName": "Nungambakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 3.61,
+    "cord": {
+     "lat": 13.06579,
+     "lon": 80.23287
+    },
+    "arrival": {
+     "scheduled": "21:43 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:43 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 4,
+    "stnCode": "MKK",
+    "stnName": "Kodambakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 5.2,
+    "cord": {
+     "lat": 13.05182,
+     "lon": 80.23076
+    },
+    "arrival": {
+     "scheduled": "21:45 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:45 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 5,
+    "stnCode": "MBM",
+    "stnName": "Mambalam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 6.83,
+    "cord": {
+     "lat": 13.03742,
+     "lon": 80.22764
+    },
+    "arrival": {
+     "scheduled": "21:46 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:46 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 6,
+    "stnCode": "SP",
+    "stnName": "Saidapet",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 8.38,
+    "cord": {
+     "lat": 13.02406,
+     "lon": 80.22402
+    },
+    "arrival": {
+     "scheduled": "21:48 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:48 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 7,
+    "stnCode": "GDY",
+    "stnName": "Guindy",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 10.6,
+    "cord": {
+     "lat": 13.00827,
+     "lon": 80.21255
+    },
+    "arrival": {
+     "scheduled": "21:50 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:50 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 8,
+    "stnCode": "STM",
+    "stnName": "St Thomas Mount",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 12.71,
+    "cord": {
+     "lat": 12.99503,
+     "lon": 80.19888
+    },
+    "arrival": {
+     "scheduled": "21:52 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:52 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 9,
+    "stnCode": "PZA",
+    "stnName": "Palavanthangal",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 14.3,
+    "cord": {
+     "lat": 12.989664,
+     "lon": 80.185502
+    },
+    "arrival": {
+     "scheduled": "21:54 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:54 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 10,
+    "stnCode": "MN",
+    "stnName": "Minambakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 15.41,
+    "cord": {
+     "lat": 12.985314,
+     "lon": 80.176226
+    },
+    "arrival": {
+     "scheduled": "21:55 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:55 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 11,
+    "stnCode": "TLM",
+    "stnName": "Tirusulam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 16.81,
+    "cord": {
+     "lat": 12.979627,
+     "lon": 80.164805
+    },
+    "arrival": {
+     "scheduled": "21:57 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:57 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 12,
+    "stnCode": "PV",
+    "stnName": "Pallavaram",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 18.62,
+    "cord": {
+     "lat": 12.968304,
+     "lon": 80.152478
+    },
+    "arrival": {
+     "scheduled": "21:59 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "21:59 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 13,
+    "stnCode": "CMP",
+    "stnName": "Chrompet",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 20.91,
+    "cord": {
+     "lat": 12.951021,
+     "lon": 80.141024
+    },
+    "arrival": {
+     "scheduled": "22:01 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:01 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 14,
+    "stnCode": "TBMS",
+    "stnName": "Tambaram Sanatorium",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 22.7,
+    "cord": {
+     "lat": 12.937891,
+     "lon": 80.131953
+    },
+    "arrival": {
+     "scheduled": "22:03 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:03 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 15,
+    "stnCode": "TBM",
+    "stnName": "Tambaram",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 24.51,
+    "platform": "7",
+    "day": 1,
+    "cord": {
+     "lat": 12.926595,
+     "lon": 80.119873
+    },
+    "arrival": {
+     "scheduled": "22:05 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:07 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 16,
+    "stnCode": "PRGL",
+    "stnName": "Perungulattur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 27.94,
+    "cord": {
+     "lat": 12.906141,
+     "lon": 80.096007
+    },
+    "arrival": {
+     "scheduled": "22:08 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:08 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 17,
+    "stnCode": "VDR",
+    "stnName": "Vandalur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 30.11,
+    "cord": {
+     "lat": 12.890746,
+     "lon": 80.084202
+    },
+    "arrival": {
+     "scheduled": "22:10 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:10 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 18,
+    "stnCode": "UPM",
+    "stnName": "Urappakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 33,
+    "cord": {
+     "lat": 12.867778,
+     "lon": 80.071919
+    },
+    "arrival": {
+     "scheduled": "22:13 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:13 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 19,
+    "stnCode": "GI",
+    "stnName": "Guduvancheri",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 35.91,
+    "cord": {
+     "lat": 12.845311,
+     "lon": 80.057752
+    },
+    "arrival": {
+     "scheduled": "22:15 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:15 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 20,
+    "stnCode": "POTI",
+    "stnName": "Potheri",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 39.43,
+    "cord": {
+     "lat": 12.82095,
+     "lon": 80.03696
+    },
+    "arrival": {
+     "scheduled": "22:18 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:18 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 21,
+    "stnCode": "CTM",
+    "stnName": "Kattangulattur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 41.47,
+    "cord": {
+     "lat": 12.805851,
+     "lon": 80.026635
+    },
+    "arrival": {
+     "scheduled": "22:20 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:20 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 22,
+    "stnCode": "MMNK",
+    "stnName": "Maraimalai Nagar - Kamarajar",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 42.61,
+    "cord": {
+     "lat": 12.797251,
+     "lon": 80.020544
+    },
+    "arrival": {
+     "scheduled": "22:21 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:21 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 23,
+    "stnCode": "SKL",
+    "stnName": "Singaperumal Koil",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 47.12,
+    "cord": {
+     "lat": 12.761509,
+     "lon": 80.000773
+    },
+    "arrival": {
+     "scheduled": "22:25 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:25 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 24,
+    "stnCode": "PWU",
+    "stnName": "Paranur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 50.95,
+    "cord": {
+     "lat": 12.732209,
+     "lon": 79.984166
+    },
+    "arrival": {
+     "scheduled": "22:29 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:29 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 25,
+    "stnCode": "CGL",
+    "stnName": "Chengalpattu Junction",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 55.49,
+    "platform": "6",
+    "day": 1,
+    "cord": {
+     "lat": 12.69317,
+     "lon": 79.98129
+    },
+    "arrival": {
+     "scheduled": "22:33 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:35 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 26,
+    "stnCode": "TRX",
+    "stnName": "Tirumani",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 58.51,
+    "cord": {
+     "lat": 12.66726,
+     "lon": 79.98894
+    },
+    "arrival": {
+     "scheduled": "22:35 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:35 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 27,
+    "stnCode": "OV",
+    "stnName": "Ottivakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 64.06,
+    "cord": {
+     "lat": 12.62224,
+     "lon": 79.97512
+    },
+    "arrival": {
+     "scheduled": "22:39 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:39 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 28,
+    "stnCode": "PTM",
+    "stnName": "Padalam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 68.65,
+    "cord": {
+     "lat": 12.59003,
+     "lon": 79.95054
+    },
+    "arrival": {
+     "scheduled": "22:42 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:42 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 29,
+    "stnCode": "KGZ",
+    "stnName": "Karunguzhi",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 76.39,
+    "cord": {
+     "lat": 12.53238,
+     "lon": 79.91191
+    },
+    "arrival": {
+     "scheduled": "22:48 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:48 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 30,
+    "stnCode": "MMK",
+    "stnName": "Madurantakam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 80.15,
+    "cord": {
+     "lat": 12.50443,
+     "lon": 79.89324
+    },
+    "arrival": {
+     "scheduled": "22:50 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:50 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 31,
+    "stnCode": "PQM",
+    "stnName": "Pakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 86.71,
+    "cord": {
+     "lat": 12.4648,
+     "lon": 79.85034
+    },
+    "arrival": {
+     "scheduled": "22:55 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:55 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 32,
+    "stnCode": "MLMR",
+    "stnName": "Melmaruvathur",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 91.03,
+    "platform": "3",
+    "day": 1,
+    "cord": {
+     "lat": 12.42949,
+     "lon": 79.83408
+    },
+    "arrival": {
+     "scheduled": "22:58 18-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "23:00 18-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 33,
+    "stnCode": "ACK",
+    "stnName": "Acharapakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 93.86,
+    "cord": {
+     "lat": 12.40686,
+     "lon": 79.82214
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 34,
+    "stnCode": "TZD",
+    "stnName": "Tozhuppedu",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 99.96,
+    "cord": {
+     "lat": 12.36727,
+     "lon": 79.78385
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 35,
+    "stnCode": "KSGL",
+    "stnName": "Karasangal",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 104.96,
+    "cord": {
+     "lat": 12.33553,
+     "lon": 79.75116
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 36,
+    "stnCode": "OLA",
+    "stnName": "Olakur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 109.51,
+    "cord": {
+     "lat": 12.30654,
+     "lon": 79.72179
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 37,
+    "stnCode": "PCLM",
+    "stnName": "Panchalam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 114.19,
+    "cord": {
+     "lat": 12.2758,
+     "lon": 79.69242
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 38,
+    "stnCode": "TMV",
+    "stnName": "Tindivanam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 121.21,
+    "cord": {
+     "lat": 12.228811,
+     "lon": 79.651084
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 39,
+    "stnCode": "MTL",
+    "stnName": "Mailam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 130.63,
+    "cord": {
+     "lat": 12.160173,
+     "lon": 79.601863
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 40,
+    "stnCode": "NMO",
+    "stnName": "Nedi Mollyanur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 135.87,
+    "cord": {
+     "lat": 12.12933,
+     "lon": 79.56837
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 41,
+    "stnCode": "PEI",
+    "stnName": "Perani",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 139.13,
+    "cord": {
+     "lat": 12.104399,
+     "lon": 79.552898
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 42,
+    "stnCode": "VVN",
+    "stnName": "Vikravandi",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 147.21,
+    "cord": {
+     "lat": 12.03499,
+     "lon": 79.53537
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 43,
+    "stnCode": "MYP",
+    "stnName": "Mundiyampakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 152.38,
+    "cord": {
+     "lat": 11.99514,
+     "lon": 79.51187
+    },
+    "arrival": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "22:58 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 44,
+    "stnCode": "VM",
+    "stnName": "Villupuram Junction",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 157.99,
+    "platform": "5",
+    "day": 2,
+    "cord": {
+     "lat": 11.946324,
+     "lon": 79.500526
+    },
+    "arrival": {
+     "scheduled": "00:03 19-Dec",
+     "actual": "23:55 18-Dec",
+     "delay": 0
+    },
+    "departure": {
+     "scheduled": "00:05 19-Dec",
+     "actual": "00:06 19-Dec",
+     "delay": 1
+    }
+   },
+   {
+    "sequence": 45,
+    "stnCode": "KDMD",
+    "stnName": "Kandambakkam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 166.35,
+    "cord": {
+     "lat": 11.898291,
+     "lon": 79.455889
+    },
+    "arrival": {
+     "scheduled": "00:10 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "00:10 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 46,
+    "stnCode": "TVNL",
+    "stnName": "Tiruvennainallur Road",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 174.46,
+    "cord": {
+     "lat": 11.842823,
+     "lon": 79.414286
+    },
+    "arrival": {
+     "scheduled": "00:17 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "00:17 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 47,
+    "stnCode": "PRKL",
+    "stnName": "Parikkal",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 183.45,
+    "cord": {
+     "lat": 11.775754,
+     "lon": 79.371063
+    },
+    "arrival": {
+     "scheduled": "00:25 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "00:25 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 48,
+    "stnCode": "ULU",
+    "stnName": "Ulundurpet",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 194.01,
+    "cord": {
+     "lat": 11.702208,
+     "lon": 79.317903
+    },
+    "arrival": {
+     "scheduled": "00:34 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "00:34 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 49,
+    "stnCode": "MPLY",
+    "stnName": "Meppuliyur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 200.29,
+    "cord": {
+     "lat": 11.649782,
+     "lon": 79.310101
+    },
+    "arrival": {
+     "scheduled": "00:39 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "00:39 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 50,
+    "stnCode": "PVN",
+    "stnName": "Puvanur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 205.75,
+    "cord": {
+     "lat": 11.600921,
+     "lon": 79.315992
+    },
+    "arrival": {
+     "scheduled": "00:44 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "00:44 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 51,
+    "stnCode": "VRI",
+    "stnName": "Vriddhachalam Junction",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 213.39,
+    "platform": "3",
+    "day": 2,
+    "cord": {
+     "lat": 11.533333,
+     "lon": 79.315687
+    },
+    "arrival": {
+     "scheduled": "00:50 19-Dec",
+     "actual": "00:40 19-Dec",
+     "delay": 0
+    },
+    "departure": {
+     "scheduled": "00:52 19-Dec",
+     "actual": "00:53 19-Dec",
+     "delay": 1
+    }
+   },
+   {
+    "sequence": 52,
+    "stnCode": "VRT",
+    "stnName": "Vriddhachalam Town",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 214.86,
+    "cord": {
+     "lat": 11.52005,
+     "lon": 79.31168
+    },
+    "arrival": {
+     "scheduled": "00:51 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "00:51 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 53,
+    "stnCode": "TLNR",
+    "stnName": "Talanallur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 222.09,
+    "cord": {
+     "lat": 11.46981,
+     "lon": 79.26964
+    },
+    "arrival": {
+     "scheduled": "00:56 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "00:56 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 54,
+    "stnCode": "PNDM",
+    "stnName": "Pennadam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 231.7,
+    "cord": {
+     "lat": 11.40074,
+     "lon": 79.22023
+    },
+    "arrival": {
+     "scheduled": "01:02 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:02 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 55,
+    "stnCode": "ICG",
+    "stnName": "Ichchangadu",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 235.2,
+    "cord": {
+     "lat": 11.37065,
+     "lon": 79.21937
+    },
+    "arrival": {
+     "scheduled": "01:04 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:04 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 56,
+    "stnCode": "ICGH",
+    "stnName": "Ichchangadu Halt",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 236.88,
+    "cord": {
+     "lat": 11.356619,
+     "lon": 79.213757
+    },
+    "arrival": {
+     "scheduled": "01:05 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:05 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 57,
+    "stnCode": "MTUR",
+    "stnName": "Mathur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 241.41,
+    "cord": {
+     "lat": 11.3178,
+     "lon": 79.2056
+    },
+    "arrival": {
+     "scheduled": "01:08 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:08 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 58,
+    "stnCode": "SNDI",
+    "stnName": "Sendurai",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 249.62,
+    "cord": {
+     "lat": 11.2558,
+     "lon": 79.1684
+    },
+    "arrival": {
+     "scheduled": "01:14 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:14 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 59,
+    "stnCode": "VER",
+    "stnName": "Vellur Halt",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 253.42,
+    "cord": {
+     "lat": 11.24115,
+     "lon": 79.13674
+    },
+    "arrival": {
+     "scheduled": "01:16 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:16 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 60,
+    "stnCode": "OTK",
+    "stnName": "Ottakovil",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 258.16,
+    "cord": {
+     "lat": 11.21594,
+     "lon": 79.10171
+    },
+    "arrival": {
+     "scheduled": "01:19 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:19 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 61,
+    "stnCode": "ALU",
+    "stnName": "Ariyalur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 266.62,
+    "cord": {
+     "lat": 11.15017,
+     "lon": 79.06871
+    },
+    "arrival": {
+     "scheduled": "01:25 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:25 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 62,
+    "stnCode": "SLTH",
+    "stnName": "Sillakkudi",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 273.72,
+    "cord": {
+     "lat": 11.0961,
+     "lon": 79.0372
+    },
+    "arrival": {
+     "scheduled": "01:29 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:29 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 63,
+    "stnCode": "KLGM",
+    "stnName": "Kallagam",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 282.52,
+    "cord": {
+     "lat": 11.02547,
+     "lon": 79.00533
+    },
+    "arrival": {
+     "scheduled": "01:35 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:35 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 64,
+    "stnCode": "KKPM",
+    "stnName": "Kallakkudi Palanganatham",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 291.55,
+    "cord": {
+     "lat": 10.9661,
+     "lon": 78.9488
+    },
+    "arrival": {
+     "scheduled": "01:41 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:41 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 65,
+    "stnCode": "PMB",
+    "stnName": "Pullambadi",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 296.02,
+    "cord": {
+     "lat": 10.9399,
+     "lon": 78.9178
+    },
+    "arrival": {
+     "scheduled": "01:43 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:43 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 66,
+    "stnCode": "KTTR",
+    "stnName": "Kattur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 304.57,
+    "cord": {
+     "lat": 10.896,
+     "lon": 78.8553
+    },
+    "arrival": {
+     "scheduled": "01:49 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:49 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 67,
+    "stnCode": "LLI",
+    "stnName": "Lalgudi",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 309.85,
+    "cord": {
+     "lat": 10.8758,
+     "lon": 78.81399
+    },
+    "arrival": {
+     "scheduled": "01:52 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:52 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 68,
+    "stnCode": "MAND",
+    "stnName": "Mandurai",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 312.95,
+    "cord": {
+     "lat": 10.87309,
+     "lon": 78.78561
+    },
+    "arrival": {
+     "scheduled": "01:54 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:54 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 69,
+    "stnCode": "VLDE",
+    "stnName": "Valadi",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 315.99,
+    "cord": {
+     "lat": 10.87237,
+     "lon": 78.75795
+    },
+    "arrival": {
+     "scheduled": "01:56 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:56 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 70,
+    "stnCode": "BXS",
+    "stnName": "Pichchandarkovil",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 320.28,
+    "cord": {
+     "lat": 10.8816,
+     "lon": 78.71993
+    },
+    "arrival": {
+     "scheduled": "01:59 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "01:59 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 71,
+    "stnCode": "UKV",
+    "stnName": "Uttamarkovil",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 322.39,
+    "cord": {
+     "lat": 10.87771,
+     "lon": 78.70211
+    },
+    "arrival": {
+     "scheduled": "02:00 20-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "02:00 20-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 72,
+    "stnCode": "SRGM",
+    "stnName": "Srirangam",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 324.74,
+    "platform": null,
+    "day": 2,
+    "cord": {
+     "lat": 10.85774,
+     "lon": 78.6962
+    },
+    "arrival": {
+     "scheduled": "02:02 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "02:04 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 73,
+    "stnCode": "TPTN",
+    "stnName": "Tiruchchirappalli Town",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 328.19,
+    "cord": {
+     "lat": 10.82942,
+     "lon": 78.70309
+    },
+    "arrival": {
+     "scheduled": "02:15 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "02:15 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 74,
+    "stnCode": "XX-GOCB",
+    "stnName": "Ponmalai Golden Rock Bypass Cabin",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 332.2,
+    "cord": {
+     "lat": 10.79941,
+     "lon": 78.72076
+    },
+    "arrival": {
+     "scheduled": "02:29 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "02:29 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 75,
+    "stnCode": "GOC",
+    "stnName": "Ponmalai (Golden Rock)",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 333.78,
+    "cord": {
+     "lat": 10.79244,
+     "lon": 78.71009
+    },
+    "arrival": {
+     "scheduled": "02:35 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "02:35 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 76,
+    "stnCode": "TPJ",
+    "stnName": "Tiruchchirappalli Junction",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 336.15,
+    "platform": "4",
+    "day": 2,
+    "cord": {
+     "lat": 10.794457,
+     "lon": 78.689492
+    },
+    "arrival": {
+     "scheduled": "02:45 19-Dec",
+     "actual": "02:27 19-Dec",
+     "delay": 0
+    },
+    "departure": {
+     "scheduled": "02:50 19-Dec",
+     "actual": "02:53 19-Dec",
+     "delay": 3
+    }
+   },
+   {
+    "sequence": 77,
+    "stnCode": "PUG",
+    "stnName": "Punggudi",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 345.51,
+    "cord": {
+     "lat": 10.74739,
+     "lon": 78.61937
+    },
+    "arrival": {
+     "scheduled": "02:52 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "02:52 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 78,
+    "stnCode": "KLS",
+    "stnName": "Kolatur",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 355.16,
+    "cord": {
+     "lat": 10.6997,
+     "lon": 78.54658
+    },
+    "arrival": {
+     "scheduled": "03:00 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "03:00 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 79,
+    "stnCode": "SMDM",
+    "stnName": "Samudram",
+    "isHalt": false,
+    "status": "arrived",
+    "distance": 363.07,
+    "cord": {
+     "lat": 10.65259,
+     "lon": 78.49319
+    },
+    "arrival": {
+     "scheduled": "03:06 19-Dec",
+     "actual": null,
+     "delay": null
+    },
+    "departure": {
+     "scheduled": "03:06 19-Dec",
+     "actual": null,
+     "delay": null
+    }
+   },
+   {
+    "sequence": 80,
+    "stnCode": "MPA",
+    "stnName": "Manaparai",
+    "isHalt": true,
+    "status": "arrived",
+    "distance": 372.79,
+    "platform": "2",
+    "day": 2,
+    "cord": {
+     "lat": 10.608131,
+     "lon": 78.419082
+    },
+    "arrival": {
+     "scheduled": "03:14 19-Dec",
+     "actual": "03:21 19-Dec",
+     "delay": 7
+    },
+    "departure": {
+     "scheduled": "03:15 19-Dec",
+     "actual": "03:22 19-Dec",
+     "delay": 7
+    }
+   }
+  ],
+  "_provider": "wimt"
+ }
+}

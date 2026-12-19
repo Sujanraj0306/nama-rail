@@ -1,0 +1,61 @@
+{
+ "success": true,
+ "data": {
+  "train": {
+   "trainNo": "12510",
+   "trainName": "GHY SMVB EXP",
+   "from": "PER",
+   "to": "SMVB",
+   "fromStationName": "Perambur",
+   "toStationName": "Smvt Bengaluru",
+   "distance": 347,
+   "travelClass": "SL",
+   "quota": "GN"
+  },
+  "fare": {
+   "baseFare": 220,
+   "reservationCharge": 20,
+   "superfastCharge": 30,
+   "serviceTax": 0,
+   "totalFare": 270
+  },
+  "availability": [
+   {
+    "date": "22-12-2026",
+    "status": "WAITLIST",
+    "availabilityText": "Regret",
+    "rawStatus": "REGRET",
+    "prediction": "No More Booking",
+    "predictionPercentage": 0,
+    "canBook": false
+   },
+   {
+    "date": "23-12-2026",
+    "status": "WAITLIST",
+    "availabilityText": "Regret",
+    "rawStatus": "REGRET",
+    "prediction": "No More Booking",
+    "predictionPercentage": 0,
+    "canBook": false
+   },
+   {
+    "date": "24-12-2026",
+    "status": "WAITLIST",
+    "availabilityText": "Regret",
+    "rawStatus": "REGRET",
+    "prediction": "No More Booking",
+    "predictionPercentage": 0,
+    "canBook": false
+   },
+   {
+    "date": "29-12-2026",
+    "status": "WAITLIST",
+    "availabilityText": "Regret",
+    "rawStatus": "REGRET",
+    "prediction": "No More Booking",
+    "predictionPercentage": 0,
+    "canBook": false
+   }
+  ]
+ }
+}

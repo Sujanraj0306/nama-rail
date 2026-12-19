@@ -91,6 +91,11 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
   const allGone = sorted.length + routes.length > 0 && sorted.every((o) => left([o])) && routes.every((x) => left(x.legs));
   const direct = all ? sorted : sorted.slice(0, 5);
   const oldDirect = r.source === 'live' && r.meta?.directSource === 'timetable2016' && r.direct.length > 0;
+  // 2016 trains never look like current data: a warning first, the list folded away, a confirm before tracking them
+  const allOld = r.source === 'timetable';
+  const [showOld, setShowOld] = useState(false);
+  const [confirm, setConfirm] = useState('');
+  const oldCount = allOld ? r.direct.length + r.oneChange.length : oldDirect ? r.direct.length : 0;
 
   async function track(key: string, opts: Option[]) {
     setBusy(key); setErr('');
@@ -102,12 +107,23 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
       navigate(`/t/${c.token}`);
     } catch (e: any) { setErr(errText(e, lang)); } finally { setBusy(''); }
   }
-  const actions = (key: string, opts: Option[], bookUrl: string) => (
+  const actions = (key: string, opts: Option[], bookUrl: string, old = allOld) => (<>
     <div className="opt-actions">
       <a className="btn secondary" href={bookUrl} target="_blank" rel="noopener">{t.book}<Icon name="external" size={15} /></a>
-      {opts.every((o) => o.runsOnDate || o.runningDaysUnknown) && !left(opts) && <button className="primary" disabled={!!busy} onClick={() => track(key, opts)}>{busy === key ? '…' : t.trackTrip}</button>}
+      {opts.every((o) => o.runsOnDate || o.runningDaysUnknown) && !left(opts) && confirm !== key &&
+        <button className="primary" disabled={!!busy} onClick={() => (old ? setConfirm(key) : track(key, opts))}>{busy === key ? '…' : t.trackTrip}</button>}
     </div>
-  );
+    {confirm === key && (
+      <div className="banner note confirm-old" role="alertdialog" aria-label={t.trackOld}>
+        <Icon name="warn" size={18} />
+        <div><p>{t.confirmOld}</p>
+          <div className="opt-actions">
+            <button className="secondary" onClick={() => setConfirm('')}>{t.cancelOld}</button>
+            <button className="primary" disabled={!!busy} onClick={() => track(key, opts)}>{busy === key ? '…' : t.trackOld}</button>
+          </div></div>
+      </div>
+    )}
+  </>);
 
   async function askChanges() {
     setMore(true); setErr('');
@@ -125,10 +141,18 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
         {/* 'Checked …' only next to live trains that came back, never next to the 2016 timetable or an empty list */}
         {r.source === 'live' && (r.direct.length > 0 || r.oneChange.length > 0) && <span className="small muted"><span className="dot" />{checkedText(r.checkedAt, Date.now(), (x) => time(x, lang), lang)}</span>}
       </div>
-      {r.note && <div className="banner note"><Icon name="info" size={18} /><span>{noteText(r.noteCode, r.note, lang)}</span></div>}
+      {oldCount > 0 && (
+        <div className="banner note live-down" role="alert">
+          <Icon name="warn" size={18} />
+          <div><b>{t.liveDown}</b><p className="small">{t.liveDownSub}</p>
+            <button className="link" aria-expanded={showOld} onClick={() => setShowOld(!showOld)}>{showOld ? t.hideOld : t.showOld(oldCount)}<Icon name="down" size={15} /></button></div>
+        </div>
+      )}
+      {r.note && !(allOld && r.noteCode === 'timetable2016') && <div className="banner note"><Icon name="info" size={18} /><span>{noteText(r.noteCode, r.note, lang)}</span></div>}
       {allGone && <div className="banner note"><Icon name="clock" size={18} /><span>{t.allDeparted}</span></div>}
       {err && <p className="error" role="alert">{err}</p>}
 
+      {(showOld || !(allOld || oldDirect)) && <>
       <h3 className="over">{t.direct} · {r.direct.length}</h3>
       {/* the live direct search failed: the 2016 timetable's trains, tagged, or a plain "could not check" (never "none") */}
       {oldDirect && <p className="small muted">{t.directOld}</p>}
@@ -136,13 +160,14 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
         <article className="card slim opt" key={`${o.trainNo}-${o.dep}`}>
           <TrainRow o={o} t={t} lang={lang} cls={r.cls} gone={left([o])} old={oldDirect} />
           <Price fare={o.fare && { total: o.fare.total, per: o.fare.perPerson }} pax={r.pax} known={r.source === 'live'} t={t} />
-          {actions(`d${o.trainNo}${o.dep}`, [o], o.bookUrl)}
+          {actions(`d${o.trainNo}${o.dep}`, [o], o.bookUrl, allOld || oldDirect)}
         </article>
       )) : <p className="muted small empty">{r.meta?.directFailed ? t.directFailed : t.noDirect}</p>}
       {r.direct.length > 5 && !all && <button className="link" onClick={() => setAll(true)}>{t.showAll(r.direct.length)}<Icon name="down" size={16} /></button>}
+      </>}
 
       {/* two stations of one city: no one-change routes are looked for, so no such section */}
-      {!r.meta?.sameCity && <>
+      {!r.meta?.sameCity && (showOld || !allOld) && <>
         <h3 className="over" id="one-change">{t.oneChange} · {r.oneChange.length}</h3>
         {routes.length ? routes.map((rt) => <RouteCard key={`${rt.legs[0].trainNo}-${rt.legs[1].trainNo}-${rt.legs[1].dep}`} rt={rt} r={r} t={t} lang={lang} actions={actions} gone={left(rt.legs)} />)
           : <p className="muted small empty">{skipped ? t.changesSkipped : t.noChange}</p>}

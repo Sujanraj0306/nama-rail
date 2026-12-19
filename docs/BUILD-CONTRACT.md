@@ -38,7 +38,7 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - `fareLookup(no, from, to, 'DD-MM-YYYY', cls, 'GN')` → data.totalFare (number). `getAvailability(no, from, to, date, cls, 'GN')`
     → data.availability[]{date, status, availabilityText, canBook}. Both fail for days the train does not run from that station:
     only call them for a date matching running_days. Many trains have no fare data: fail soft (no fare shown, not an error).
-- **Budget**: plan limit `RAILKIT_MONTHLY_LIMIT` (default 10000). Count every SDK call per day and per month in DynamoDB
+- **Budget**: plan limit `RAILKIT_MONTHLY_LIMIT` (default 20000, the Scale plan; 600 calls per 10 min). Count every SDK call per day and per month in DynamoDB
   (`pk: 'RAILKIT', sk: 'D#YYYY-MM-DD'` and `'M#YYYY-MM'`, atomic ADD). At 90% of the monthly limit stop calling and fall back
   to cache/timetable with an honest note. Log one line per call: `railkit <fn> <ms> ok|fail month=<n>` (no keys, no PNRs).
   An answer saying the quota is used up (or the key is not subscribed) pauses every call for an hour, a plain 429 for a

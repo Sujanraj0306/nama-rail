@@ -59,7 +59,7 @@ describe('railkit wrapper', () => {
     expect(sdk.fareLookup).toHaveBeenCalledTimes(3);
     vi.unstubAllEnvs(); vi.stubEnv('RAPIDAPI_KEY', 'test-key-not-real');
     const { dailyCap } = await import('./budget');
-    expect(dailyCap()).toBe(900); // 10000 a month: 9000 usable, 900 a day
+    expect(dailyCap()).toBe(1800); // 20000 a month (Scale plan): 18000 usable, 1800 a day
   });
 
   it('timeouts and thrown errors fail soft', async () => {

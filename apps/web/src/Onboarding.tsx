@@ -83,8 +83,10 @@ export function Onboarding({ lang }: { lang: Lang }) {
         {num === '' && <p className="small muted">{t.noWa}</p>}
         {num && (
           <div className="ob-actions">
-            <button className="secondary wide" onClick={() => { downloadVcf(num, location.origin); setActed(true); }}><Icon name="download" size={17} />{t.saveContact}</button>
+            {/* The wa.me link opens the chat even where WhatsApp's contact search cannot find a business test number. */}
             <a className="btn primary wide" href={waLink(num, 'Hi')} target="_blank" rel="noopener" onClick={() => setActed(true)}><Icon name="message" size={17} />{t.sayHi}</a>
+            <button className="link wide" onClick={() => { downloadVcf(num, location.origin); setActed(true); }}><Icon name="download" size={15} />{t.saveContact}</button>
+            <p className="small muted">{t.waTip}</p>
           </div>
         )}
         {s && (

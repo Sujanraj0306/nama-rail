@@ -25,7 +25,7 @@ const D = {
     offline: 'No network. Connect and try again.', welcome: 'You are signed in',
     // onboarding
     obTitle: 'Save Nama Rail on WhatsApp', obLine: "Get your trip status there when you can't open the app.",
-    saveContact: 'Save contact', sayHi: 'Say hi on WhatsApp', waOptIn: 'Send my trip alerts on WhatsApp too',
+    saveContact: 'Save contact', sayHi: 'Say hi on WhatsApp', waTip: 'Tap Say hi to open the chat. If WhatsApp says the saved number is not on WhatsApp, the Say hi button still works.', waOptIn: 'Send my trip alerts on WhatsApp too',
     waOptInSub: 'Only when the risk to a connection changes. Reply STOP to end.', skip: 'Skip', done: 'Done',
     noWa: 'WhatsApp is not set up on this server yet. You can do this later from the menu.',
     // station banner
@@ -52,7 +52,7 @@ const D = {
     wrongCode: (left: number) => `गलत कोड। ${left} कोशिश बाकी।`,
     offline: 'नेटवर्क नहीं है। जुड़ने के बाद फिर कोशिश करें।', welcome: 'आप साइन इन हैं',
     obTitle: 'Nama Rail को WhatsApp पर सेव करें', obLine: 'ऐप न खुले तब भी वहाँ अपनी यात्रा की स्थिति पाएँ।',
-    saveContact: 'कॉन्टैक्ट सेव करें', sayHi: 'WhatsApp पर Hi भेजें', waOptIn: 'मेरे यात्रा अलर्ट WhatsApp पर भी भेजें',
+    saveContact: 'कॉन्टैक्ट सेव करें', sayHi: 'WhatsApp पर Hi भेजें', waTip: 'चैट खोलने के लिए Hi भेजें दबाएँ। अगर WhatsApp कहे कि सेव किया नंबर WhatsApp पर नहीं है, तब भी Hi भेजें बटन काम करता है।', waOptIn: 'मेरे यात्रा अलर्ट WhatsApp पर भी भेजें',
     waOptInSub: 'सिर्फ़ तब जब कनेक्शन का जोखिम बदले। बंद करने के लिए STOP भेजें।', skip: 'छोड़ें', done: 'हो गया',
     noWa: 'इस सर्वर पर अभी WhatsApp चालू नहीं है। आप बाद में मेन्यू से कर सकते हैं।',
     stationSoon: 'आपका स्टेशन आने वाला है', dismiss: 'छिपाएँ',
