@@ -97,3 +97,31 @@ describe('route line kept per train and on the leg', () => {
     expect(l.path).toBeUndefined();
   });
 });
+
+describe('the leg line uses every station passed from the boarding station (no straight first stretch)', () => {
+  const rows = [
+    { sequence: 1, stnCode: 'CBE', stnName: 'Coimbatore Jn', isHalt: true, cord: { lat: 11.0018, lon: 76.9663 } },
+    { sequence: 2, stnCode: 'PLMD', stnName: 'Peelamedu', isHalt: false, cord: {} },
+    { sequence: 3, stnCode: 'IGU', stnName: 'Irugur Jn', isHalt: false, cord: { lat: 0, lon: 0 } },
+    { sequence: 4, stnCode: 'TUP', stnName: 'Tiruppur', isHalt: true, cord: { lat: 11.1085, lon: 77.3411 } },
+    { sequence: 5, stnCode: 'ED', stnName: 'Erode Jn', isHalt: true, cord: { lat: 11.3428, lon: 77.7274 } },
+  ];
+  const coords: Record<string, { lat: number; lon: number }> = { PLMD: { lat: 11.0287, lon: 77.0124 }, IGU: { lat: 11.0187, lon: 77.0687 } };
+  it('a station with no coordinates from the feed takes them from the station list instead of being dropped', () => {
+    const old = routeFromTrack({ route: rows })!;
+    expect(old.stns.map((s) => s.code)).toEqual(['CBE', 'TUP', 'ED']); // without the list: a straight jump CBE -> TUP
+    const r = routeFromTrack({ route: rows }, (c) => coords[c])!;
+    expect(r.stns.map((s) => s.code)).toEqual(['CBE', 'PLMD', 'IGU', 'TUP', 'ED']);
+    expect(r.path[1]).toEqual([11.0287, 77.0124]);
+    expect(sliceRoute(r, 'CBE', 'ED')!.stns.length).toBe(5);
+  });
+  it('a later line with more stations replaces the leg\'s first one; a poorer one does not', () => {
+    const l: any = { from: 'CBE', to: 'ED' };
+    expect(setPath(l, routeFromTrack({ route: rows })!)).toBe(true);
+    expect(l.pathStns.length).toBe(3);
+    expect(setPath(l, routeFromTrack({ route: rows }, (c) => coords[c])!)).toBe(true);
+    expect(l.pathStns.length).toBe(5);
+    expect(setPath(l, routeFromTrack({ route: rows })!)).toBe(false);
+    expect(l.pathStns.length).toBe(5);
+  });
+});

@@ -289,7 +289,7 @@ const trimTrack = (d: any) => ({
   status: d?.status, statusText: d?.statusText, isLive: d?.isLive, delayMinutes: d?.delayMinutes, lastUpdatedAt: d?.lastUpdatedAt,
   currentLocation: d?.currentLocation ? { stnCode: d.currentLocation.stnCode, status: d.currentLocation.status, delayMinutes: d.currentLocation.delayMinutes } : undefined,
   // every station passed (non-halts too) as a compact line for the map (route.ts); the rows below keep halts only
-  line: routeFromTrack(d) ?? undefined,
+  line: routeFromTrack(d, station) ?? undefined,
   // intermediate (non-halt) points carry scheduled times only, so they add nothing to the delay
   route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false)
     .map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure, ...(platformOf(r?.platform) ? { platform: platformOf(r.platform) } : {}) })),
@@ -368,7 +368,7 @@ export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: 
   const cancelled = /cancel/i.test(`${r.data?.status ?? ''} ${r.data?.statusText ?? ''}`);
   // a diverted or rescheduled train is news even when the reading is not live (a rescheduled run has not started)
   const fact = trainFactOf(r.data, r.at);
-  const ln = routeFromTrack(r.data), line = ln ? { line: ln } : {};
+  const ln = routeFromTrack(r.data, station), line = ln ? { line: ln } : {};
   if (!cancelled && staleTrack(r.data, r.at)) return fact ? { obs: null, failed: false, fact, ...line } : { obs: null, failed: true, reason: 'stale', ...line };
   return { obs: parseTrack(trainNo, startYmd, r.data, r.at, leg), failed: false, ...(fact ? { fact } : {}), ...line };
 }

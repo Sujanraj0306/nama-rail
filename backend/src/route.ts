@@ -18,18 +18,21 @@ const fin = (x: unknown) => (x === null || x === undefined || x === '' ? undefin
 
 /**
  * The compact line from a trackTrainV2 answer (raw, or the trimmed `line` already built). Points in route order, rounded
- * to 4 decimals, the same point twice in a row kept once; points with no coordinates are skipped. Null under 2 points.
+ * to 4 decimals, the same point twice in a row kept once. A station the feed gives no coordinates for takes them from
+ * `coordOf` (the station list): skipping it dropped the station and drew a straight jump over it (the boarding station
+ * missing meant no line for the leg at all). Points with no coordinates anywhere are skipped. Null under 2 points.
  */
-export function routeFromTrack(d: any): TrainRoute | null {
+export function routeFromTrack(d: any, coordOf?: (code: string) => { lat: number; lon: number } | undefined): TrainRoute | null {
   if (d?.line?.path && d?.line?.stns) return validRoute(d.line);
   const rows: any[] = (Array.isArray(d?.route) ? d.route : []).slice().sort((a: any, b: any) => (fin(a?.sequence) ?? 0) - (fin(b?.sequence) ?? 0));
   const path: RoutePt[] = [], stns: RouteStn[] = [];
   for (const r of rows) {
-    const lat = fin(r?.cord?.lat ?? r?.cord?.latitude), lon = fin(r?.cord?.lon ?? r?.cord?.lng ?? r?.cord?.longitude);
+    const code = String(r?.stnCode ?? '').trim().toUpperCase();
+    let lat = fin(r?.cord?.lat ?? r?.cord?.latitude), lon = fin(r?.cord?.lon ?? r?.cord?.lng ?? r?.cord?.longitude);
+    if ((lat === undefined || lon === undefined || (lat === 0 && lon === 0)) && code && coordOf) { const c = coordOf(code); lat = fin(c?.lat); lon = fin(c?.lon); }
     if (lat === undefined || lon === undefined || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) continue;
     const p: RoutePt = [r4(lat), r4(lon)], prev = path[path.length - 1];
     if (!prev || prev[0] !== p[0] || prev[1] !== p[1]) path.push(p);
-    const code = String(r?.stnCode ?? '').trim().toUpperCase();
     if (code) stns.push({ code, name: String(r?.stnName ?? code).trim() || code, i: path.length - 1, halt: r?.isHalt !== false });
   }
   return path.length >= 2 ? { path, stns } : null;
@@ -54,6 +57,12 @@ export function sliceRoute(r: TrainRoute, from: string, to: string): TrainRoute 
   const sa = r.stns[a], sb = r.stns[a + 1 + bRel];
   if (sb.i <= sa.i) return null;
   return { path: r.path.slice(sa.i, sb.i + 1), stns: r.stns.slice(a, a + 2 + bRel).map((s) => ({ ...s, i: s.i - sa.i })) };
+}
+
+/** True when `next` covers the leg better than `cur` (more stations, else more points): a newer line replaces the old one. */
+export function betterPath(cur: { path?: RoutePt[]; pathStns?: RouteStn[] }, next: TrainRoute): boolean {
+  const cs = cur.pathStns?.length ?? 0, cp = cur.path?.length ?? 0;
+  return !cp || next.stns.length > cs || (next.stns.length === cs && next.path.length > cp);
 }
 
 const KEEP_DAYS = 30;

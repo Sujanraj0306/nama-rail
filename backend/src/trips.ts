@@ -12,7 +12,7 @@ import type { CallState } from './callreminder';
 import { duePairs, KnownRoad, ROAD_TIMEOUT_MS, roadLookup, roadsFor } from './road';
 import { demoWeather, WeatherState, weatherView } from './weather';
 import { factView } from './facts';
-import { loadRoute, saveRoute, sliceRoute, TrainRoute } from './route';
+import { betterPath, loadRoute, saveRoute, sliceRoute, TrainRoute } from './route';
 
 export { UserError };
 /** A leg as stored on a trip (rail.ts): ticket class, run date, where its stop times came from, and when. */
@@ -877,7 +877,7 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
     if (l.arrivedAt || now < l.schedDep - 3 * H || now > l.schedArr + 6 * H) return;
     const r = await liveFeed(l.trainNo, l.runDate ?? istYmd(l.schedDep), { from: l.from, to: l.to }, now);
     // the route line through every station passed comes with the same answer (no extra call): kept per train and on the leg
-    if (r.line) { await saveRoute(l.trainNo, r.line, now); if (!l.path) setPath(l, r.line); }
+    if (r.line) { await saveRoute(l.trainNo, r.line, now); setPath(l, r.line); }
     // the train itself cancelled / diverted / rescheduled: a new kind replaces it; a later normal running reading (no such
     // words, a live observation) clears it so the card never contradicts the live status (factSent stays: no second push)
     if (r.fact && r.fact.kind !== l.fact?.kind) l.fact = r.fact;
@@ -897,7 +897,8 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
 /** The leg's part of a train's route line; nothing when the leg's stations are not on it. */
 export function setPath(l: TripLeg, line: TrainRoute): boolean {
   const part = sliceRoute(line, l.from, l.to);
-  if (!part) return false;
+  // a newer line replaces the leg's only when it covers more (a first line with stations missing is not kept for good)
+  if (!part || !betterPath(l, part)) return false;
   l.path = part.path; l.pathStns = part.stns;
   return true;
 }
