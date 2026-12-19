@@ -106,3 +106,11 @@ dialog.sheet::backdrop{background:rgba(10,26,51,.45);backdrop-filter:blur(2px)}
 .email-in:focus{border-color:var(--blue);box-shadow:0 0 0 4px var(--blue-50);background:#fff;outline:none}
 .email-in.bad{border-color:#F04438}
 .who small.email{display:block;color:var(--mute);font-size:12px}
+/* "Call me before my station" and the full-screen station alarm (CallReminder.tsx) */
+.call-reminder{display:flex;flex-direction:column;gap:10px}
+.call-reminder .note{margin:0;color:#8A4B00}
+.reminders{margin:8px 0 0}
+.station-alarm{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:32px;text-align:center;color:#fff;background:linear-gradient(160deg,#1667F2,#0B3FA8)}
+.station-alarm h1{margin:0;font-size:2rem;line-height:1.2}
+.station-alarm p{margin:0;font-size:1.1rem}
+.station-alarm .primary{max-width:320px;background:#fff;color:#0B3FA8}

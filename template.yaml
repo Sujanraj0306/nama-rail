@@ -22,6 +22,12 @@ Parameters:
   # Show WhatsApp in the app (sign-in with WhatsApp, Save contact, Say hi). Off until Meta verifies the business.
   # Changeable without a deploy: the table row CONFIG / FLAGS { waEnabled: true|false } wins over this (flags.ts).
   WaEnabled: { Type: String, Default: 'false', AllowedValues: ['true', 'false'] }
+  # WhatsApp updates per trip (twilio.ts, limited testing): which transport sends them, and the one tester joined to the
+  # Twilio sandbox. The table row CONFIG / FLAGS { waProvider, waTrialNumber } wins over these (flags.ts).
+  WaProvider: { Type: String, Default: 'off', AllowedValues: [twilio, meta, 'off'] }
+  WaTrialNumber: { Type: String, NoEcho: true, Default: '' }
+  # Optional approved Twilio Content template (HX...) for WhatsApp updates outside the 24-hour window. Empty: skipped.
+  TwilioWaContentSid: { Type: String, Default: '' }
   # Sign-in emails a day for everyone. Cognito's built-in email (no SES) sends about 50 a day per account.
   EmailDailyCap: { Type: Number, Default: 45, MinValue: 1 }
   LlmProvider: { Type: String, Default: anthropic, AllowedValues: [anthropic, bedrock, 'off'] }
@@ -35,6 +41,15 @@ Parameters:
   # Only the hotels function holds it. Empty: no web results.
   SearchApiKey: { Type: String, NoEcho: true, Default: '' }
   SearchProvider: { Type: String, Default: tavily, AllowedValues: [tavily, serper] }
+  # Twilio (callreminder.ts, "Call me before my station"): voice calls from TwilioFrom. Empty: no calls. A trial account
+  # reaches only numbers verified in Twilio. WaFrom/WaJoin are kept for Twilio WhatsApp (not used by the calls).
+  TwilioAccountSid: { Type: String, NoEcho: true, Default: '' }
+  TwilioAuthToken: { Type: String, NoEcho: true, Default: '' }
+  TwilioFrom: { Type: String, NoEcho: true, Default: '' }
+  TwilioWaFrom: { Type: String, NoEcho: true, Default: '' }
+  TwilioWaJoin: { Type: String, NoEcho: true, Default: '' }
+  # Reminder calls a day for everyone (IST days); each account also has 3 a day.
+  TwilioDailyCap: { Type: Number, Default: 60, MinValue: 1 }
   # RailKit plan calls per month; the app stops calling at 90% and falls back to cache/timetable with a note.
   RailkitMonthlyLimit: { Type: Number, Default: 20000, MinValue: 1 }
   # New accounts can't create CloudFront until AWS verifies them; 'false' serves the app from API Gateway (still https).
@@ -68,6 +83,9 @@ Globals:
         WA_VERIFY: !Ref WaVerify
         WA_TEMPLATE: !Ref WaTemplate
         WA_ENABLED: !Ref WaEnabled
+        WA_PROVIDER: !Ref WaProvider
+        WA_TRIAL_NUMBER: !Ref WaTrialNumber
+        TWILIO_WA_CONTENT_SID: !Ref TwilioWaContentSid
         LLM_PROVIDER: !Ref LlmProvider
         RAILKIT_MONTHLY_LIMIT: !Ref RailkitMonthlyLimit
         GOOGLE_PLACES_DAILY_CAP: !Ref GooglePlacesDailyCap
@@ -109,6 +127,13 @@ Resources:
           # behind CloudFront the caller's address comes from CloudFront-Viewer-Address (per-address limits, limits.ts)
           BEHIND_CDN: !If [HasCdn, '1', '']
           GOOGLE_MAPS_KEY: !Ref GoogleMapsKey
+          # "Call me before my station": the test call (ApiFn) and the reminder calls (TickFn)
+          TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+          TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
+          TWILIO_FROM: !Ref TwilioFrom
+          TWILIO_WA_FROM: !Ref TwilioWaFrom
+          TWILIO_WA_JOIN: !Ref TwilioWaJoin
+          TWILIO_DAILY_CAP: !Ref TwilioDailyCap
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         # Claude Haiku 4.5 only (llm.ts), through a cross-region inference profile or directly
@@ -152,6 +177,12 @@ Resources:
           WA_TOKEN: !Ref WaToken
           # The tick never calls Places (no key here); it only needs to know whether to queue Google place-ID prefetches.
           GOOGLE_PLACES_ON: !If [HasGoogleMaps, '1', '0']
+          TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+          TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
+          TWILIO_FROM: !Ref TwilioFrom
+          TWILIO_WA_FROM: !Ref TwilioWaFrom
+          TWILIO_WA_JOIN: !Ref TwilioWaJoin
+          TWILIO_DAILY_CAP: !Ref TwilioDailyCap
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
       Events:

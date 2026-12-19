@@ -1,13 +1,14 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { maskPnr } from '@nama/engine';
-import { put, query, ttl } from '../db';
-import { notifyOnce, pushKey, vapid } from '../notify';
+import { get, put, query, ttl } from '../db';
+import { getAppUrl, notifyOnce, pushKey, vapid } from '../notify';
 import { buildRecovery, buildTrainRecovery } from '../recovery';
 import { latestDelays } from '../weather';
 import { stayFor } from '../stay';
-import { validDevice, addLegs, createTrip, deleteTrip, mayDelete, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
+import { validDevice, mutate, addLegs, createTrip, deleteTrip, mayDelete, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
-import { parseIncoming } from '../whatsapp';
+import { Incoming, parseIncoming, viaTwilio } from '../whatsapp';
+import { readMenuReply, recordInbound, setTripWa, tripWaOn, twaFrom, twaJoin, validTwilioSignature } from '../twilio';
 import { handleIncoming } from '../bot';
 import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
@@ -15,7 +16,8 @@ import { authRoutes, meRoutes, rawBody, userFromRequest, verifyWebhookSignature 
 import { linkTrips } from '../accounts';
 import { allows, clientIp, hasBudget, spend } from '../limits';
 import { stepArrivals } from '../arrivals';
-import { waEnabled } from '../flags';
+import { callView, placeCall, testStation } from '../callreminder';
+import { digits, waEnabled, waProvider, waTrialNumber } from '../flags';
 import { devLast, devMailOn } from '../devmail';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -76,6 +78,53 @@ async function whatsapp(body: any) {
   for (const m of parseIncoming(body)) await handleIncoming(m);
 }
 
+const TWIML: APIGatewayProxyResultV2 = { statusCode: 200, headers: { 'content-type': 'text/xml' }, body: '<?xml version="1.0" encoding="UTF-8"?><Response/>' };
+
+/**
+ * Twilio WhatsApp webhook (form-encoded). Only calls signed with TWILIO_AUTH_TOKEN get in (X-Twilio-Signature over the
+ * public URL: the app URL, or the request's own host). Answered with empty TwiML; the bot's replies go through the
+ * Messages API (twilio.ts). Only while WA_PROVIDER is twilio, and only from the trial number.
+ */
+async function twilioWebhook(e: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
+  const params: Record<string, string> = Object.fromEntries(new URLSearchParams(rawBody(e).toString('utf8')));
+  const token = process.env.TWILIO_AUTH_TOKEN ?? '';
+  if (!token) { if (!process.env.LOCAL_DB) return json(503, { error: 'Twilio is not set up' }); }
+  else {
+    const qs = e.rawQueryString ? `?${e.rawQueryString}` : '';
+    const urls = [`${(await getAppUrl()).replace(/\/+$/, '')}/api/twilio/whatsapp${qs}`];
+    const host = header(e, 'host');
+    if (host) urls.push(`https://${host}${e.rawPath}${qs}`);
+    if (!validTwilioSignature(urls, params, header(e, 'x-twilio-signature'), token)) return json(401, { error: 'bad signature' });
+  }
+  if ((await waProvider()) !== 'twilio') return TWIML;
+  const d = digits(String(params.From ?? '').replace(/^whatsapp:/, ''));
+  if (!d || d !== (await waTrialNumber())) { console.log('twilio wa ignored: not the trial number'); return TWIML; }
+  const text = String(params.Body ?? '').trim();
+  await recordInbound(d, text);
+  if (/^join\s/i.test(text)) return TWIML; // the sandbox's own join message
+  const pick = await readMenuReply(d, text);
+  const m: Incoming = { from: d, text: pick?.title ?? text, ...(params.MessageSid ? { id: String(params.MessageSid) } : {}) };
+  if (pick?.list) m.listId = pick.id; else if (pick) m.buttonId = pick.id;
+  await viaTwilio(() => handleIncoming(m));
+  return TWIML;
+}
+
+/** The trip screen's "WhatsApp updates" switch: signed in, per trip, default off; only the trial number may turn it on. */
+async function tripWhatsapp(method: string, token: string, body: any, e: APIGatewayProxyEventV2) {
+  const u = await userFromRequest(e);
+  if (!u) return json(401, { error: 'Sign in to get WhatsApp updates.' });
+  if (!(await get(`TRIP#${token}`, 'META'))) return json(404, { error: 'Trip not found' });
+  const d = digits(u.phone);
+  const provider = await waProvider(), trial = await waTrialNumber();
+  const allowed = provider === 'twilio' && !!d && d === trial;
+  if (method === 'POST') {
+    const on = body?.on === true;
+    if (on && !allowed) return json(403, { error: 'WhatsApp updates are in limited testing.', code: 'wa-limited' });
+    await setTripWa(token, d, on);
+  } else if (method !== 'GET') return json(405, { error: 'Method not allowed' });
+  return json(200, { on: !!d && (await tripWaOn(token, d)), allowed });
+}
+
 export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
   const method = e.requestContext.http.method;
   if (!e.rawPath.startsWith('/api/')) {
@@ -87,14 +136,17 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
   // A body that is not JSON is the caller's mistake (400), never a crash. The WhatsApp webhook checks Meta's signature
   // on the raw bytes first, so an unsigned call gets its 401 before anything is read from the body.
   const parsed = parseBody(e);
-  const webhook = path === '/whatsapp' && method === 'POST';
+  const webhook = (path === '/whatsapp' || path === '/twilio/whatsapp') && method === 'POST';
   if (!parsed.ok && !webhook) return json(400, { error: BAD_BODY });
   const body = parsed.body;
   const seg = path.split('/').filter(Boolean);
   try {
     if (path === '/health') return json(200, { ok: true, time: Date.now() });
     // waEnabled (flags.ts: table row CONFIG/FLAGS, else env WA_ENABLED, else off): the app shows WhatsApp only when on
-    if (path === '/config') return json(200, { vapidPublic: (await vapid()).publicKey, whatsapp: process.env.WA_NUMBER ?? '', waEnabled: await waEnabled() });
+    if (path === '/config') return json(200, { vapidPublic: (await vapid()).publicKey, whatsapp: process.env.WA_NUMBER ?? '', waEnabled: await waEnabled(),
+      waProvider: await waProvider(), twilioWa: { number: twaFrom(), join: twaJoin() } });
+    if (path === '/twilio/whatsapp' && method === 'POST') return await twilioWebhook(e);
+    if (seg[0] === 'me' && seg[1] === 'trips' && seg[2] && seg[3] === 'whatsapp' && seg.length === 4) return await tripWhatsapp(method, seg[2], body, e);
     // local mode only: the sign-in email that would have been sent (e2e reads the code here); 404 anywhere else
     if (path === '/dev/last-email' && method === 'GET') {
       const m = devMailOn() ? devLast(String(e.queryStringParameters?.to ?? '')) : undefined;
@@ -172,7 +224,35 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       if (seg.length === 2 && method === 'GET') {
         if (!t.family) { await familyToken(t); t = (await load(t.token)) ?? t; } // trips made before family links existed
         // canDelete: this caller (account or phone) may delete the trip; the app shows "Delete trip" only then
-        return json(200, { ...(await liveView(t)), canDelete: mayDelete(t, await by(), device) });
+        const me = await by();
+        // callReminder: the call switch, shown to the trip's owner only
+        return json(200, { ...(await liveView(t)), canDelete: mayDelete(t, me, device), ...(me && t.owner === me ? { callReminder: callView(t) } : {}) });
+      }
+      // "Call me before my station" (callreminder.ts): signed-in only; a trip with no owner becomes this account's
+      if (seg[2] === 'call' && seg.length === 3 && (method === 'PUT' || method === 'POST')) {
+        const me = await by();
+        if (!me) throw new UserError('Please sign in.', 401);
+        if (t.owner && t.owner !== me) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403, 'owner-only');
+        const on = body?.on === true, night = body?.night === true, lang = body?.lang === 'hi' ? 'hi' as const : body?.lang === 'en' ? 'en' as const : undefined;
+        const { t: saved } = await mutate(t.token, (x) => {
+          if (x.owner && x.owner !== me) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403, 'owner-only');
+          x.owner = me;
+          x.call = { ...x.call, on, night, ...(lang ? { lang } : {}) };
+          if (on) delete x.call.lastError;
+        });
+        await linkTrips(me, [t.token]);
+        return json(200, { callReminder: callView(saved) });
+      }
+      if (seg[2] === 'call' && seg[3] === 'test' && seg.length === 4 && method === 'POST') {
+        const me = await by();
+        if (!me) throw new UserError('Please sign in.', 401);
+        if (t.owner !== me) throw new UserError('Sign in with the number this trip belongs to, to change it.', 403, 'owner-only');
+        if (!t.call?.on) throw new UserError('Turn the call reminder on first.');
+        const name = testStation(t, await evaluate(t));
+        const r = await placeCall(t, name);
+        // keep what the call changed (switch off when unverified, last error) on the fresh copy
+        const { t: saved } = await mutate(t.token, (x) => { x.call = { ...x.call, on: !!x.call?.on && !!t.call?.on, ...(t.call?.lastError ? { lastError: t.call.lastError } : {}) }; if (!t.call?.lastError) delete x.call.lastError; });
+        return json(200, { ...(r.ok ? { ok: true } : { ok: false, error: r.error }), callReminder: callView(saved) });
       }
       // the trip and all its rows; 404 once it is gone. Account, else the phone that made it (trips.ts mayDelete)
       if (seg.length === 2 && method === 'DELETE') return json(200, await deleteTrip(t.token, await by(), device));
