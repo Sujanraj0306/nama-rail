@@ -80,12 +80,28 @@ describe('email sign-in (local mode)', () => {
     expect((await call('POST', '/auth/start', { phone: '12345', email: 'a@b.in' })).status).toBe(400);
   });
 
-  it('the first email binds the number: another email is refused before anything is counted', async () => {
+  it('the first email binds the number: another email gets the same answer, but no email and no way in', async () => {
     const s = await call('POST', '/auth/start', { phone: '9876543210', email: 'owner@b.in' });
     expect((await call('POST', '/auth/verify', { loginId: s.body.loginId, code: await mailCode('owner@b.in') })).status).toBe(200);
-    for (let i = 0; i < 5; i++) expect(await call('POST', '/auth/start', { phone: '9876543210', email: 'stranger@b.in' })).toMatchObject({ status: 409, body: { code: 'email-mismatch' } });
-    // the owner's codes were not used up by the stranger
-    expect((await call('POST', '/auth/start', { phone: '9876543210', email: 'OWNER@b.in' })).status).toBe(200);
+    const x = await call('POST', '/auth/start', { phone: '9876543210', email: 'stranger@b.in' });
+    // same shape as a real start: the answer does not tell that the number has an account
+    expect(x).toEqual({ status: 200, body: { loginId: expect.any(String), via: 'email', emailMasked: 's***@b.in', codeSent: true } });
+    expect((await call('GET', '/dev/last-email', undefined, {}, undefined, { to: 'stranger@b.in' })).status).toBe(404);
+    for (const code of ['000000', '123456', '999999']) expect((await call('POST', '/auth/verify', { loginId: x.body.loginId, code })).status).toBe(400);
+    expect((await call('POST', '/auth/verify', { loginId: x.body.loginId, code: '111111' })).status).toBe(429);
+    // the owner still signs in with their own email
+    const o = await call('POST', '/auth/start', { phone: '9876543210', email: 'OWNER@b.in' });
+    expect((await call('POST', '/auth/verify', { loginId: o.body.loginId, code: await mailCode('owner@b.in') })).status).toBe(200);
+  });
+
+  it('an account made by WhatsApp cannot be taken by an email', async () => {
+    const { upsertUser } = await import('./accounts');
+    await upsertUser('+919876543210', { waLastInbound: Date.now() });
+    const x = await call('POST', '/auth/start', { phone: '9876543210', email: 'stranger@b.in' });
+    expect(x.status).toBe(200);
+    expect((await call('GET', '/dev/last-email', undefined, {}, undefined, { to: 'stranger@b.in' })).status).toBe(404);
+    expect((await call('POST', '/auth/verify', { loginId: x.body.loginId, code: '123456' })).status).toBe(400);
+    expect(logs.join('\n')).toContain('auth email start refused');
   });
 
   it('two emails racing for a new number: only the first to finish binds it', async () => {

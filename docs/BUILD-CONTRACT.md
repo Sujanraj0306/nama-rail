@@ -224,10 +224,14 @@ Every unit builds against this file. If you must change a shape here, keep it ba
     (WhatsApp; the app offers it only while `waEnabled`, the server keeps answering it so the bot and its tests stay as they are).
   - `POST /auth/start { phone, email }` (19 Dec, Group 0B, backward compatible) → `{ loginId, via: 'email', emailMasked:
     'a***@gmail.com', codeSent: true }`: a 6-digit code goes to the email; the account is still the phone number (Cognito
-    username = E.164). Errors carry `code` for the app's Hindi: `email-bad` 400, `email-mismatch` 409 (the number is bound
-    to another email: the first email that signs a number in stays bound to it, `USER#<phone>.emailHash`; checked before
-    anything is counted so a stranger cannot use up the owner's codes), `codes-10min` / `codes-day` / `email-cap` /
-    `email-limit` 429, `email-delivery` 502. Email logins live 10 minutes.
+    username = E.164). The first email that signs a number in stays bound to it (`USER#<phone>.emailHash`). A start for a
+    number bound to another email, or for an account made by WhatsApp that has no email yet (`waLastInbound` set: the
+    number proved itself there; its owner signs in on WhatsApp again once that is back), gets the SAME 200 answer (masked
+    typed email) but nothing is sent and every code is wrong: the answer never tells whether a number has an account or
+    which email it uses. The per-number limits are counted before that check (so a stranger can delay the owner's
+    sign-in by 10 minutes, not take it). Errors carry `code` for the app's Hindi: `email-bad` 400, `codes-10min` /
+    `codes-day` / `email-cap` / `email-limit` 429, `email-delivery` 502; `email-mismatch` 409 only from `/auth/verify`
+    when two emails raced for a new number and the other one finished first. Email logins live 10 minutes.
     Delivery: Cognito's built-in email (`EmailSendingAccount: COGNITO_DEFAULT`, no SES, from no-reply@verificationemail.com,
     **about 50 emails a day per account**) can send only Cognito's own messages (sign-up, attribute verification,
     forgot-password codes; EMAIL_OTP sign-in and email MFA need SES and the Essentials plan). So the code is a forgot-password
@@ -248,7 +252,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
     a day; 4 wrong codes end that login (the number is never locked, so a stranger cannot lock someone out); codes stored
     only as HMACs, TTL 5 min. Client addresses are keyed with an HMAC under a secret salt (`CONFIG/LIMITS` or `LIMITS_SALT`).
   - `GET /me` → `{ phoneMasked, waOptIn, onboarded, emailMasked? }` (`emailMasked` new: the email that signs in); `GET /me/trips` → `{ trips: [{ token, title, firstDep, lastArr, legs: n }] }`;
-    `POST /me/claim { tokens }` (device trips into the account); `POST /me/prefs { waOptIn?, onboarded? }`;
+    `POST /me/claim { tokens }` (device trips into the account); `POST /me/prefs { waOptIn?, onboarded? }` (`waOptIn: true`
+    is kept only for a number that has written to us on WhatsApp; an email sign-in does not prove the number, so its
+    account gets no WhatsApp alerts: notify.ts skips account numbers without `waLastInbound`);
     `DELETE /me` (delete profile, unlink trips, stop WhatsApp alerts).
   - Auth header: `Authorization: Bearer <idToken>`. Local mode (no COGNITO_POOL_ID) signs its own HMAC tokens with the same API.
 - WhatsApp webhook `POST /whatsapp`: a message `LOGIN <6 digits>` completes a pending login for that WhatsApp number.

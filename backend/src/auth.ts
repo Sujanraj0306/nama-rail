@@ -26,7 +26,8 @@ import { sendTemplate, sendText } from './whatsapp';
  * ConfirmForgotPassword checks it (with a random password nobody ever uses: the client has no password sign-in). Then
  * tokens come from custom auth as for WhatsApp. EMAIL_OTP sign-in would need SES and the Essentials plan; sign-up codes
  * would need public sign-up. The first email that signs a number in stays bound to it (USER#<phone> emailHash): a code
- * for another email is refused, so knowing a number is not enough to take its account. Local mode keeps the email in
+ * for another email is refused (silently: same answer, no email), and so is any email for an account made by WhatsApp,
+ * so knowing a number is not enough to take its account. Local mode keeps the email in
  * devmail.ts instead of sending it.
  * Codes are stored only as HMACs and live 5 minutes (email codes 10). Limits are kept so that a stranger cannot keep a number from
  * signing in: wrong codes count per login (4 end that login, the number is never locked), a WhatsApp LOGIN message
@@ -101,7 +102,7 @@ async function dropLogin(phone: string, key: string) {
 }
 
 // ---- login ----
-interface LoginRow { pk: string; sk: string; key: string; phone: string; waHash: string; otpHash?: string; exp: number; verified: boolean; waAt?: number; ttl: number; via?: 'email'; emailHash?: string; emailMasked?: string }
+interface LoginRow { pk: string; sk: string; key: string; phone: string; waHash: string; otpHash?: string; exp: number; verified: boolean; waAt?: number; ttl: number; via?: 'email'; emailHash?: string; emailMasked?: string; decoy?: boolean }
 
 /** The WhatsApp LOGIN message (the app offers it only while WA_ENABLED is on; see startEmailLogin for email). */
 export async function startLogin(input: { phone?: unknown }, ip?: string) {
@@ -136,7 +137,8 @@ export async function startLogin(input: { phone?: unknown }, ip?: string) {
 /**
  * A 6-digit code to the email (Cognito in production, devmail.ts locally). Limits: the address's starts as for WhatsApp;
  * 3 codes per number per 10 minutes and 10 a day, EMAIL_DAILY_CAP for everyone a day (Cognito's own cap is ~50). A number
- * already bound to another email is refused before anything is counted, so a stranger cannot use up its codes.
+ * bound to another email, or an account made by WhatsApp that has no email yet, gets the same answer as a real start but
+ * no email is sent: the answer never tells whether a number has an account or which email it uses.
  */
 export async function startEmailLogin(input: { phone?: unknown; email?: unknown }, ip?: string) {
   const phone = normalisePhone(input?.phone);
@@ -146,26 +148,32 @@ export async function startEmailLogin(input: { phone?: unknown; email?: unknown 
   if (!email) throw new UserError('Enter your email address, like name@gmail.com.', 400, 'email-bad');
   if (!(await ipAllows(ip, 'S', IP_STARTS, START_WINDOW))) throw new UserError('Too many sign-in attempts from this network. Try again in 10 minutes.', 429);
   const now = Date.now(), day = istDay(now);
-  const emailHash = await mac('email', email);
-  const bound = (await getUser(phone))?.emailHash;
-  if (bound && !safeEqual(bound, emailHash)) throw new UserError('This number signs in with a different email. Use the email you signed in with before.', 409, 'email-mismatch');
+  // counted before anything about the account is looked at, so the answer below cannot be used to probe numbers
   if ((await incr(`AUTH#${phone}`, `EMAIL#${Math.floor(now / START_WINDOW)}`, { below: MAX_STARTS, ttl: sec(now + 2 * START_WINDOW) })) === null) {
     throw new UserError('Too many sign-ins for this number. Try again in 10 minutes.', 429, 'codes-10min');
   }
   if ((await incr(`AUTH#${phone}`, `EMAILD#${day}`, { below: EMAILS_PER_NUMBER_DAY, ttl: sec(now) + 2 * 86400 })) === null) {
     throw new UserError('Too many codes for this number today. Try again tomorrow.', 429, 'codes-day');
   }
-  if ((await incr('AUTHEMAIL', `D#${day}`, { below: emailDailyCap(), ttl: sec(now) + 3 * 86400 })) === null) {
+  const emailHash = await mac('email', email);
+  const user = await getUser(phone);
+  // Refused, with the same answer as a real start and no email sent (verify then only says "wrong code"):
+  //  - the number is bound to another email;
+  //  - the account was made by WhatsApp (the number proved itself there) and has no email yet: an email cannot take it
+  //    over; its owner signs in on WhatsApp again once that is back.
+  const refused = user?.emailHash ? !safeEqual(user.emailHash, emailHash) : !!user?.waLastInbound;
+  if (!refused && (await incr('AUTHEMAIL', `D#${day}`, { below: emailDailyCap(), ttl: sec(now) + 3 * 86400 })) === null) {
     throw new UserError('Sign-in emails are used up for today. Try again tomorrow, or continue without signing in.', 429, 'email-cap');
   }
   const loginId = randomBytes(18).toString('base64url'), key = sha(loginId), exp = now + EMAIL_TTL;
   let otpHash: string | undefined;
-  if (poolId()) await cognitoSendCode(phone, email);
+  if (refused) console.log('auth email start refused (account has another email or came by WhatsApp)', maskPhone(phone));
+  else if (poolId()) await cognitoSendCode(phone, email);
   else { const code = sixDigits(); devSend(email, code); otpHash = await mac('otp', phone, code); }
-  const row: LoginRow = { pk: `AUTH#${phone}`, sk: `LOGIN#${key}`, key, phone, waHash: '', otpHash, exp, verified: false, ttl: sec(exp) + 60, via: 'email', emailHash, emailMasked: maskEmail(email) };
+  const row: LoginRow = { pk: `AUTH#${phone}`, sk: `LOGIN#${key}`, key, phone, waHash: '', otpHash, exp, verified: false, ttl: sec(exp) + 60, via: 'email', emailHash, emailMasked: maskEmail(email), ...(refused ? { decoy: true } : {}) };
   await put(row);
   await put({ pk: `LOGIN#${key}`, sk: 'META', phone, exp, ttl: sec(exp) + 60 });
-  console.log('auth email code sent', maskPhone(phone)); // never the address or the code
+  if (!refused) console.log('auth email code sent', maskPhone(phone)); // never the address or the code
   return { loginId, via: 'email' as const, emailMasked: maskEmail(email), codeSent: true };
 }
 
@@ -235,14 +243,14 @@ export async function verifyLogin(input: { loginId?: unknown; code?: unknown }, 
   if (!l.verified) { // a login already confirmed by the WhatsApp message needs no code and is never refused here
     const code = input.code == null ? '' : String(input.code).replace(/\s/g, '');
     if (!code) return { status: 202, body: { pending: true } };
-    const byCognito = l.via === 'email' && !!poolId();
-    if (!l.otpHash && !byCognito) throw new UserError('Send the LOGIN message on WhatsApp to finish signing in.');
+    const byCognito = l.via === 'email' && !!poolId() && !l.decoy;
+    if (!l.otpHash && !byCognito && !l.decoy) throw new UserError('Send the LOGIN message on WhatsApp to finish signing in.');
     if (!(await ipAllows(ip, 'V', IP_CODES, LOCK_MS))) throw new UserError('Too many codes from this network. Try again in 15 minutes.', 429);
     // counted BEFORE comparing, atomically: parallel guesses never get more than 4 checks per login
     const tries = await incr(`AUTH#${phone}`, `FAILS#${key}`, { below: MAX_FAILS, ttl: sec(l.exp) + 60 });
     const tooMany = async () => { await dropLogin(phone, key); return new UserError('Too many wrong codes. Start again.', 429); };
     if (tries === null) throw await tooMany();
-    const check = !/^\d{6}$/.test(code) ? 'wrong' : byCognito ? await cognitoCheckCode(phone, code) : safeEqual(l.otpHash!, await mac('otp', phone, code)) ? 'ok' : 'wrong';
+    const check = l.decoy || !/^\d{6}$/.test(code) ? 'wrong' : byCognito ? await cognitoCheckCode(phone, code) : safeEqual(l.otpHash!, await mac('otp', phone, code)) ? 'ok' : 'wrong';
     if (check === 'expired') { await dropLogin(phone, key); throw expired(); }
     if (check === 'limit') throw await tooMany();
     if (check !== 'ok') {

@@ -91,7 +91,8 @@ const sameAlert = (prev: { id?: string; etaAt?: number } | undefined, id: string
 /**
  * Level and arrival alerts on WhatsApp, to every number that follows the trip (TRIP#<token> / WA#<digits>: a trip code
  * sent from that number, or a trip linked to the account) and to the trip's owner. An account number gets them only while
- * its waOptIn is on; a number without an account until it sends STOP. Inside 24 h of the number's last message the alert
+ * its waOptIn is on and the number has written to us on WhatsApp (an email sign-in does not prove the number); a number
+ * without an account until it sends STOP. Inside 24 h of the number's last message the alert
  * goes as free text; after that only as the approved template WA_TEMPLATE (skipped and logged when not set).
  * The tick and a page read can raise the same alert at the same moment: the last alert sent per connection and number is
  * kept (WASENT#<token>), and an identical one is not sent again.
@@ -120,6 +121,8 @@ async function whatsappSend(token: string, m: { sk: string; id: string; etaAt?: 
     const user = await getUser('+' + d);
     const phoneLink = await get<{ waLastInbound?: number; optOut?: boolean }>(`PHONE#${d}`, 'META');
     if (user ? !user.waOptIn : phoneLink?.optOut) continue;
+    // an account number that never wrote to us on WhatsApp is not proven (email sign-in proves only the email): no messages
+    if (user && !user.waLastInbound && !phoneLink?.waLastInbound) continue;
     const key = { pk: `WASENT#${token}`, sk: `${hash(d)}#${m.sk}` };
     if (m.same(await get(key.pk, key.sk))) continue;
     const last = Math.max(user?.waLastInbound ?? 0, phoneLink?.waLastInbound ?? 0);

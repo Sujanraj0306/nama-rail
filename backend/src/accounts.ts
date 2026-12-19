@@ -37,7 +37,8 @@ export async function upsertUser(phone: string, patch: Partial<Omit<User, 'phone
 
 export async function setPrefs(phone: string, p: { waOptIn?: unknown; onboarded?: unknown }): Promise<User> {
   const patch: Partial<User> = {};
-  if (typeof p?.waOptIn === 'boolean') patch.waOptIn = p.waOptIn;
+  // WhatsApp alerts only to a number that proved itself on WhatsApp (an email sign-in proves only the email)
+  if (p?.waOptIn === false || (p?.waOptIn === true && (await getUser(phone))?.waLastInbound)) patch.waOptIn = p.waOptIn as boolean;
   if (typeof p?.onboarded === 'boolean') patch.onboarded = p.onboarded;
   return upsertUser(phone, patch);
 }
