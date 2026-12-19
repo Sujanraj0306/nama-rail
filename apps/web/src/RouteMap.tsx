@@ -1,23 +1,37 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { estimateProgress, placeAtProgress } from '@nama/engine';
+import { distKm, estimateProgress, placeAtProgress } from '@nama/engine';
 import type { LegView } from './api';
 import type { MarkerKind } from './offline';
 import { STYLE_URL } from './tiles';
 import type { MapPoint } from './trip';
+import { legTrack, passedPart, pointAt, type Track } from './track';
+import { mapText } from './i18n-map';
+import type { Lang } from './i18n';
+import { Icon } from './Icon';
 
 export interface Pin { lat: number; lon: number; label: string; color: string; href?: string }
-/** Where to draw the train and the words beside it ("Live position · 9:41 pm", "Estimate", "Estimate from GPS"). */
-export interface TrainAt { lat: number; lon: number; kind: MarkerKind; label: string }
+/**
+ * Where to draw the train and the words beside it ("Live position · 9:41 pm", "Estimate", "Estimate from GPS").
+ * From Live: already moved onto its leg's track (track.ts trainOnTrack) with `km` along it and the direction of travel.
+ */
+export interface TrainAt { lat: number; lon: number; kind: MarkerKind; label: string; legId?: string; km?: number; bearing?: number; track?: Track }
 
 const TRAIN_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2zM4 11h16M8 21l2-3M16 21l-2-3"/></svg>';
 /** A plain background: the route line, station dots and markers need no tiles. */
 const PLAIN: maplibregl.StyleSpecification = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#EAF2FD' } }] };
 /** No style after this long (a hung network on the train): go plain. */
 const STYLE_WAIT_MS = 10_000;
+/** Following the train: at least this zoom (about 150 km across a phone), and how long the icon glides to a new place. */
+export const FOLLOW_ZOOM = 8;
+const GLIDE_MS = 1200;
+/** A jump longer than this (another train, a first fix far away) is not animated. */
+const GLIDE_MAX_KM = 150;
 
 const esc = (x: string) => x.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const ease = (f: number) => (f < 0.5 ? 2 * f * f : 1 - (-2 * f + 2) ** 2 / 2);
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Train position along a leg from progress (0..1), else from schedule + delay (older callers). */
 function trainPoint(l: LegView, now: number, progress?: number): [number, number] | null {
@@ -26,14 +40,19 @@ function trainPoint(l: LegView, now: number, progress?: number): [number, number
   return p && [p.lon, p.lat];
 }
 
+type Shown = { lat: number; lon: number; km?: number; legId?: string };
+
 /**
- * The route: every station as a small translucent dot, labelled markers where the trip starts and ends and where the
- * passenger changes trains (`points`, coloured by the change's level), and the one moving train marker. Needs no tiles.
+ * The route: each leg's track (the line through every station it passes, else straight between its stops), every
+ * station as a small dot (stops bigger; passed ones grey, the line behind the train grey), labelled markers where the
+ * trip starts and ends and where the passenger changes trains (`points`, coloured by the change's level), and the one
+ * moving train, gliding along the track between updates and pointing the way it goes. `follow`: the map keeps the
+ * train in view like navigation until the passenger drags or zooms ("Re-centre" brings it back). Needs no tiles.
  * `junctions`: unlabelled change dots (older callers); `pins`: a map of pins only (hotels near the station).
  */
-export function RouteMap({ legs, now, progress, runningLegId, junctions = [], points, pins, estimated, train, height = 220 }: {
+export function RouteMap({ legs, now, progress, runningLegId, junctions = [], points, pins, estimated, train, height = 220, follow, lang = 'en' }: {
   legs: LegView[]; now: number; progress?: number; runningLegId?: string; junctions?: { code: string; color: string }[];
-  points?: MapPoint[]; pins?: Pin[]; estimated?: boolean; train?: TrainAt | null; height?: number;
+  points?: MapPoint[]; pins?: Pin[]; estimated?: boolean; train?: TrainAt | null; height?: number; follow?: boolean; lang?: Lang;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -43,8 +62,14 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
   const fitted = useRef('');
   const labelEl = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  const shown = useRef<Shown | null>(null);
+  const raf = useRef(0);
+  const [following, setFollowing] = useState(true);
+  const followRef = useRef(following);
+  followRef.current = following;
 
-  const coords = legs.flatMap((l) => l.stops?.map((s) => [s.lon, s.lat] as [number, number]) ?? []);
+  const tracks = legs.map((l) => legTrack(l));
+  const coords = tracks.flatMap((t) => t?.path.map(([la, lo]) => [lo, la] as [number, number]) ?? []);
   // a map of pins only (hotels near the station) has no route but still needs the map
   const fallback = !coords.length && !pins?.length;
   // the train: given by the caller (Live), else from progress or the timetable on the running leg
@@ -52,15 +77,18 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
   const pt = train ? [train.lon, train.lat] as [number, number] : leg ? trainPoint(leg, now, progress) : null;
   const kind: MarkerKind = train?.kind ?? (estimated ? 'estimate' : 'live');
   const label = train?.label ?? '';
+  const canFollow = !!follow && !!pt;
   // what the route layers and markers depend on (not the train: it moves on its own, without redrawing or refitting)
-  const sig = JSON.stringify([legs.map((l) => l.stops?.map((s) => s.code)), junctions, points, pins?.map((p) => [p.lat, p.lon, p.label])]);
+  const sig = JSON.stringify([legs.map((l) => [l.stops?.map((s) => s.code), l.path?.length ?? 0]), junctions, points, pins?.map((p) => [p.lat, p.lon, p.label])]);
   // what the framing depends on: the stops and pins only (a change of colour at a junction never undoes the passenger's zoom)
   const frameSig = JSON.stringify([legs.map((l) => l.stops?.map((s) => s.code)), pins?.map((p) => [p.lat, p.lon])]);
 
   useEffect(() => {
     if (fallback || !el.current || map.current) return;
     const center = coords[0] ?? (pins?.length ? [pins[0].lon, pins[0].lat] as [number, number] : undefined);
-    const m = new maplibregl.Map({ container: el.current, style: STYLE_URL, attributionControl: { compact: true }, interactive: true, center, zoom: 5 });
+    // no turning or tilting: north stays up, so the train's arrow points the real way
+    const m = new maplibregl.Map({ container: el.current, style: STYLE_URL, attributionControl: { compact: true }, interactive: true, center, zoom: 5, dragRotate: false, pitchWithRotate: false, touchPitch: false });
+    m.touchZoomRotate.disableRotation();
     map.current = m;
     // draw as soon as the style is ready ('load' also waits for every terrain tile: 6-15 s on a phone); the line and
     // markers need no tiles
@@ -79,19 +107,49 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
     const plain = () => { if (ready.current || (m as any)._namaPlain) return; (m as any)._namaPlain = true; m.setStyle(PLAIN); m.once('style.load', () => { ready.current = true; drawRef.current(); }); };
     m.on('error', plain);
     m.on('move', () => placeRef.current());
+    // the passenger moved or zoomed the map by hand: stop following the train (our own easeTo has no originalEvent)
+    const byHand = (e: any) => { if (e?.originalEvent && followRef.current) setFollowing(false); };
+    m.on('dragstart', byHand); m.on('zoomstart', byHand);
     const wait = setTimeout(plain, STYLE_WAIT_MS);
-    return () => { clearTimeout(wait); m.remove(); map.current = null; trainMk.current = null; markers.current = []; ready.current = false; fitted.current = ''; };
+    return () => { clearTimeout(wait); cancelAnimationFrame(raf.current); m.remove(); map.current = null; trainMk.current = null; markers.current = []; ready.current = false; fitted.current = ''; shown.current = null; };
   }, [fallback]);
+
+  /** Station dots and the grey line behind the train: legs before the train's are passed, its own up to the train. */
+  function progressData(): { dots: GeoJSON.FeatureCollection; done: GeoJSON.FeatureCollection } {
+    const ti = train?.legId ? legs.findIndex((l) => l.id === train.legId) : -1;
+    const dots: GeoJSON.Feature[] = [], done: GeoJSON.Feature[] = [];
+    tracks.forEach((t, li) => {
+      if (!t) return;
+      const own = li === ti && train?.km !== undefined ? passedPart(t, train.km) : null;
+      const all = ti > li;
+      for (const s of t.stns) dots.push({ type: 'Feature', properties: { name: s.name, halt: s.halt, passed: all || !!own?.passed.has(s.i) }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } });
+      const line = all ? t.path : own?.line ?? [];
+      if (line.length >= 2) done.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line.map(([la, lo]) => [lo, la]) } });
+    });
+    return { dots: { type: 'FeatureCollection', features: dots }, done: { type: 'FeatureCollection', features: done } };
+  }
+  function paintProgress() {
+    const m = map.current; if (!m || !ready.current) return;
+    const p = progressData();
+    (m.getSource('stations') as maplibregl.GeoJSONSource | undefined)?.setData(p.dots);
+    (m.getSource('route-done') as maplibregl.GeoJSONSource | undefined)?.setData(p.done);
+  }
 
   function draw() {
     const m = map.current; if (!m || !ready.current) return;
-    const lines = legs.filter((l) => l.stops?.length).map((l) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: l.stops!.map((s) => [s.lon, s.lat]) } }));
-    const dots = legs.flatMap((l) => (l.stops ?? []).map((s) => ({ type: 'Feature' as const, properties: { name: s.name }, geometry: { type: 'Point' as const, coordinates: [s.lon, s.lat] } })));
+    const lines = tracks.filter((t): t is Track => !!t).map((t) => ({ type: 'Feature' as const, properties: { real: t.real }, geometry: { type: 'LineString' as const, coordinates: t.path.map(([la, lo]) => [lo, la]) } }));
+    const pg = progressData();
     const set = (id: string, data: GeoJSON.FeatureCollection, add: () => void) => { const src = m.getSource(id) as maplibregl.GeoJSONSource | undefined; if (src) src.setData(data); else { m.addSource(id, { type: 'geojson', data }); add(); } };
-    set('route', { type: 'FeatureCollection', features: lines }, () => m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': '#1667F2', 'line-width': 4, 'line-opacity': 0.9 } }));
-    // every station on the way as a small translucent dot (a circle layer needs no tiles or fonts)
-    set('stations', { type: 'FeatureCollection', features: dots }, () => m.addLayer({ id: 'stations', type: 'circle', source: 'stations', paint: { 'circle-radius': 3, 'circle-color': '#1667F2', 'circle-opacity': 0.4, 'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.8 } }));
-    if (box.current) box.current.dataset.stations = String(dots.length);
+    set('route', { type: 'FeatureCollection', features: lines }, () => m.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#1667F2', 'line-width': 4, 'line-opacity': 0.9 } }));
+    // the part already travelled, grey over the blue
+    set('route-done', pg.done, () => m.addLayer({ id: 'route-done', type: 'line', source: 'route-done', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#94A3B8', 'line-width': 4, 'line-opacity': 0.95 } }));
+    // every station on the way as a small translucent dot (a circle layer needs no tiles or fonts): stops bigger,
+    // stations passed without stopping only once zoomed in, passed ones grey
+    set('stations', pg.dots, () => m.addLayer({ id: 'stations', type: 'circle', source: 'stations', paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'halt'], 3, 0], 10, ['case', ['get', 'halt'], 4.5, 2.5]],
+      'circle-color': ['case', ['get', 'passed'], '#94A3B8', '#1667F2'], 'circle-opacity': ['case', ['get', 'passed'], 0.6, 0.4],
+      'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.8 } }));
+    if (box.current) { box.current.dataset.stations = String(pg.dots.features.length); box.current.dataset.track = tracks.some((t) => t?.real) ? 'route' : 'stops'; }
     markers.current.forEach((x) => x.remove()); markers.current = [];
     const mk = (html: string, ll: [number, number], title?: string) => { const d = document.createElement('div'); d.innerHTML = html; d.title = title ?? ''; markers.current.push(new maplibregl.Marker({ element: d }).setLngLat(ll).addTo(m)); };
     if (points) {
@@ -105,28 +163,60 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
     }
     for (const j of junctions) { const s = legs.flatMap((l) => l.stops ?? []).find((x) => x.code === j.code); if (s) mk(`<div class="mk-junction" style="background:${j.color}"></div>`, [s.lon, s.lat], s.name); }
     for (const p of pins ?? []) mk(`<a class="mk-pin" style="background:${p.color}" ${p.href ? `href="${p.href}" target="_blank" rel="noopener noreferrer"` : ''}>${p.label}</a>`, [p.lon, p.lat]);
-    moveTrain();
     m.resize(); // the container is taller on laptops; without this the route is framed for the old size
     // frame the route once (and when it changes), not on every GPS fix: the passenger may have zoomed in
     const all = pins?.length ? pins.map((p) => [p.lon, p.lat] as [number, number]) : coords;
     if (all.length && fitted.current !== frameSig) { fitted.current = frameSig; const b = all.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(all[0], all[0])); m.fitBounds(b, { padding: points ? { top: 56, bottom: 36, left: 36, right: 36 } : 36, maxZoom: 14, duration: 0 }); }
+    moveTrain();
     flipTags();
   }
-  /** The train marker is made once and moved: each new place (a GPS fix, a poll, the clock) moves it at once. */
+  /** Keep the train in view (navigation style), never zooming out from where the passenger is. */
+  function followTrain(to: [number, number], instant = false) {
+    const m = map.current; if (!m || !ready.current || !follow || !followRef.current) return;
+    m.easeTo({ center: to, zoom: Math.max(m.getZoom(), FOLLOW_ZOOM), duration: instant || reducedMotion() ? 0 : 1000 });
+  }
+  /**
+   * The train marker is made once and moved: each new place (a GPS fix, a poll, the clock) glides there along the
+   * track (requestAnimationFrame), so it follows the curves. `data-lat`/`data-lon` say where it is going at once.
+   */
   function moveTrain() {
     const m = map.current; if (!m || !ready.current) return;
-    if (!pt) { trainMk.current?.remove(); trainMk.current = null; return; }
+    if (!pt) { cancelAnimationFrame(raf.current); trainMk.current?.remove(); trainMk.current = null; shown.current = null; return; }
+    let first = false;
     if (!trainMk.current) {
       const d = document.createElement('div');
-      d.className = 'mk-train'; d.setAttribute('role', 'img'); d.innerHTML = TRAIN_SVG;
+      d.className = 'mk-train'; d.setAttribute('role', 'img'); d.innerHTML = `<span class="mk-dir" aria-hidden="true"></span>${TRAIN_SVG}`;
       trainMk.current = new maplibregl.Marker({ element: d }).setLngLat(pt).addTo(m);
+      first = true;
     }
     const d = trainMk.current.getElement();
     d.className = `mk-train ${kind === 'live' ? '' : 'est'} ${kind}`;
     d.dataset.lat = pt[1].toFixed(6); d.dataset.lon = pt[0].toFixed(6); d.dataset.kind = kind;
+    if (train?.bearing !== undefined) { d.dataset.bearing = String(train.bearing); d.style.setProperty('--brg', `${train.bearing}deg`); d.classList.add('dir'); }
     d.setAttribute('aria-label', label || 'Train'); d.title = label || 'Train';
-    trainMk.current.setLngLat(pt);
+    glide({ lat: pt[1], lon: pt[0], km: train?.km, legId: train?.legId });
+    paintProgress();
+    followTrain(pt, first);
     placeLabel();
+  }
+  function glide(to: Shown) {
+    const mk = trainMk.current; if (!mk) return;
+    cancelAnimationFrame(raf.current);
+    const from = shown.current;
+    const put = (p: Shown) => { shown.current = p; mk.setLngLat([p.lon, p.lat]); };
+    if (!from || reducedMotion() || distKm(from.lat, from.lon, to.lat, to.lon) > GLIDE_MAX_KM) { put(to); return; }
+    if (from.lat === to.lat && from.lon === to.lon) return;
+    // along the track when both places are on the same leg's track, else in a straight line
+    const tr = train?.track && from.legId === to.legId && from.km !== undefined && to.km !== undefined ? train.track : undefined;
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const f = ease(Math.min(1, (t - t0) / GLIDE_MS));
+      if (f >= 1) { put(to); return; }
+      if (tr) { const p = pointAt(tr, from.km! + (to.km! - from.km!) * f); put({ lat: p.lat, lon: p.lon, km: p.km, legId: to.legId }); }
+      else put({ lat: from.lat + (to.lat - from.lat) * f, lon: from.lon + (to.lon - from.lon) * f, legId: to.legId });
+      raf.current = requestAnimationFrame(step);
+    };
+    raf.current = requestAnimationFrame(step);
   }
   /** The label sits in a top corner, or a bottom one when the train is in the top half (never over the train). */
   function placeLabel() {
@@ -146,13 +236,17 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
   const placeRef = useRef(placeLabel);
   placeRef.current = placeLabel;
   useEffect(() => draw(), [sig]);
-  useEffect(() => moveTrain(), [pt?.[0], pt?.[1], kind, label]);
+  useEffect(() => moveTrain(), [pt?.[0], pt?.[1], kind, label, train?.bearing]);
+  // "Re-centre": back to the train at once
+  useEffect(() => { if (following && pt) followTrain(pt); }, [following]);
 
   if (fallback && !pins?.length) return null;
+  const mt = mapText(lang);
   return (
-    <div ref={box} className="map-box">
+    <div ref={box} className="map-box" data-follow={canFollow ? (following ? 'on' : 'off') : undefined}>
       <div ref={el} className="map" style={{ height }} />
       {label && <div ref={labelEl} className={`map-label ${kind}`} role="status" aria-live="polite"><span className="dot" />{label}</div>}
+      {canFollow && <button type="button" className={`map-follow ${following ? 'on' : ''}`} aria-pressed={following} onClick={() => setFollowing(!following)}><Icon name="navigation" size={15} />{following ? mt.stopFollow : mt.recentre}</button>}
     </div>
   );
 }
