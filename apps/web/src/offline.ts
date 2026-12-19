@@ -4,7 +4,7 @@
  */
 import {
   Alert, ArrivalAlert, ArrivalState, arrivalStateFromAlerts, arrivalStep, ArrivalView, cumulativeKm, delayAtPlace, estimateProgress, etaFromGps,
-  Level, MonitorState, Observation, placeAtProgress, placeOnRoute, planArrivals, rank, RoutePlace, tick, Trip, upcomingArrivals,
+  Level, MonitorState, Observation, placeAtProgress, placeOnRoute, planArrivals, rank, RoutePlace, Stop, tick, Trip, upcomingArrivals,
 } from '@nama/engine';
 import type { LegView, TripView } from './api';
 import { gpsQuality, type GpsFix, type GpsQuality } from './gps';
@@ -86,6 +86,17 @@ export function localEvaluate(v: TripView, realNow: number, savedAt: number, fix
 export type LocalResult = ReturnType<typeof localEvaluate>;
 
 /**
+ * ETA at a stop from a GPS fix. Distance over the GPS speed only for the last 30 km (no halts left to wait at); farther
+ * away the timetable there plus the delay the GPS shows (14 h at today's speed would skip every halt).
+ */
+export const GPS_SPEED_KM = 30;
+export function gpsEta(stops: Stop[], fix: GpsFix, code: string, delayMin: number, sched: number | undefined): number | undefined {
+  const g = etaFromGps(stops, fix.lat, fix.lon, fix.speedKmh, fix.at, code, 30);
+  if (g && (g.remainingKm <= GPS_SPEED_KM || sched === undefined)) return Math.round(g.etaAt);
+  return sched === undefined ? undefined : sched + delayMin * M;
+}
+
+/**
  * Offline "your station is coming": same thresholds as the server. The running leg's ETA comes from
  * the GPS (distance left / speed); other stations use the last known delay. Alerts the server already
  * sent (in the cached view) are never repeated.
@@ -98,8 +109,9 @@ export function localArrivals(v: TripView, r: LocalResult, fix: GpsFix | null, s
   const { targets, etas } = planArrivals(trip, r.obs, r.now, r.result.connections, (c) => v.legs.find((l) => l.to === c)?.toName);
   if (fix && r.source === 'gps') targets.forEach((t, i) => { // a good, recent fix on this leg's route
     if (t.legId !== r.runningLegId || !t.leg.stops?.length) return;
-    const g = etaFromGps(t.leg.stops, fix.lat, fix.lon, fix.speedKmh, fix.at, t.code, 30);
-    if (g) etas[i] = g.etaAt;
+    const at = t.leg.stops.find((s) => s.code === t.code);
+    const e = gpsEta(t.leg.stops, fix, t.code, r.delayMin ?? 0, at?.arr ?? t.leg.schedArr);
+    if (e !== undefined) etas[i] = e;
   });
   return { ...arrivalStep({ fired }, targets, etas, r.now), arrivals: upcomingArrivals(targets, etas, r.now) };
 }
@@ -110,6 +122,8 @@ export interface OfflineSummary {
   gps: GpsQuality;
   /** a good fix, but not on this trip's route */
   offRoute: boolean;
+  /** the demo trip: sample data on its own clock, the phone's GPS is never used */
+  demo: boolean;
   legId: string; trainNo: string; trainName?: string;
   last?: { code: string; name: string };
   next?: { code: string; name: string; km: number; etaAt?: number };
@@ -129,7 +143,7 @@ export function offlineSummary(v: TripView, r: LocalResult, fix: GpsFix | null, 
   if (!leg?.stops || leg.stops.length < 2 || !p) return null;
   const stops = leg.stops, cum = cumulativeKm(stops);
   const eta = (code: string, sched: number | undefined) => {
-    if (r.source === 'gps' && fix) { const g = etaFromGps(stops, fix.lat, fix.lon, fix.speedKmh, fix.at, code, 30); if (g) return Math.round(g.etaAt); }
+    if (r.source === 'gps' && fix) return gpsEta(stops, fix, code, r.delayMin ?? 0, sched);
     return sched === undefined ? undefined : sched + (r.delayMin ?? 0) * M;
   };
   const last = p.lastIdx >= 0 ? stops[p.lastIdx] : undefined;
@@ -139,7 +153,7 @@ export function offlineSummary(v: TripView, r: LocalResult, fix: GpsFix | null, 
   const c = r.result.connections.find((x) => x.index === i);
   const getDownKm = Math.max(0, cum[toIdx] - p.progressKm);
   return {
-    source: r.source, gps: r.gps, offRoute: r.offRoute, legId: leg.id, trainNo: leg.trainNo, trainName: leg.trainName,
+    source: r.source, gps: r.gps, offRoute: r.offRoute, demo: v.demo, legId: leg.id, trainNo: leg.trainNo, trainName: leg.trainName,
     last: last && { code: last.code, name: last.name },
     next: nx && nx.code !== leg.to ? { code: nx.code, name: nx.name, km: p.kmToNext ?? 0, etaAt: eta(nx.code, nx.arr ?? nx.dep) } : undefined,
     getDown: p.lastIdx >= toIdx ? undefined : {

@@ -215,3 +215,17 @@ describe('GPS replay start (test mode)', () => {
     expect(simStartFor({ ...cached(), demo: true }, T0 + 200 * M)).toBeNull();
   });
 });
+
+describe('ETA from GPS', () => {
+  it('far away: the timetable plus the GPS delay, not distance over speed (which skips every halt)', async () => {
+    const { gpsEta } = await import('./offline');
+    const now = T0 + 100 * M;
+    const f = { ...fixAt(0, now), lat: 28.643 + (26.454 - 28.643) * 0.25, lon: 77.219 + (80.351 - 77.219) * 0.25, speedKmh: 110 };
+    expect(gpsEta(stops, f, 'LKO', 20, T0 + 450 * M)).toBe(T0 + 470 * M);
+    // within 30 km: the speed decides
+    const near = { ...fixAt(440, now), speedKmh: 60 };
+    const e = gpsEta(stops, near, 'LKO', 0, T0 + 450 * M)!;
+    expect(e).toBeGreaterThan(now);
+    expect(e).toBeLessThan(now + 20 * M);
+  });
+});
