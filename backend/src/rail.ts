@@ -161,9 +161,11 @@ export async function pnrStatus(pnr: string, opts: { timeoutMs?: number } = {}):
 
 // ---------- Timetable ----------
 
+/** A platform as the source gives it ("4", "1A"); 0, blanks and dashes are "not given". */
+export const platformOf = (p: unknown): string | undefined => { const s = String(p ?? '').trim(); return s && !/^(0|-+|na|null)$/i.test(s) ? s : undefined; };
 const trimTrainInfo = (d: any) => ({
   trainInfo: d?.trainInfo,
-  route: (Array.isArray(d?.route) ? d.route : []).map((r: any) => ({ stnCode: r?.stnCode, stnName: r?.stnName, arrival: r?.arrival, departure: r?.departure, day: r?.day, distance: r?.distance, coordinates: r?.coordinates })),
+  route: (Array.isArray(d?.route) ? d.route : []).map((r: any) => ({ stnCode: r?.stnCode, stnName: r?.stnName, arrival: r?.arrival, departure: r?.departure, day: r?.day, distance: r?.distance, coordinates: r?.coordinates, ...(platformOf(r?.platform) ? { platform: platformOf(r.platform) } : {}) })),
 });
 
 /**
@@ -190,7 +192,8 @@ export function parseSchedule(d: any, dateYmd: string, at?: string): Schedule | 
     const lat = s?.lat ?? num(r?.coordinates?.latitude), lon = s?.lon ?? num(r?.coordinates?.longitude);
     if (!code || lat === undefined || lon === undefined) continue;
     if (!s) rememberStation({ code, name: String(r?.stnName ?? code), lat, lon });
-    stops.push({ code, name: s?.name ?? String(r?.stnName ?? code), lat, lon, arr: arr === undefined ? undefined : start + arr * M, dep: dep === undefined ? undefined : start + dep * M });
+    const pf = platformOf(r?.platform);
+    stops.push({ code, name: s?.name ?? String(r?.stnName ?? code), lat, lon, arr: arr === undefined ? undefined : start + arr * M, dep: dep === undefined ? undefined : start + dep * M, ...(pf ? { platform: pf } : {}) });
   }
   const trainName = String(d?.trainInfo?.train_name ?? '').trim() || undefined;
   const days = String(d?.trainInfo?.running_days ?? '').trim();
@@ -219,7 +222,7 @@ const trimTrack = (d: any) => ({
   currentLocation: d?.currentLocation ? { stnCode: d.currentLocation.stnCode, status: d.currentLocation.status, delayMinutes: d.currentLocation.delayMinutes } : undefined,
   // intermediate (non-halt) points carry scheduled times only, so they add nothing
   route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false)
-    .map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure, ...(r?.platform ? { platform: String(r.platform) } : {}) })),
+    .map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure, ...(platformOf(r?.platform) ? { platform: platformOf(r.platform) } : {}) })),
 });
 
 // RailKit marks stops the train has reached as 'arrived' (live answers, Dec 2026) and older answers as 'passed';
@@ -267,7 +270,11 @@ export function parseTrack(trainNo: string, startYmd: string, d: any, at: number
   delay ??= num(d?.currentLocation?.delayMinutes) ?? num(d?.delayMinutes);
   if (delay === undefined) return null;
   const o: Observation = { trainNo, at, delayMin: delay, source: 'feed' };
+  if (reached.length && reached[reached.length - 1]?.stnCode) o.lastStn = String(reached[reached.length - 1].stnCode);
   if (leg) {
+    const platforms: Record<string, string> = {};
+    for (const code of [leg.from, leg.to]) { const pf = platformOf(route.find((s) => s?.stnCode === code)?.platform); if (pf) platforms[code] = pf; }
+    if (Object.keys(platforms).length) o.platforms = platforms;
     // left the boarding station: a later stop is reached (its own 'arrived' can mean standing there)
     const i = route.findIndex((s) => s?.stnCode === leg.from);
     const left = i >= 0 && (/^(passed|departed)$/.test(route[i]?.status) || route.slice(i + 1).some(reachedStop)) ? route[i] : undefined;

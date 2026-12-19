@@ -12,6 +12,10 @@ async function show(name, fn, n) {
   console.log(`\n=== ${name} (${Date.now() - t} ms)\n${JSON.stringify(trim(out, n)).slice(0, 60000)}`);
   return out;
 }
+if (process.env.ONLY === 'history') {
+  for (const d of [1, 2, 3]) await show(`history 12637 ${ist(-d)}`, () => rk.getTrainHistory('12637', ist(-d)), 80);
+  process.exit(0);
+}
 const day = 3, date = ist(day);
 const between = await show(`between MAS SBC ${date}`, () => rk.searchTrainBetweenStations('MAS', 'SBC', date));
 const runs = (between?.data ?? []).find((t) => String(t.running_days ?? '')[dow(day)] === '1' && /SL|3A|CC/.test(t.classes_of_travel ?? ''));

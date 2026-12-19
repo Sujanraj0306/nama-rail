@@ -13,6 +13,8 @@ export interface Stop {
   /** scheduled arrival / departure, epoch ms (undefined at origin / terminus) */
   arr?: number;
   dep?: number;
+  /** the platform the timetable gives for this stop (RailKit train info), when it gives one; never guessed */
+  platform?: string;
 }
 
 export interface Leg {
@@ -46,6 +48,10 @@ export interface Observation {
   arrivedAt?: number;
   /** train has actually departed `from` (actual departure time) */
   departedAt?: number;
+  /** last halt the train has reached (live feed) */
+  lastStn?: string;
+  /** platforms the live feed gives for the passenger's stations (code -> platform) */
+  platforms?: Record<string, string>;
 }
 
 export interface Options {

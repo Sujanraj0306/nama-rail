@@ -118,6 +118,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   avgArrDelayMin?, from, to, stations? }`: the train's average delays over its last 3 months (RailKit `getTrainDelays`,
   fetched by the tick once per leg, cached a day per train, retried every 12 h when unknown; `stations` = average arrival
   delay at this leg's stops). Live status (`trackTrainV2`) stops say `arrived` for reached stops and may carry `platform`.
+  `legs[].lastStn?: { code, name, at }` (last halt the live feed says the train reached) and `legs[].platformFrom?` /
+  `platformTo?: { no, live }`: the live feed's platform at the passenger's stations, else the timetable's (`live: false`,
+  RailKit train info); absent when neither gives one (never guessed).
 - `POST /trips/:token/track` → start tracking now (otherwise tracking starts 2 h before the first departure).
 - `POST /trips/:token/split { legId }` and `POST /trips/merge { tokens: [a, b] }` → fix grouping by hand.
 - Recovery response adds `checkedAt` and `note?`; real trips never contain `trainNo: 'SAMPLE'`. `stay.hotelsPending` exists already.
