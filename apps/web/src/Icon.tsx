@@ -47,6 +47,8 @@ const P: Record<string, string> = {
   map: 'M1 6v16l7-4 8 4 7-4V2l-7 4-8-4-7 4zM8 2v16M16 6v16',
   globe: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
   warn: 'M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
+  // a change between two stations by road (transfer card)
+  car: 'M5 17H3a1 1 0 0 1-1-1v-3.5l2.1-4.6A2 2 0 0 1 5.9 6.7h8.6a2 2 0 0 1 1.6.8l2.6 3.4 2.4.8a1 1 0 0 1 .7 1V16a1 1 0 0 1-1 1h-2M9 17h6M2 12h18M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
 };
 
 export function Icon({ name, size = 18, fill }: { name: keyof typeof P | string; size?: number; fill?: boolean }) {

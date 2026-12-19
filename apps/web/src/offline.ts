@@ -27,7 +27,9 @@ export function localEvaluate(v: TripView, realNow: number, savedAt: number, fix
       progress = estimateProgress(running.stops, last, now);
     }
   }
-  const r = tick(trip, obs, now, state);
+  // a change by road keeps the road time the server knew (else the engine estimates from the stations' positions)
+  const road = (a: string, b: string) => v.connections.map((c) => c.transfer).find((x) => x?.from === a && x.to === b && x.source !== 'estimate');
+  const r = tick(trip, obs, now, state, { road: (a, b) => { const x = road(a, b); return x && { km: x.km, min: x.roadMin, source: x.source }; } });
   // Without live data, never show a better picture than the last one the server confirmed. One saved reading has no
   // trend (the server saw the train still losing time), so where the estimate looks better, the server's connection
   // stays: its level, projected arrival, time to change and decide-by, with the clock and the map marker moving on.

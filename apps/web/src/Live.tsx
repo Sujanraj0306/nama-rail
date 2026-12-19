@@ -10,6 +10,7 @@ import { navigate } from './nav';
 import { TrainForm, WARN_KEY } from './Tickets';
 import { StationBanner } from './StationBanner';
 import { dueStation } from './arrivalBanner';
+import { TransferCard } from './TransferCard';
 
 const M = 60_000;
 function useDevice() { const k = 'nama:device'; let d = localStorage.getItem(k); if (!d) { d = Math.random().toString(36).slice(2, 12); localStorage.setItem(k, d); } return d; }
@@ -266,6 +267,8 @@ function Timeline({ legs, conns, t, lang }: { legs: LegView[]; conns: Connection
                 {short(l.toName, c.at)} · {impossibleChange(c) ? t.diffCities : c.marginMin >= 0 ? mins(c.marginMin, lang) + (lang === 'hi' ? ' बचा' : ' to spare') : (lang === 'hi' ? `लगभग ${mins(-c.marginMin, lang)} कम` : `about ${mins(-c.marginMin)} short`)}{c.dependsOnPlanB ? ` · ${t.planB}` : ''}
               </div>
             )}
+            {/* a change between two different stations by road: distance, time, approx. fares, directions (Group 4) */}
+            {c?.transfer && <TransferCard tr={c.transfer} t={t} lang={lang} />}
           </div>
         );
       })}

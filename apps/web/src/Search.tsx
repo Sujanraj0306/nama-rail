@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, Option, Route, SearchResult, Station, tripsAdded } from './api';
 import { addDays, checkedText, dayDiff, departed, dur, impossibleChange, istYmd, offerChanges, pretty, rupees, seatText, short, trainsFor } from './flow';
+import { transferChip } from './transfer';
 import { Dict, errText, Lang, LEVEL_UI, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
@@ -172,7 +173,7 @@ function RouteCard({ rt, r, t, lang, actions, gone }: { rt: Route; r: SearchResu
   ) : (
     <div className="change-chip" style={{ color: ui.ink, background: ui.tint }}>
       <span className="dot" style={{ background: ui.color }} />
-      <span><b>{lang === 'hi' ? `${place} पर बदलें` : `Change at ${place}`}</b> · {dur(rt.changeMin, lang)} {t.changeTime} · {ui[lang]}</span>
+      <span><b>{lang === 'hi' ? `${place} पर बदलें` : `Change at ${place}`}</b> · {dur(rt.changeMin, lang)} {t.changeTime}{rt.transfer ? ` · ${transferChip(rt.transfer, t, lang)}` : ''} · {ui[lang]}</span>
     </div>
   );
   return (

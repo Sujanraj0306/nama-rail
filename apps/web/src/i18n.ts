@@ -72,6 +72,12 @@ const D = {
     noClass: (c: string) => `No ${c} on this train`,
     notPossible: 'Not possible', diffCities: 'Not possible: different cities',
     diffCitiesWhy: (a: string, b: string) => `${a} and ${b} are in different cities, so this change cannot be made. Check the tickets.`,
+    // a change between two different stations by road (transfer card between the trains, search route chips)
+    trByRoad: 'Change stations by road', trLine: (km: string, d: string) => `about ${km} · about ${d} by road`, trEstimate: 'estimate',
+    trAllow: (d: string) => `We allow ${d}, with getting out and in at the stations.`, trAllowCity: (d: string) => `We allow ${d} to cross town.`,
+    trMode: { cab: 'Cab', auto: 'Auto', bus: 'Bus' } as Record<'cab' | 'auto' | 'bus', string>, trFares: 'Fares', trApprox: 'approx.',
+    trFareNote: 'Approx. fares from typical rates. Agree the fare before you set off.', trOpensMaps: 'opens Google Maps',
+    trChip: (d: string) => `about ${d} by road`,
   },
   hi: {
     tagline: 'आपकी पूरी रेल यात्रा, हमारी नज़र में।',
@@ -143,6 +149,11 @@ const D = {
     noClass: (c: string) => `इस ट्रेन में ${c} नहीं`,
     notPossible: 'संभव नहीं', diffCities: 'संभव नहीं: अलग शहर',
     diffCitiesWhy: (a: string, b: string) => `${a} और ${b} अलग शहरों में हैं, यह बदलाव नहीं हो सकता। टिकट जाँच लें।`,
+    trByRoad: 'सड़क से स्टेशन बदलें', trLine: (km: string, d: string) => `लगभग ${km} · सड़क से लगभग ${d}`, trEstimate: 'अनुमान',
+    trAllow: (d: string) => `एक स्टेशन से निकलने और दूसरे में पहुँचने समेत हम ${d} मानते हैं।`, trAllowCity: (d: string) => `शहर पार करने के लिए हम ${d} मानते हैं।`,
+    trMode: { cab: 'कैब', auto: 'ऑटो', bus: 'बस' } as Record<'cab' | 'auto' | 'bus', string>, trFares: 'किराया', trApprox: 'अनुमानित',
+    trFareNote: 'आम दरों से अनुमानित किराया। चलने से पहले किराया तय कर लें।', trOpensMaps: 'Google Maps खुलेगा',
+    trChip: (d: string) => `सड़क से लगभग ${d}`,
   },
 };
 export type Dict = typeof D.en;
