@@ -19,7 +19,7 @@ delete process.env.WEATHER;
 import { store } from './testing/memdb';
 import type { Leg, Stop } from '@nama/engine';
 const W = await import('./weather');
-const { classify, samplePoints, parseForecast, readings, weatherDue, weatherAlertDue, weatherDecision, weatherStep, weatherView, demoWeather, buildItems, hourText, itemText, latestDelays, placeKey, nearestHour, forecastUrl, recordRuns, WX_CREDIT } = W;
+const { buildSummary, skyKind, classify, samplePoints, parseForecast, readings, weatherDue, weatherAlertDue, weatherDecision, weatherStep, weatherView, demoWeather, buildItems, hourText, itemText, latestDelays, placeKey, nearestHour, forecastUrl, recordRuns, WX_CREDIT } = W;
 const { handler: tick } = await import('./handlers/tick');
 const { emptyState } = await import('@nama/engine');
 const { demoTrip } = await import('./demo');
@@ -357,7 +357,13 @@ describe('alerts: once per change of forecast level', () => {
     expect(v.items[0].textHi).toContain('घने कोहरे');
     // gone an hour after the train is due at Kanpur (330 min + the replayed delay, 187 min by then)
     expect(demoWeather(t.legs, t.demo.t0, t.demo.t0 + 560 * M)).toBeDefined();
-    expect(demoWeather(t.legs, t.demo.t0, t.demo.t0 + 600 * M)).toBeUndefined();
+    // after that: no hazard left, only the labelled sample summary of the rest of the route
+    const later = demoWeather(t.legs, t.demo.t0, t.demo.t0 + 600 * M)!;
+    expect(later.items).toEqual([]);
+    expect(later.summary).toMatchObject({ sample: true, affects: false });
+    expect(later.summary!.line).toMatch(/along your route, \d+–\d+°C\. Weather is unlikely to affect your timing\.$/);
+    expect(v.summary).toMatchObject({ sample: true, kind: 'fog', affects: true });
+    expect(v.summary!.line).toMatch(/^Fog near Kanpur Central around \d{1,2} (AM|PM)\. Trains often run slower in fog/);
   });
 });
 
@@ -436,5 +442,47 @@ describe('a real trip with no hazard (12676 CBE to ED, legs from a PNR with only
     expect(calls).toHaveLength(1);
     const v = weatherView(t, dep - 2 * H)!;
     expect(v).toMatchObject({ level: 'none', items: [], checkedAt: dep - 2 * H, credit: WX_CREDIT });
+  });
+});
+
+describe('weather summary (one line along the route)', () => {
+  const pt = (name: string, h: number) => ({ name, due: Date.UTC(2026, 11, 19, 11, 30) + h * H }); // 17:00 IST + h
+  it('clear: the temperature range and "unlikely to affect your timing"', () => {
+    const s = buildSummary([pt('Erode', 0), pt('Tiruppur', 1), pt('Coimbatore', 2)], [{ weatherCode: 0, temperature: 24.2 }, { weatherCode: 1, temperature: 27 }, { weatherCode: 0, temperature: 29.4 }])!;
+    expect(s).toMatchObject({ kind: 'clear', affects: false, tempC: 27 });
+    expect(s.line).toBe('Clear along your route, 24–29°C. Weather is unlikely to affect your timing.');
+    expect(s.lineHi).toContain('असर की संभावना कम');
+    expect(s.places.map((p) => [p.name, p.kind, p.tempC])).toEqual([['Erode', 'clear', 24], ['Tiruppur', 'clear', 27], ['Coimbatore', 'clear', 29]]);
+  });
+  it('mixed clear and cloudy: "Mostly cloudy"', () => {
+    const s = buildSummary([pt('A', 0), pt('B', 1)], [{ weatherCode: 0, temperature: 20 }, { weatherCode: 3, temperature: 20 }])!;
+    expect(s.line).toBe('Mostly cloudy along your route, 20°C. Weather is unlikely to affect your timing.');
+  });
+  it('light rain at one place: named with its hour, "could slow the train a little"', () => {
+    const s = buildSummary([pt('Erode', 0), pt('Tiruppur', 0), pt('Coimbatore', 2)], [{ weatherCode: 1, temperature: 26 }, { weatherCode: 61, precipitation: 1.2, temperature: 25 }, { weatherCode: 2, temperature: 24 }])!;
+    expect(s).toMatchObject({ kind: 'rain', affects: true });
+    expect(s.line).toBe('Rain near Tiruppur around 5 PM. It could slow the train a little.');
+    expect(s.lineHi).toContain('Tiruppur के पास');
+  });
+  it('heavy rain, fog and storm: risk wording, never a promised delay', () => {
+    expect(buildSummary([pt('X', 0)], [{ weatherCode: 65, precipitation: 12, temperature: 22 }])!.line).toBe('Heavy rain near X around 5 PM. It could slow the train.');
+    expect(buildSummary([pt('X', 0)], [{ weatherCode: 45, temperature: 8 }])!.kind).toBe('fog');
+    expect(buildSummary([pt('X', 0)], [{ weatherCode: 95, temperature: 30 }])!.line).toBe('Thunderstorm near X around 5 PM. It could slow the train.');
+    for (const s of [buildSummary([pt('X', 0)], [{ weatherCode: 95 }])!, buildSummary([pt('X', 0)], [{ visibility: 100 }])!]) expect(s.line).not.toMatch(/will be late|delayed by/i);
+  });
+  it('sky kinds from WMO codes; no reading: no summary', () => {
+    expect(skyKind({ weatherCode: 0 })).toBe('clear');
+    expect(skyKind({ weatherCode: 3 })).toBe('cloudy');
+    expect(skyKind({ weatherCode: 2, visibility: 400 })).toBe('fog');
+    expect(skyKind({ weatherCode: 73 })).toBe('snow');
+    expect(skyKind({ weatherCode: 0, temperature: 46 })).toBe('heat');
+    expect(skyKind(null)).toBeNull();
+    expect(buildSummary([pt('X', 0)], [null])).toBeUndefined();
+  });
+  it('the view carries the summary of the last good check', () => {
+    const legs = [{ id: 'L1', trainNo: '1', from: 'ED', to: 'CBE', schedDep: 1, schedArr: 2 }] as any;
+    const summary = buildSummary([pt('Erode', 0)], [{ weatherCode: 0, temperature: 25 }])!;
+    const v = weatherView({ legs, weather: { level: 'none', items: [], checkedAt: 5, legs: '1|ED|CBE|1', summary } }, 10)!;
+    expect(v.summary).toEqual(summary);
   });
 });

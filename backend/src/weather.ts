@@ -46,7 +46,14 @@ export interface WeatherState {
   downAt?: number;
   /** official warnings (NDMA SACHET) matched to the route: shown as given, never part of the level (official.ts) */
   official?: OfficialItem[]; officialAt?: number;
+  /** the current weather along the route at the last good check (buildSummary), for the trip screen and the trip cards */
+  summary?: WxSummary;
 }
+/** What the sky looks like at one place (from the WMO weather code, visibility and temperature). */
+export type SkyKind = 'clear' | 'cloudy' | 'rain' | 'fog' | 'storm' | 'heat' | 'snow';
+/** The weather along the route in one line (English and Hindi), with a per-place list. `affects`: it could slow the train
+ *  (worded as a risk, never a promised delay; never part of the level). */
+export interface WxSummary { line: string; lineHi: string; kind: SkyKind; tempC?: number; affects: boolean; places: { name: string; kind: SkyKind; tempC?: number }[]; sample?: true }
 /** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md). */
 export interface WeatherView {
   level: WxLevel;
@@ -54,6 +61,7 @@ export interface WeatherView {
   checkedAt: number; credit: string; sample?: true;
   /** official warnings on the route, verbatim with their source (NDMA SACHET); never part of `level` */
   official?: { event: string; text: string; lang: string; source: string; sourceUrl: string; place: string; until: number; severity?: string }[];
+  summary?: WxSummary;
 }
 
 export const WX_CREDIT = 'Weather data by Open-Meteo.com';
@@ -315,6 +323,75 @@ export function buildItems(points: WxPoint[], got: (WxReading | null)[], late: R
   return [...hourly, ...hazardItems(points, got, nearestHour)].sort((a, b) => rank(b.level) - rank(a.level));
 }
 
+/** The sky at one reading: storm, snow (hill stations), fog, rain, heat, cloudy or clear. Null with no usable value. */
+export function skyKind(r: WxReading | null | undefined): SkyKind | null {
+  if (!r) return null;
+  const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
+  const code = num(r.weatherCode), vis = num(r.visibility), rain = num(r.precipitation), temp = num(r.temperature), snow = num(r.snowfall);
+  if (code === undefined && temp === undefined && vis === undefined && rain === undefined) return null;
+  if (code !== undefined && code >= 95) return 'storm';
+  if ((snow !== undefined && snow > 0) || (code !== undefined && ((code >= 71 && code <= 77) || code === 85 || code === 86))) return 'snow';
+  if ((vis !== undefined && vis < WX.fogM) || (code !== undefined && (WX.fogCodes as readonly number[]).includes(code))) return 'fog';
+  if ((rain !== undefined && rain >= 0.5) || (code !== undefined && ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)))) return 'rain';
+  if (temp !== undefined && temp >= WX.heatC) return 'heat';
+  if (code !== undefined && code >= 2) return 'cloudy';
+  return 'clear';
+}
+/** worst first: the kind the one line is about */
+const SKY_RANK: Record<SkyKind, number> = { storm: 6, snow: 5, fog: 4, rain: 3, heat: 2, cloudy: 1, clear: 0 };
+const SKY: Record<SkyKind, { en: string; hi: string; allEn: string; allHi: string }> = {
+  clear: { en: 'Clear', hi: 'साफ़ मौसम', allEn: 'Clear', allHi: 'साफ़' },
+  cloudy: { en: 'Cloudy', hi: 'बादल', allEn: 'Cloudy', allHi: 'बादल वाला' },
+  rain: { en: 'Rain', hi: 'बारिश', allEn: 'Rain', allHi: 'बारिश वाला' },
+  fog: { en: 'Fog', hi: 'कोहरा', allEn: 'Fog', allHi: 'कोहरे वाला' },
+  storm: { en: 'Thunderstorm', hi: 'आंधी-तूफ़ान', allEn: 'Stormy', allHi: 'तूफ़ानी' },
+  heat: { en: 'Extreme heat', hi: 'भीषण गर्मी', allEn: 'Very hot', allHi: 'बहुत गर्म' },
+  snow: { en: 'Snow', hi: 'बर्फ़बारी', allEn: 'Snow', allHi: 'बर्फ़ीला' },
+};
+
+/**
+ * The current weather along the route in one line, from the same readings as the Weather watch (weather_code,
+ * temperature_2m, visibility and precipitation at the hour the train is due at each sampled place; no extra calls):
+ * "Clear along your route, 24–29°C. Weather is unlikely to affect your timing." or "Rain near Tiruppur around 5 PM. It
+ * could slow the train a little." Worded as a risk, never a promised delay; it never changes the level. Undefined when
+ * no place has a reading.
+ */
+export function buildSummary(points: Pick<WxPoint, 'name' | 'due'>[], got: (WxReading | null)[]): WxSummary | undefined {
+  const seen = new Map<string, { name: string; kind: SkyKind; tempC?: number; due: number; hit: boolean }>();
+  points.forEach((p, i) => {
+    const kind = skyKind(got[i]);
+    if (!kind || seen.has(p.name)) return;
+    const t = got[i]?.temperature;
+    seen.set(p.name, { name: p.name, kind, due: p.due, hit: classify(got[i]).length > 0, ...(typeof t === 'number' && Number.isFinite(t) ? { tempC: Math.round(t) } : {}) });
+  });
+  const places = [...seen.values()];
+  if (!places.length) return undefined;
+  // the worst kind, the first place (in route order) that has it
+  const worst = places.reduce((a, b) => (SKY_RANK[b.kind] > SKY_RANK[a.kind] ? b : a));
+  const temps = places.map((p) => p.tempC).filter((x): x is number => x !== undefined);
+  const lo = temps.length ? Math.min(...temps) : undefined, hi = temps.length ? Math.max(...temps) : undefined;
+  const range = lo === undefined ? '' : lo === hi ? `, ${lo}°C` : `, ${lo}–${hi}°C`;
+  const heavy = places.some((p) => p.hit);
+  const kind = worst.kind;
+  const affects = kind === 'storm' || kind === 'snow' || kind === 'fog' || kind === 'rain' || (kind === 'heat' && heavy);
+  const W = SKY[kind];
+  let line: string, lineHi: string;
+  if (!affects) {
+    const mostly = places.some((p) => p.kind !== kind) ? 'Mostly ' : '';
+    const label = mostly ? W.allEn.toLowerCase() : W.allEn;
+    line = `${mostly}${label} along your route${range}. Weather is unlikely to affect your timing.`;
+    lineHi = `आपके रास्ते पर ${kind === 'clear' ? 'मौसम साफ़ है' : kind === 'cloudy' ? 'बादल हैं' : `${W.allHi} मौसम है`}${range}। मौसम से आपके समय पर असर की संभावना कम है।`;
+  } else {
+    const at = hourText(nearestHour(worst.due), 'en'), atHi = hourText(nearestHour(worst.due), 'hi');
+    const slow = kind === 'rain' && !heavy ? 'It could slow the train a little.' : kind === 'fog' ? 'Trains often run slower in fog, so it could slow yours.' : 'It could slow the train.';
+    const slowHi = kind === 'rain' && !heavy ? 'इससे ट्रेन थोड़ी धीमी हो सकती है।' : kind === 'fog' ? 'कोहरे में ट्रेनें अक्सर धीमी चलती हैं, आपकी ट्रेन भी धीमी हो सकती है।' : 'इससे ट्रेन धीमी हो सकती है।';
+    const heat = kind === 'heat' && worst.tempC !== undefined ? ` (${worst.tempC}°C)` : '';
+    line = `${heavy && kind === 'rain' ? 'Heavy rain' : W.en}${heat} near ${worst.name} around ${at}. ${slow}`;
+    lineHi = `${worst.name} के पास ${atHi} के आसपास ${heavy && kind === 'rain' ? 'भारी बारिश' : W.hi}${heat}। ${slowHi}`;
+  }
+  return { line, lineHi, kind, ...(lo !== undefined ? { tempC: Math.round((lo + hi!) / 2) } : {}), affects, places: places.slice(0, 10).map(({ name, kind, tempC }) => ({ name, kind, ...(tempC !== undefined ? { tempC } : {}) })) };
+}
+
 /** A signature of the trains a check was for. */
 export const legsSig = (legs: Leg[]) => legs.map((l) => `${l.trainNo}|${l.from}|${l.to}|${l.schedDep}`).join(',');
 
@@ -410,7 +487,7 @@ async function check(t: TripMeta, obs: Observation[], now: number): Promise<WxSt
   const got = points.length ? await readings(points, now) : [];
   if (!got) { t.weather.failed = true; return { changed: true, sent: [], failed: true }; } // keep the last forecast; retried in 10 min
   const items = buildItems(points, got, await lateRecords(t.legs, now));
-  t.weather = { ...t.weather, level: maxLevel(items), items, checkedAt: now, failed: undefined };
+  t.weather = { ...t.weather, level: maxLevel(items), items, checkedAt: now, failed: undefined, summary: points.length ? buildSummary(points, got) : undefined };
   return { changed: true, sent: await alertOnChange(t, levelPlaces(points, got, t.weather.level), points, now) };
 }
 
@@ -440,7 +517,7 @@ export function weatherView(t: Pick<TripMeta, 'legs' | 'weather'>, now: number):
   const items = (w.checkedAt ? w.items : []).filter((i) => i.at >= now - H).map(({ legId, kind, level, place, at, text, textHi }) => ({ legId, kind, level, place, at, text, textHi }));
   const official = (w.official ?? []).filter((o) => o.until > now).map(({ event, text, lang, source, sourceUrl, place, until, severity }) => ({ event, text, lang, source, sourceUrl, place, until, ...(severity ? { severity } : {}) }));
   if (!w.checkedAt && !official.length) return undefined;
-  return { level: maxLevel(items), items, checkedAt, credit: WX_CREDIT, ...(official.length ? { official } : {}) };
+  return { level: maxLevel(items), items, checkedAt, credit: WX_CREDIT, ...(official.length ? { official } : {}), ...(w.checkedAt && w.summary ? { summary: w.summary } : {}) };
 }
 
 /**
@@ -452,9 +529,24 @@ export function demoWeather(legs: Leg[], t0: number, now: number): WeatherView |
   const cnb = leg?.stops?.find((s) => s.code === 'CNB');
   if (!leg || cnb?.arr === undefined) return undefined;
   const at = cnb.arr + demoDelay(leg.trainNo, Math.max(0, Math.round((now - t0) / M))) * M;
-  if (now > at + H) return undefined;
+  const summary = demoSummary(legs, now, at);
+  if (now > at + H) return summary ? { level: 'none', items: [], checkedAt: now, credit: WX_CREDIT, sample: true, summary } : undefined;
   const place = prettyStation(cnb.name || 'Kanpur Central'), hour = nearestHour(at);
   const text = `Dense fog forecast near ${place} around ${hourText(hour, 'en')}. Trains on this stretch are often late in fog.`;
   const textHi = `${place} के पास ${hourText(hour, 'hi')} के आसपास घने कोहरे का अनुमान। कोहरे में इस रास्ते की ट्रेनें अक्सर देर से चलती हैं।`;
-  return { level: 'warning', items: [{ legId: leg.id, kind: 'fog', level: 'warning', place, at: hour, text, textHi }], checkedAt: now, credit: WX_CREDIT, sample: true };
+  return { level: 'warning', items: [{ legId: leg.id, kind: 'fog', level: 'warning', place, at: hour, text, textHi }], checkedAt: now, credit: WX_CREDIT, sample: true, ...(summary ? { summary } : {}) };
+}
+
+/**
+ * The demo's sample weather along the route (labelled; never Open-Meteo): a cold foggy night, dense fog at Kanpur until
+ * an hour after the train is due there, haze and clear sky elsewhere; built by the same summary as a real trip.
+ */
+function demoSummary(legs: Leg[], now: number, cnbAt: number): WxSummary | undefined {
+  const points = samplePoints(legs, {}, now);
+  if (!points.length) return undefined;
+  const got: WxReading[] = points.map((p, i) => p.code === 'CNB' && now <= cnbAt + H
+    ? { weatherCode: 45, visibility: 150, temperature: 9, precipitation: 0 }
+    : { weatherCode: i % 3 === 1 ? 2 : 1, visibility: 6000, temperature: 10 + (i % 4), precipitation: 0 });
+  const s = buildSummary(points, got);
+  return s && { ...s, sample: true };
 }

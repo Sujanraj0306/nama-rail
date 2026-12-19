@@ -61,17 +61,26 @@ export function changeGap(at: string, from: string): number | null {
   return changeRelation(at, from, station) === 'nearby' ? null : defaultTransfer(at, from, station);
 }
 
+/** Trains offered on the travel options screen leave at least this long after now: a train leaving sooner cannot be reached. */
+export const LEAD_MIN = 30;
+/**
+ * The trains a stranded passenger at `at` can still take: running that day, from `at` (or a same-city station, see
+ * changeGap), leaving after `after` plus the change allowance AND at least LEAD_MIN after `now` (never one leaving
+ * sooner), earliest first.
+ */
+export function usableTrains(list: TrainOption[], at: string, after: number, now: number): TrainOption[] {
+  return list.filter((o) => { const g = changeGap(at, o.from); return o.runsOnDate && g !== null && o.dep > after + g * M && o.dep >= now + LEAD_MIN * M; })
+    .sort((a, b) => a.dep - b.dep);
+}
+
 /** Real trains from the change station: onward to the final stop and back home, today and tomorrow. Never samples. */
-async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
+async function realOptions(c: ConnectionResult, legs: TripLeg[], now: number) {
   const started = Date.now();
   const finalTo = legs[legs.length - 1].to, home = legs[0].from;
   const days = [istYmd(c.expectedArr), istYmd(c.expectedArr + DAY)];
   const search = (to: string) => (to === c.at ? Promise.resolve([]) : Promise.all(days.map((d) => trainsBetweenResult(c.at, to, d))));
   const [on, bk] = await Promise.all([search(finalTo), search(home)]);
-  const gap = (o: TrainOption) => changeGap(c.at, o.from);
-  const usable = (rs: Awaited<ReturnType<typeof trainsBetweenResult>>[]) => rs.flatMap((r) => r.list)
-    .filter((o) => { const g = gap(o); return o.runsOnDate && g !== null && o.dep > c.expectedArr + g * M; })
-    .sort((a, b) => a.dep - b.dep);
+  const usable = (rs: Awaited<ReturnType<typeof trainsBetweenResult>>[]) => usableTrains(rs.flatMap((r) => r.list), c.at, c.expectedArr, now);
   const cls = legs[c.index + 1]?.cls ?? legs[c.index]?.cls;
   const classes = cls ? [cls] : ['SL', '3A'];
   const onward = usable(on).slice(0, 6), back = usable(bk).slice(0, 4);
@@ -119,9 +128,7 @@ export async function buildTrainRecovery(trip: Trip, delayMin: number, now = Dat
     const started = Date.now();
     const rs = await Promise.all([istYmd(anchor), istYmd(anchor + DAY)].map((d) => trainsBetweenResult(leg.from, leg.to, d)));
     const booked = (o: TrainOption) => o.trainNo === leg.trainNo && Math.abs(o.dep - leg.schedDep) < 6 * 60 * M;
-    const onward = rs.flatMap((r) => r.list)
-      .filter((o) => { const g = changeGap(leg.from, o.from); return !booked(o) && o.runsOnDate && g !== null && o.dep > now + g * M; })
-      .sort((a, b) => a.dep - b.dep).slice(0, 6);
+    const onward = usableTrains(rs.flatMap((r) => r.list).filter((o) => !booked(o)), leg.from, now, now).slice(0, 6);
     if (opts.prices !== false) await within(withPrices(onward, leg.cls ? [leg.cls] : ['SL', '3A'], 3), Math.max(1_500, started + PRICES_BY_MS - Date.now()));
     return { onward, back: [], ...searchNote(rs, onward.length, leg.from, leg.to) };
   };
@@ -143,14 +150,14 @@ export async function buildTrainRecovery(trip: Trip, delayMin: number, now = Dat
  * Plan B for one change. `deadline`: when the answer must be ready (API Gateway gives a request 29 s). `stayOpts`: the
  * caller's shares of paid sources (api.ts passes `mayGoogle`, so reopening the screen cannot spend Google's daily cap).
  */
-export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean, deadline = Date.now() + 26_000, stayOpts: StayOpts = {}, lang: 'en' | 'hi' = 'en'): Promise<Recovery> {
+export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boolean, deadline = Date.now() + 26_000, stayOpts: StayOpts = {}, lang: 'en' | 'hi' = 'en', now = Date.now()): Promise<Recovery> {
   const legs = trip.legs as TripLeg[];
   const st = await stationAsync(c.at);
   const day = c.expectedArr;
   // Hotels (Google answers within 4 s, else the cached OpenStreetMap list) are looked up while the trains are searched.
   const [live, hotels] = await Promise.all([sample
     ? { onward: sampleTrains(c.at, legs[legs.length - 1].to, c.expectedArr), back: sampleTrains(c.at, legs[0].from, c.expectedArr + 2 * 60 * M).slice(0, 2), note: undefined, checkedAt: Date.now() }
-    : realOptions(c, legs), stayFor(c.at, day, stayOpts)]);
+    : realOptions(c, legs, now), stayFor(c.at, day, stayOpts)]);
   const { hotels: list, pending, attribution, lookupFailed, ...links } = hotels;
   const rec: Recovery = {
     at: c.at, atName: st?.name ?? c.at, sample,
