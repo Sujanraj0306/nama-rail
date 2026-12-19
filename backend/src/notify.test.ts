@@ -103,3 +103,36 @@ describe('WhatsApp alerts', () => {
     for (const p of posts) expect(JSON.stringify({ ...p, to: undefined })).not.toMatch(/\b\d{10}\b/); // no PNR in any alert
   });
 });
+
+describe('weather watch alerts (weather.ts calls notifyWeather once per change of forecast level)', () => {
+  beforeEach(() => { store.clear(); posts.length = 0; delete process.env.WA_TEMPLATE; });
+  const item = { text: 'Dense fog forecast near Kanpur Central around 4 AM.', textHi: 'Kanpur Central के पास सुबह 4 बजे के आसपास घने कोहरे का अनुमान।' };
+
+  it('one line and the link on WhatsApp, worded as a risk; the same change is never sent twice to a number', async () => {
+    const { notifyWeather } = await import('./notify');
+    const a = await signIn();
+    const token = (await call('POST', '/trips', { demo: true }, a)).body.token;
+    await upsertUser(PHONE, { waOptIn: true });
+    const n = posts.length;
+    expect(await notifyWeather(token, { seq: 1, from: 'none', level: 'warning', item })).toEqual(['whatsapp']);
+    expect(sentTo(n)).toEqual([{ messaging_product: 'whatsapp', to: FROM, type: 'text', text: { body: `Demo trip (sample data)\nWeather warning: Dense fog forecast near Kanpur Central around 4 AM. A risk, not a certain delay.\nhttps://app.test/t/${token}`, preview_url: true } }]);
+    expect(await notifyWeather(token, { seq: 1, from: 'none', level: 'warning', item })).toEqual([]);
+    expect(await notifyWeather(token, { seq: 2, from: 'warning', level: 'none' })).toEqual(['whatsapp']);
+    expect(posts[posts.length - 1].text.body).toContain('Weather watch cleared: The forecast along your route no longer shows fog');
+    // a level alert for the same trip is not held back by a weather message (separate keys)
+    expect(await notify(token, level('green', 'amber'))).toEqual(['whatsapp']);
+    for (const p of posts) expect(JSON.stringify({ ...p, to: undefined })).not.toMatch(/\b\d{10}\b/);
+  });
+
+  it('Hindi for a Hindi trip; the template outside the 24 h window', async () => {
+    const { notifyWeather, weatherLines } = await import('./notify');
+    expect(weatherLines({ seq: 1, from: 'none', level: 'watch', item }, 'hi')).toEqual({ title: 'मौसम पर नज़र', body: `${item.textHi} यह एक जोखिम है, पक्की देरी नहीं।` });
+    const a = await signIn();
+    const token = (await call('POST', '/trips', { demo: true }, a)).body.token;
+    await upsertUser(PHONE, { waOptIn: true, waLastInbound: Date.now() - 25 * H });
+    process.env.WA_TEMPLATE = 'trip_alert';
+    const n = posts.length;
+    expect(await notifyWeather(token, { seq: 1, from: 'none', level: 'watch', item }, 'hi')).toEqual(['whatsapp']);
+    expect(posts[n].template.components[0].parameters.map((p: any) => p.text)).toEqual(['मौसम पर नज़र (demo)', `${item.textHi} यह एक जोखिम है, पक्की देरी नहीं।`, `https://app.test/t/${token}`]);
+  });
+});
