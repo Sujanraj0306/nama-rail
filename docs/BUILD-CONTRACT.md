@@ -191,6 +191,31 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   the trains stay one trip in the given order, with warnings, never split. A body that is not JSON, or `pnrs`/`text` of the
   wrong type → 400. `{ demo: true }`: 20 per client address an hour; a demo opens at trip minute 120 (`DEMO_START_MIN`).
   Recovery takes `?lang=en|hi` for the plan B text.
+  PNR fallback (pnr-fallback, 19 Dec): a failed PNR lookup never dead-ends. rail.ts `pnrLookup` tells apart `ok`,
+  `not-found` (RailKit answered "Flushed Pnr Or Pnr Not Yet Generated", "PNR not found", "invalid PNR") and `unavailable`
+  (no key, budget or quota pause, timeout, transient "Unable to Process the request", or an answer parsePnr cannot read:
+  logged as `pnr ••••29 parse failed ...` with field names only); `pnrStatus(pnr, { timeoutMs, onFail })` stays
+  backward compatible (null on any failure; `onFail` hears why). Logs carry masked PNRs only (`pnr ••••29 <why> <reason> "<error>"`).
+  When the lookup fails and the pasted text (`text`) or the picture/PDF (`image`) also has the train number, date and
+  both stations (engine `parseTickets`: IRCTC booking SMS and e-ticket text, regex only; then llm.ts `ticketsFromText`
+  when the AI helper is on), the leg is built like `trains[]` (current timetable, else the 2016 timetable moved to the
+  ticket's departure time, else the ticket's own departure/arrival) with `pendingPnr` and `fromTicket: true`. Otherwise:
+  `502 { code: 'pnr-pending', params: { pnr: '••••29' }, error: "We couldn't check this PNR yet (new bookings can take a
+  while to appear). Add the train by number instead." }`, or for a definite not-found `404 { code: 'pnr-not-found',
+  params: { pnr }, error: 'PNR not found. Check the 10 digits. If you booked in the last few minutes it can take a while
+  to appear: add the train by number instead.' }`. No real-ticket error suggests the demo. The app shows the error with
+  an "Add the train by number" button that opens the Train no. tab, keeps the PNR in sessionStorage (`nama:pendingPnr`,
+  one day) and sends it as `trains[i].pnr` (new, optional, 10 digits), stored as the leg's `pendingPnr` (never in a
+  view). `image` may now also be `data:application/pdf;base64,...` (e-ticket PDF, sent to Claude as a document block;
+  4 MB limit as for pictures); the AI helper returns PNRs plus each ticket's `trainNo/date/from/to/dep/arr/cls`, kept
+  only in the exact shape asked for. LLM off: `vision-off`, whose text names the Paste and Train no. tabs.
+  Tick: each `pendingPnr` is looked up again at most every 10 min per leg (`PNR_RETRY_EVERY`), until the leg's arrival,
+  at most 5 lookups a run, before tracking starts too (RailKit budget applies). Same train: it becomes `pnr`, `cls` and
+  `bookingStatus` are updated and `fromTicket` is cleared. Another train: `pnrMismatch: true`, nothing changes, no more
+  retries, a masked log line. View: `legs[].pnrPending?: true`, `legs[].fromTicket?: true`; `dataNotes` gains
+  `'fromTicket'` ("From your ticket. PNR details not confirmed yet.") or `'pnrPending'` ("PNR not checked yet. We keep
+  trying and add it when it appears."), first in `dataNote`. The WhatsApp bot answers a pending PNR with "We couldn't
+  check PNR ••••29 yet (...). Paste the booking SMS here, or add the train by number in the app."
   Response: `{ token, code, warnings, trips?: [{ token, code }] }`: when several tickets do not connect they become
   several trips (`trips` lists all; `token` is the first). If the request carries a valid `Authorization: Bearer <idToken>`
   the trips are linked to the user's account.

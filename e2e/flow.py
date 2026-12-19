@@ -238,6 +238,8 @@ with sync_playwright() as pw:
     import integration_steps; integration_steps.run(b, BASE, step, OUT, errs, TOMORROW)
     # ---- offline tracking (g1-offline): GPS replay with the network cut moves the marker; back online, no alert twice
     import offline_steps; offline_steps.run(b, BASE, step, OUT, errs)
+    # ---- a PNR that cannot be checked: the ticket text builds the trip, or the Train no. tab (pnr-fallback)
+    import pnr_steps; pnr_steps.run(b, BASE, step, OUT, errs, TOMORROW)
 
     # ---- laptop layout
     lap = b.new_context(viewport={'width': 1280, 'height': 800}, geolocation={'latitude': 27.3, 'longitude': 79.1}, permissions=['geolocation'])

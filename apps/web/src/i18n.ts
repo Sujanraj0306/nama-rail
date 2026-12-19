@@ -30,7 +30,9 @@ const D = {
     showAll: (n: number) => `Show all ${n}`, resultsFor: 'Trains on', changeTime: 'to change',
     addTickets: 'Add your tickets (PNR)', addTicketsSub: 'One ticket or many. Trains that connect become one trip.',
     tabPaste: 'Paste', tabPhoto: 'Screenshot', tabTrain: 'Train no.',
-    photoHint: 'A screenshot of your e-ticket. We read the PNR from it.', photoPick: 'Choose a screenshot', photoReading: 'Reading your ticket…',
+    photoHint: 'A screenshot or the PDF of your e-ticket. We read the PNR, train and stations from it.', photoPick: 'Choose a screenshot or PDF', photoReading: 'Reading your ticket…',
+    pnrByNumber: 'Add the train by number', pnrKept: (p: string) => `PNR ${p} is kept: we add it to this train when it can be checked.`,
+    fileTooLarge: 'That file is too large. Use one under 4 MB.',
     trainHint: 'No PNR yet? Add the train by its number and date.', trainNo: 'Train number', boardAt: 'Get on at', getOffAt: 'Get off at', addTrain: 'Add this train',
     orByNumber: 'Add it by train number instead', orByPnr: 'Add it by PNR instead',
     noTrips: 'No trips yet. Add your tickets or search for trains on the home page.', pastTrips: 'Past trips', trainN: (n: number) => `Train ${n}`,
@@ -140,7 +142,9 @@ const D = {
     showAll: (n: number) => `सभी ${n} दिखाएँ`, resultsFor: 'ट्रेनें', changeTime: 'बदलने का समय',
     addTickets: 'अपने टिकट जोड़ें (PNR)', addTicketsSub: 'एक या कई टिकट। जुड़ने वाली ट्रेनें एक यात्रा बनती हैं।',
     tabPaste: 'पेस्ट', tabPhoto: 'स्क्रीनशॉट', tabTrain: 'ट्रेन नंबर',
-    photoHint: 'अपने ई-टिकट का स्क्रीनशॉट। हम उसमें से PNR पढ़ते हैं।', photoPick: 'स्क्रीनशॉट चुनें', photoReading: 'टिकट पढ़ रहे हैं…',
+    photoHint: 'अपने ई-टिकट का स्क्रीनशॉट या PDF। हम उसमें से PNR, ट्रेन और स्टेशन पढ़ते हैं।', photoPick: 'स्क्रीनशॉट या PDF चुनें', photoReading: 'टिकट पढ़ रहे हैं…',
+    pnrByNumber: 'ट्रेन नंबर से जोड़ें', pnrKept: (p: string) => `PNR ${p} रखा गया है: जाँच हो पाने पर हम इसे इस ट्रेन से जोड़ देंगे।`,
+    fileTooLarge: 'यह फ़ाइल बहुत बड़ी है। 4 MB से छोटी फ़ाइल चुनें।',
     trainHint: 'अभी PNR नहीं? ट्रेन नंबर और तारीख़ से जोड़ें।', trainNo: 'ट्रेन नंबर', boardAt: 'कहाँ चढ़ेंगे', getOffAt: 'कहाँ उतरेंगे', addTrain: 'यह ट्रेन जोड़ें',
     orByNumber: 'ट्रेन नंबर से जोड़ें', orByPnr: 'PNR से जोड़ें',
     noTrips: 'अभी कोई यात्रा नहीं। होम पेज पर टिकट जोड़ें या ट्रेन खोजें।', pastTrips: 'पिछली यात्राएँ', trainN: (n: number) => `ट्रेन ${n}`,
@@ -259,14 +263,18 @@ const HI_NOTES: Record<string, string> = {
   recLiveDown: 'लाइव ट्रेन खोज अभी उपलब्ध नहीं। फ़ैसला करने से पहले IRCTC या NTES देखें।',
   recNoDirect: 'यहाँ से आगे आज या कल कोई सीधी ट्रेन नहीं मिली। बदलाव वाले रास्तों के लिए IRCTC देखें।',
   recPartly: 'कुछ ट्रेन खोजें नहीं हो पाईं; सूची अधूरी हो सकती है।',
+  fromTicket: 'आपके टिकट से। PNR की जानकारी अभी पक्की नहीं हुई',
+  pnrPending: 'PNR अभी जाँचा नहीं जा सका। हम कोशिश करते रहेंगे और मिलते ही जोड़ देंगे',
 };
 export const noteText = (code: string | undefined, english: string | undefined, lang: Lang) => (lang === 'hi' && code && HI_NOTES[code]) || english || '';
 
 /** API errors with a code (backend UserError): in Hindi from here, else the backend's English message. */
 const HI_ERRORS: Record<string, (p: Record<string, string>) => string> = {
   'no-pnr': () => '10 अंकों का PNR नहीं मिला। बुकिंग SMS पेस्ट करें या PNR लिखें।',
-  'vision-off': () => 'टिकट की तस्वीर अभी नहीं पढ़ी जा सकती। PNR लिखें या पेस्ट करें।',
-  'no-pnr-picture': () => 'तस्वीर में 10 अंकों का PNR नहीं मिला। PNR लिखें या पेस्ट करें।',
+  'vision-off': () => 'टिकट की तस्वीर अभी नहीं पढ़ी जा सकती। पेस्ट टैब में PNR लिखें, या ट्रेन नंबर टैब में ट्रेन जोड़ें।',
+  'no-pnr-picture': () => 'तस्वीर में 10 अंकों का PNR नहीं मिला। PNR लिखें या पेस्ट करें, या ट्रेन नंबर टैब में ट्रेन जोड़ें।',
+  'pnr-pending': () => 'यह PNR अभी जाँचा नहीं जा सका (नई बुकिंग दिखने में कुछ समय लगता है)। इसकी जगह ट्रेन नंबर से जोड़ें।',
+  'pnr-not-found': () => 'PNR नहीं मिला। 10 अंक जाँचें। अगर अभी कुछ मिनट पहले बुक किया है तो दिखने में समय लग सकता है: इसकी जगह ट्रेन नंबर से जोड़ें।',
   'train-not-found': (p) => `ट्रेन ${p.trainNo} ${p.from} से ${p.to} तक नहीं मिली।${p.stops ? ` यह इन स्टेशनों पर रुकती है: ${p.stops}।` : ' ट्रेन नंबर जाँचें।'}`,
   'not-running': (p) => `ट्रेन ${p.trainNo} ${p.date} को ${p.from} से नहीं चलती।${p.next ? ` अगली ${p.next} को है।` : ''}`,
   'not-connected': () => 'ये ट्रेनें आपस में नहीं जुड़तीं। इन्हें अलग यात्राएँ रखें।',
