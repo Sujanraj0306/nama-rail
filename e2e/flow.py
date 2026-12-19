@@ -114,6 +114,11 @@ with sync_playwright() as pw:
         card.get_by_role('button', name='Track this trip').click()
         card.get_by_role('button', name='Track with 2016 times').click()  # 2016 times need a confirm
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
+        # the first trip of the user's own (WhatsApp off): the "Coming soon" card, once, closed with OK
+        d = p.get_by_role('dialog', name=re.compile('WhatsApp updates')); d.wait_for(timeout=15000)
+        d.get_by_text('WhatsApp updates are coming soon.', exact=False).wait_for(); shot('10a-coming-soon-once')
+        if d.get_by_role('link', name=re.compile('Say hi')).count() or d.get_by_role('button', name='Save contact').count(): raise Exception('WhatsApp buttons in the card')
+        d.get_by_role('button', name='OK').click(); d.wait_for(state='detached')
         p.locator('.departs').filter(has_text=re.compile(r'^(In \d+ (weeks?|days?|h)|Departs (in \d+ min|now))')).wait_for()
         p.get_by_text(re.compile(r'Old timetable \(2016\)')).first.wait_for()
         p.locator('.level h1').first.wait_for()
@@ -130,6 +135,7 @@ with sync_playwright() as pw:
         p.get_by_role('button', name='Add this train').click()
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+'), timeout=30000)
         p.get_by_text('Is this your whole trip?').wait_for()
+        if p.get_by_role('dialog').count(): raise Exception('the Coming soon card came back after it was closed')
         p.get_by_text(re.compile('Sabarmati', re.I)).first.wait_for()
         p.get_by_role('button', name='That is my whole trip').click()
     step('add a train by number and date', add_by_number)
@@ -217,6 +223,8 @@ with sync_playwright() as pw:
         q.screenshot(path=f'{OUT}/21-laptop-search.png', full_page=True)
         q.locator('.opt').first.get_by_role('button', name='Track this trip').click()
         q.locator('.opt').first.get_by_role('button', name='Track with 2016 times').click(); q.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
+        soon = q.get_by_role('dialog', name=re.compile('WhatsApp updates')); soon.wait_for(timeout=15000)  # first own trip on this laptop
+        q.screenshot(path=f'{OUT}/22a-laptop-coming-soon.png'); soon.get_by_role('button', name='OK').click(); soon.wait_for(state='detached')
         q.locator('.departs').first.wait_for()
         try: q.locator('.mk-stop').first.wait_for(timeout=15000)  # map tiles come from the internet; the page works without them
         except Exception: print('  (map markers not drawn yet)')

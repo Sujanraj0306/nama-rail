@@ -1,6 +1,6 @@
-# Cross-unit e2e steps (integration): a signed-in phone's own trip opens the WhatsApp pop-up (the demo never does),
-# trips made while signed in come back in My trips from the account, and a real trip's options are honest (no sample trains).
-# Runs in its own browser context, a second phone. The WhatsApp message is simulated with a webhook POST (local mode).
+# Cross-unit e2e steps (integration): a phone's own first trip shows the "Coming soon" card for WhatsApp (the demo never
+# does), trips made while signed in come back in My trips from the account, and a real trip's options are honest (no sample
+# trains). Runs in its own browser context, a second phone. Sign-in by emailed code, read from the local mailbox.
 import json, random, re
 
 
@@ -11,35 +11,37 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
     p.on('pageerror', lambda e: errs.append(str(e)))
     shot = lambda n: p.screenshot(path=f'{OUT}/{n}.png', full_page=True)
     num = random.choice('6789') + ''.join(random.choice('0123456789') for _ in range(9))
-    dialog = lambda: p.get_by_role('dialog', name='Save Nama Rail on WhatsApp')
+    dialog = lambda: p.get_by_role('dialog', name=re.compile('WhatsApp updates'))
     s = {}
 
     def pick_station(name, text, code):
         p.fill(f'input[name={name}]', text)
         p.get_by_role('option', name=re.compile(code)).first.click()
 
-    def signin():
-        # saving 'onboarded' fails on purpose, so the pop-up can come back after the first real trip
-        p.route('**/api/me/prefs', lambda r: r.abort())
+    email = f'second.{num}@example.com'
+    def email_signin():
         p.goto(f'{BASE}/login')
-        p.get_by_label('Mobile number').fill(num)
+        p.get_by_label('Mobile number').fill(num); p.get_by_label('Email').fill(email)
         with p.expect_response(lambda r: '/api/auth/start' in r.url) as ri:
-            p.get_by_role('button', name='Continue with WhatsApp').click()
-        wa = ri.value.json()['waText']
-        msg = {'object': 'whatsapp_business_account', 'entry': [{'changes': [{'value': {'messages': [{'from': '91' + num, 'type': 'text', 'text': {'body': wa}}]}}]}]}
-        r = p.request.post(f'{BASE}/api/whatsapp', data=json.dumps(msg), headers={'content-type': 'application/json'})
-        if not r.ok: raise Exception(f'webhook {r.status}')
-        dialog().wait_for(timeout=15000)
-        dialog().get_by_role('button', name='Skip').click(); dialog().wait_for(state='detached')
-        p.locator('.menu-btn.in').wait_for()
-    step('second phone signs in with WhatsApp', signin)
+            p.get_by_role('button', name='Email me a code').click()
+        if not ri.value.ok: raise Exception(f'auth start {ri.value.status}')
+        p.get_by_role('heading', name='Check your email').wait_for()
+        code = re.search(r'\b(\d{6})\b', p.request.get(f'{BASE}/api/dev/last-email', params={'to': email}).json()['text']).group(1)
+        p.get_by_label('6-digit code').fill(code); p.get_by_role('button', name='Sign in', exact=True).click()
+        p.locator('.menu-btn.in').wait_for(timeout=15000)
+
+    def signin():
+        email_signin()
+        p.wait_for_timeout(500)
+        if p.get_by_role('dialog').count(): raise Exception('a pop-up after sign-in with nothing to move and WhatsApp off')
+    step('second phone signs in with an emailed code', signin)
 
     def demo_no_popup():
         p.goto(BASE); p.get_by_role('button', name=re.compile('demo trip')).click()
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000); p.locator('.level h1').first.wait_for()
         p.wait_for_timeout(2000)
-        if dialog().count(): raise Exception('WhatsApp pop-up opened for the demo trip')
-    step('signed in, the demo trip does not open the WhatsApp pop-up', demo_no_popup)
+        if dialog().count(): raise Exception('Coming soon card opened for the demo trip')
+    step('signed in, the demo trip does not open the Coming soon card', demo_no_popup)
 
     def own_trip_popup():
         p.goto(BASE); p.get_by_role('heading', name='Search trains').wait_for()
@@ -56,9 +58,9 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
         s['token'] = re.search(r'/t/([A-Za-z0-9]+)', p.url).group(1)
         dialog().wait_for(timeout=15000); shot('30-popup-after-own-trip')
-        p.unroute('**/api/me/prefs')
-        dialog().get_by_role('button', name='Skip').click(); dialog().wait_for(state='detached')
-    step('signed in, tracking a searched route opens the WhatsApp pop-up (nama:ticket-added)', own_trip_popup)
+        dialog().get_by_role('button', name='OK').click(); dialog().wait_for(state='detached')
+        if p.evaluate("() => localStorage.getItem('nama:wa-soon')") != '1': raise Exception('Coming soon card not remembered')
+    step('tracking a searched route shows the Coming soon card once (nama:ticket-added)', own_trip_popup)
 
     def real_live():
         p.locator('.level h1').first.wait_for()
@@ -86,7 +88,7 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
 
     def signed_out_list():
         p.get_by_role('button', name=re.compile('Menu')).click(); p.get_by_role('button', name='Sign out').click()
-        p.get_by_role('button', name=re.compile('Sign in with WhatsApp')).wait_for(); p.keyboard.press('Escape')
+        p.get_by_role('button', name='Sign in', exact=True).wait_for(); p.keyboard.press('Escape')
         p.wait_for_function(f"() => !document.querySelector('.trip a[href=\"/t/{s['token']}\"]')", timeout=15000)
     step('signed out, the account trips leave My trips', signed_out_list)
 
@@ -94,15 +96,8 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         # signing in copies the account's trips onto this phone; signing out takes them off again (shared phones)
         has = "tok => JSON.parse(localStorage.getItem('nama:trips') ?? '[]').some(t => t.token === tok)"
         if p.evaluate(has, s['token']): raise Exception('account trip already on the phone before signing in')
-        p.goto(f'{BASE}/login')
-        p.get_by_label('Mobile number').fill(num)
-        with p.expect_response(lambda r: '/api/auth/start' in r.url) as ri:
-            p.get_by_role('button', name='Continue with WhatsApp').click()
-        msg = {'object': 'whatsapp_business_account', 'entry': [{'changes': [{'value': {'messages': [{'from': '91' + num, 'type': 'text', 'text': {'body': ri.value.json()['waText']}}]}}]}]}
-        if not p.request.post(f'{BASE}/api/whatsapp', data=json.dumps(msg), headers={'content-type': 'application/json'}).ok: raise Exception('webhook')
-        p.locator('.menu-btn.in').wait_for(timeout=15000)
+        email_signin()
         p.wait_for_function(has, arg=s['token'], timeout=15000)
-        if dialog().count(): dialog().get_by_role('button', name='Skip').click(); dialog().wait_for(state='detached')
         p.get_by_role('button', name=re.compile('Menu')).click(); p.get_by_role('button', name='Sign out').click()
         p.wait_for_function(f"() => !({has})('{s['token']}')", timeout=15000)
     step('signing out takes the account trips off this phone', signout_clears_phone)
