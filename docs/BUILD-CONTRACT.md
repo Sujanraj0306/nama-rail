@@ -150,17 +150,51 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `web.source: 'none'` when nothing is cached). Polling a station already queued is not counted.
 - Auth (phone number = identity; Cognito user pool, custom auth, tokens issued by the backend):
   - `POST /auth/start { phone }` (E.164 or 10-digit Indian) → `{ loginId, waLink, waText: 'LOGIN 482913', codeSent: boolean }`
+    (WhatsApp; the app offers it only while `waEnabled`, the server keeps answering it so the bot and its tests stay as they are).
+  - `POST /auth/start { phone, email }` (19 Dec, Group 0B, backward compatible) → `{ loginId, via: 'email', emailMasked:
+    'a***@gmail.com', codeSent: true }`: a 6-digit code goes to the email; the account is still the phone number (Cognito
+    username = E.164). Errors carry `code` for the app's Hindi: `email-bad` 400, `email-mismatch` 409 (the number is bound
+    to another email: the first email that signs a number in stays bound to it, `USER#<phone>.emailHash`; checked before
+    anything is counted so a stranger cannot use up the owner's codes), `codes-10min` / `codes-day` / `email-cap` /
+    `email-limit` 429, `email-delivery` 502. Email logins live 10 minutes.
+    Delivery: Cognito's built-in email (`EmailSendingAccount: COGNITO_DEFAULT`, no SES, from no-reply@verificationemail.com,
+    **about 50 emails a day per account**) can send only Cognito's own messages (sign-up, attribute verification,
+    forgot-password codes; EMAIL_OTP sign-in and email MFA need SES and the Essentials plan). So the code is a forgot-password
+    code: the API makes/updates the user (`AdminCreateUser` SUPPRESS + random permanent password, `AdminUpdateUserAttributes`
+    email + `email_verified=true`), calls `ForgotPassword` (recovery: `verified_email`), and `/auth/verify` checks the code with
+    `ConfirmForgotPassword` (a fresh random password nobody uses: the client has no password flow), then issues tokens with
+    custom auth + nonce as before. Message text (VerificationMessageTemplate): "Your Nama Rail sign-in code is {####}. ...".
+    Limits: 3 email codes per number per 10 min, 10 per number per IST day, `EMAIL_DAILY_CAP` (45, template `EmailDailyCap`)
+    for everyone per IST day (`AUTHEMAIL / D#<day>`), plus the start limit per client address. Never logged: the email or
+    the code (logs say `auth email code sent ••••••3210`).
+    Local mode (no `COGNITO_POOL_ID`): the email is not sent but kept in memory; `GET /api/dev/last-email?to=<address>` →
+    `{ to, subject, text, at }` for e2e. 404 unless `LOCAL_DB` is set, there is no pool and it is not running in Lambda.
   - `POST /auth/verify { loginId, code? }` → 200 `{ idToken, accessToken, refreshToken, expiresIn, phoneMasked }`,
-     202 `{ pending: true }` while waiting for the WhatsApp message, 4xx with a clear error (wrong code, locked, expired).
+     202 `{ pending: true }` while waiting for the WhatsApp message (or no code typed yet), 4xx with a clear error (wrong code,
+     locked, expired). Same for both ways in; 4 wrong codes end that login.
   - `POST /auth/refresh { refreshToken }` → `{ idToken, accessToken, expiresIn }`. `POST /auth/signout` (revokes refresh token).
   - Limits: 10 starts per client address per 10 min; codes sent by template 3 per number per 10 min and `WA_OTP_DAILY_CAP`
     a day; 4 wrong codes end that login (the number is never locked, so a stranger cannot lock someone out); codes stored
     only as HMACs, TTL 5 min. Client addresses are keyed with an HMAC under a secret salt (`CONFIG/LIMITS` or `LIMITS_SALT`).
-  - `GET /me` → `{ phoneMasked, waOptIn, onboarded }`; `GET /me/trips` → `{ trips: [{ token, title, firstDep, lastArr, legs: n }] }`;
+  - `GET /me` → `{ phoneMasked, waOptIn, onboarded, emailMasked? }` (`emailMasked` new: the email that signs in); `GET /me/trips` → `{ trips: [{ token, title, firstDep, lastArr, legs: n }] }`;
     `POST /me/claim { tokens }` (device trips into the account); `POST /me/prefs { waOptIn?, onboarded? }`;
     `DELETE /me` (delete profile, unlink trips, stop WhatsApp alerts).
   - Auth header: `Authorization: Bearer <idToken>`. Local mode (no COGNITO_POOL_ID) signs its own HMAC tokens with the same API.
 - WhatsApp webhook `POST /whatsapp`: a message `LOGIN <6 digits>` completes a pending login for that WhatsApp number.
+- `GET /config` → `{ vapidPublic, whatsapp, waEnabled: boolean }` (`waEnabled` new, 19 Dec). Runtime switch, no build
+  needed: the table row `CONFIG / FLAGS { waEnabled: true|false }` wins, else env `WA_ENABLED` (template parameter `WaEnabled`,
+  default `'false'`), else off; read at most once a minute (flags.ts). The app reads it at start. Off: no "Continue with
+  WhatsApp", "Save contact", "Say hi on WhatsApp", "Ask on WhatsApp" or WhatsApp setup; a "Coming soon" card instead (sign-in
+  screen, menu, and once after the first own trip is added, remembered in `localStorage nama:wa-soon`). bot.ts, whatsapp.ts
+  and the `/whatsapp` webhook do not read it.
+- No account needed (19 Dec, Group 0B): the app sends `X-Device-Id: <id>` (random, 10-40 of `[A-Za-z0-9_-]`, localStorage
+  `nama:device`, apps/web/src/device.ts) on every call; `POST /trips` (header, or `body.device`) keeps it on the trip as
+  `device` (never in any view; a bad id is ignored). `POST /devices/:id/push { subscription }` (or `{ sub }`; https endpoint)
+  → `{ ok: true }` keeps the phone's push subscription (`DEVICE#<id> / PUSH#<endpoint tail>`, 30 days; 30 per client
+  address an hour). Alerts (notify.ts `pushSubs`) go to the trip's own subscriptions (`POST /trips/:token/push`, unchanged)
+  and to its device's, each endpoint once; split and merged trips keep the device. After sign-in the app asks
+  "Move the trips on this phone into your account?" (Move → `POST /me/claim` with this phone's own trips, the account keeps
+  its own; Not now → nothing); trips are no longer claimed without asking.
 
 ## Web: home order and countdowns (no API change)
 - Home order: "Add your tickets (PNR)" box first, "Search trains" below it, then the demo button and My trips. Laptops
