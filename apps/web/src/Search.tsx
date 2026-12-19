@@ -4,6 +4,7 @@ import { addDays, checkedText, dayDiff, departed, dur, impossibleChange, istYmd,
 import { transferChip } from './transfer';
 import { Dict, errText, Lang, LEVEL_UI, noteText, time } from './i18n';
 import { Icon } from './Icon';
+import { ConfirmSheet } from './BottomSheet';
 import { StationInput } from './StationInput';
 import { opened } from './Tickets';
 
@@ -114,16 +115,9 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
       {opts.every((o) => o.runsOnDate || o.runningDaysUnknown) && !left(opts) && confirm !== key &&
         <button className="primary" disabled={!!busy} onClick={() => (old ? setConfirm(key) : track(key, opts))}>{busy === key ? '…' : t.trackTrip}</button>}
     </div>
-    {confirm === key && (
-      <div className="banner note confirm-old" role="alertdialog" aria-label={t.trackOld}>
-        <Icon name="warn" size={18} />
-        <div><p>{t.confirmOld}</p>
-          <div className="opt-actions">
-            <button className="secondary" onClick={() => setConfirm('')}>{t.cancelOld}</button>
-            <button className="primary" disabled={!!busy} onClick={() => track(key, opts)}>{busy === key ? '…' : t.trackOld}</button>
-          </div></div>
-      </div>
-    )}
+    {/* old (2016) times: asked in a bottom sheet inside this card */}
+    <ConfirmSheet open={confirm === key} title={t.trackOld} text={t.confirmOld} yes={busy === key ? '…' : t.trackOld} no={t.cancelOld}
+      busy={!!busy} onNo={() => setConfirm('')} onYes={() => { setConfirm(''); track(key, opts); }} />
   </>);
 
   async function askChanges() {

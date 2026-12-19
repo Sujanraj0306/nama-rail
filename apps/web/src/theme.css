@@ -1,0 +1,77 @@
+/*
+ * Nama Rail design tokens (Figma redesign, Dec 2026). Colours sampled from the four Figma screens.
+ * Imported first (main.tsx); every other stylesheet uses these variables. Risk colours stay as in LEVEL_UI (i18n.ts).
+ */
+:root{
+  /* brand */
+  --c-primary:#3A8276;        /* main buttons, PNR search button, reliability bar */
+  --c-primary-d:#2F6D63;      /* hover / pressed */
+  --c-primary-card:#35776D;   /* green "on" cards (Trip alerts, Wake-up call), "On track" text */
+  --c-primary-50:#E5F4EF;     /* "On time" chip */
+  --c-primary-ink:#2E6351;    /* green chip text ("On board · 19 Dec") */
+  --c-on-primary:#FFFFFF;
+
+  /* surfaces */
+  --c-header:#DBE9EE;         /* pale blue-grey header band */
+  --c-page:#F4F7FA;           /* off-white page */
+  --c-card:#FFFFFF;           /* cards, tab bar, inactive tabs */
+  --c-inner:#EFF6F9;          /* times box inside a train card */
+  --c-chip:#E9F2F6;           /* light chips, "Set alert", "Add connecting train" */
+  --c-chip-line:#CFDEE7;
+  --c-cream:#F4EDE0;          /* secondary buttons (Share, Set alerts, Preview) */
+  --c-cream-line:#E1D9CB;
+  --c-cream-ink:#614B32;
+  --c-tab-on:#AFCBD6;         /* active segmented tab and active bottom-tab pill */
+  --c-scrim:rgba(28,45,65,.5);/* dim behind bottom sheets */
+  --c-outside:#E4EAEF;        /* laptop: around the centred phone column */
+
+  /* text */
+  --c-ink:#1C2D41;            /* dark navy */
+  --c-ink2:#3D4F62;
+  --c-mute:#5D6E7D;
+  --c-placeholder:#8C96A0;
+  --c-accent:#295D80;         /* icons, links, "Nama Rail" small title, active tab label, passed stations */
+  --c-line:#E6EDF2;
+
+  /* map */
+  --c-route:#4175ED;          /* route line on the map */
+  --c-timeline:#4773BF;       /* station timeline */
+
+  /* controls */
+  --c-switch-off:#BFCDD8;
+  --c-star:#E9A742;
+  --c-danger:#B42318;
+  --c-danger-50:#FEECEC;
+
+  /* risk levels (same as LEVEL_UI) */
+  --risk-green:#16A34A;--risk-green-tint:#EAF8EF;--risk-green-ink:#0E7A3C;
+  --risk-amber:#D97706;--risk-amber-tint:#FFF5E0;--risk-amber-ink:#9A5200;
+  --risk-orange:#EA580C;--risk-orange-tint:#FFEFE6;--risk-orange-ink:#B43E08;
+  --risk-red:#DC2626;--risk-red-tint:#FEECEC;--risk-red-ink:#B42318;
+
+  /* radii */
+  --r-card:16px;--r-inner:12px;--r-btn:12px;--r-chip:10px;--r-pill:999px;--r-sheet:24px;
+
+  /* type */
+  --font:Inter,-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,'Noto Sans Devanagari',sans-serif;
+  --fs-xs:12px;--fs-sm:13px;--fs-base:15px;--fs-md:16px;--fs-lg:18px;--fs-xl:20px;--fs-2xl:24px;--fs-time:22px;
+  --fw-regular:450;--fw-medium:550;--fw-semibold:650;--fw-bold:750;
+
+  /* spacing (4 px grid) */
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;
+
+  /* shadows */
+  --shadow-card:0 1px 2px rgba(28,45,65,.04),0 6px 18px -14px rgba(28,45,65,.22);
+  --shadow-sheet:0 -18px 40px -24px rgba(28,45,65,.5);
+  --shadow-bar:0 -1px 0 var(--c-line),0 -8px 24px -18px rgba(28,45,65,.25);
+
+  /* layout */
+  --app-w:480px;              /* phone column; centred on laptops */
+  --header-h:64px;
+  --tabbar-h:64px;
+
+  /* legacy names used across styles.css / account.css, mapped onto the new palette */
+  --bg:var(--c-page);--surface:var(--c-card);--ink:var(--c-ink);--ink2:var(--c-ink2);--mute:var(--c-mute);--line:var(--c-line);
+  --blue:var(--c-accent);--blue-d:#1F4A67;--blue-50:var(--c-chip);--blue-100:var(--c-chip-line);
+  --r:var(--r-card);--shadow:var(--shadow-card);
+}

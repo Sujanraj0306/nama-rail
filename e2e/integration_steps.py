@@ -28,7 +28,7 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         p.get_by_role('heading', name='Check your email').wait_for()
         code = re.search(r'\b(\d{6})\b', p.request.get(f'{BASE}/api/dev/last-email', params={'to': email}).json()['text']).group(1)
         p.get_by_label('6-digit code').fill(code); p.get_by_role('button', name='Sign in', exact=True).click()
-        p.locator('.menu-btn.in').wait_for(timeout=15000)
+        p.locator('.tab-account.in').wait_for(timeout=15000)
 
     def signin():
         email_signin()
@@ -87,8 +87,9 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
     step('My trips lists the account trips (signed in, nothing saved on the phone)', account_trips)
 
     def signed_out_list():
-        p.get_by_role('button', name=re.compile('Menu')).click(); p.get_by_role('button', name='Sign out').click()
+        p.get_by_role('link', name='Account', exact=True).click(); p.get_by_role('button', name='Sign out').click()
         p.get_by_role('button', name='Sign in', exact=True).wait_for(); p.keyboard.press('Escape')
+        p.get_by_role('link', name='My trips').click(); p.get_by_role('heading', name='Your trips').wait_for()  # sign-out is on the Account tab now
         p.wait_for_function(f"() => !document.querySelector('.trip a[href=\"/t/{s['token']}\"]')", timeout=15000)
     step('signed out, the account trips leave My trips', signed_out_list)
 
@@ -98,12 +99,12 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         if p.evaluate(has, s['token']): raise Exception('account trip already on the phone before signing in')
         email_signin()
         p.wait_for_function(has, arg=s['token'], timeout=15000)
-        p.get_by_role('button', name=re.compile('Menu')).click(); p.get_by_role('button', name='Sign out').click()
+        p.get_by_role('link', name='Account', exact=True).click(); p.get_by_role('button', name='Sign out').click()
         p.wait_for_function(f"() => !({has})('{s['token']}')", timeout=15000)
     step('signing out takes the account trips off this phone', signout_clears_phone)
     ctx.close()
 
-    # a small Android phone: logo, My trips, language and menu stay on one line in both languages
+    # a small Android phone: the header (logo, language) stays on one line in both languages; tabs at the bottom
     small = b.new_context(viewport={'width': 360, 'height': 740}, device_scale_factor=2)
     q = small.new_page(); q.on('pageerror', lambda e: errs.append(str(e)))
     def header_360():

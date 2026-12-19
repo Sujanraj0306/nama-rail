@@ -4,6 +4,7 @@ import { api, ApiError, deleteTripEverywhere, forgetTrip, myTrips, rememberTrip,
 import { changeGap, countdown, COUNTDOWN_TICK_MS, dur, impossibleChange, legCountdowns, orderTrips, pretty, short, TripItem, tripsConnect as connects, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI } from './i18n';
 import { Icon } from './Icon';
+import { ConfirmSheet } from './BottomSheet';
 import { linkTo } from './nav';
 
 interface Item extends TripItem { view?: TripView; fetchedAt?: number; err?: string; device: boolean }
@@ -158,18 +159,12 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
   );
 }
 
-/** "Delete trip" with an in-page confirm (no browser dialog): Delete this trip? This cannot be undone. Delete / Cancel. */
+/** "Delete trip" with a confirm bottom sheet (no browser dialog): Delete this trip? This cannot be undone. Delete / Cancel. */
 export function DeleteTrip({ t, busy, onDelete }: { t: Dict; busy: boolean; onDelete: () => void }) {
   const [asking, setAsking] = useState(false);
-  if (!asking) return <button className="link small remove delete-trip" disabled={busy} onClick={() => setAsking(true)}><Icon name="trash" size={14} />{t.deleteTrip}</button>;
-  return (
-    <div className="banner note confirm-delete" role="alertdialog" aria-label={t.deleteTrip}>
-      <Icon name="warn" size={18} />
-      <div><p>{t.deleteConfirm}</p>
-        <div className="opt-actions">
-          <button className="secondary" onClick={() => setAsking(false)}>{t.deleteNo}</button>
-          <button className="primary danger" disabled={busy} onClick={() => { setAsking(false); onDelete(); }}>{t.deleteYes}</button>
-        </div></div>
-    </div>
-  );
+  return <>
+    <button className="link small remove delete-trip" disabled={busy} onClick={() => setAsking(true)}><Icon name="trash" size={14} />{t.deleteTrip}</button>
+    <ConfirmSheet open={asking} danger icon="trash" title={t.deleteTrip} text={t.deleteConfirm} yes={t.deleteYes} no={t.deleteNo} busy={busy}
+      onNo={() => setAsking(false)} onYes={() => { setAsking(false); onDelete(); }} />
+  </>;
 }

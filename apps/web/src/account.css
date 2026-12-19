@@ -52,17 +52,22 @@
 @keyframes pulse{70%{box-shadow:0 0 0 10px rgba(34,168,97,0)}100%{box-shadow:0 0 0 0 rgba(34,168,97,0)}}
 .account .link{align-self:flex-start}
 
-/* WhatsApp pop-up: bottom sheet on phones, centred card on wider screens */
-dialog.sheet{border:0;padding:0;margin:auto auto 0;width:100%;max-width:520px;max-height:92vh;overflow:auto;background:transparent;color:var(--ink)}
-dialog.sheet::backdrop{background:rgba(10,26,51,.45);backdrop-filter:blur(2px)}
-.sheet-in{position:relative;background:var(--surface);border-radius:24px 24px 0 0;padding:26px 20px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;box-shadow:0 -18px 40px -24px rgba(10,26,51,.5);animation:up .2s ease-out}
+/* Bottom sheets (BottomSheet.tsx): grab handle, rounded top, dimmed page behind; always at the bottom of the phone column */
+dialog.sheet{border:0;padding:0;margin:auto auto 0;width:100%;max-width:var(--app-w);max-height:92vh;overflow:auto;background:transparent;color:var(--ink);overscroll-behavior:contain}
+dialog.sheet::backdrop{background:var(--c-scrim)}
+.sheet-in{position:relative;background:var(--c-card);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:10px 20px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-sheet);animation:up .2s ease-out;touch-action:pan-y}
+.sheet-grab{align-self:center;width:44px;height:5px;border-radius:999px;background:#D3DCE3;margin:0 0 6px;cursor:grab;touch-action:none;padding:0;min-height:0;flex:none}
+.sheet-grab::before{content:'';position:absolute;left:0;right:0;top:0;height:28px} /* a bigger target to drag */
 @keyframes up{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
-.sheet-in h2{font-size:22px;font-weight:750;padding-right:36px}
-.sheet-x{position:absolute;top:12px;right:12px;width:40px;min-width:40px;height:40px;min-height:40px;padding:0;border-radius:999px;background:#F3F7FC;color:var(--ink2)}
+.sheet-in h2{font-size:var(--fs-xl);font-weight:var(--fw-bold);padding-right:36px;display:flex;align-items:center;gap:10px}
+.sheet-in h2 .ic{color:var(--c-primary)}
+.sheet-x{position:absolute;top:12px;right:12px;width:40px;min-width:40px;height:40px;min-height:40px;padding:0;border-radius:999px;background:var(--c-chip);color:var(--ink2)}
+.sheet-actions{display:grid;gap:10px;margin-top:4px}
+.sheet-actions.two{grid-template-columns:1fr 1fr}
+.sheet.danger .sheet-in h2 .ic{color:var(--c-danger)}
 .ob-actions{display:grid;gap:10px}
 .skip{align-self:center;justify-content:center!important;color:var(--mute)!important}
 .skeleton.thin{height:48px;border-radius:12px}
-@media (min-width:600px){dialog.sheet{margin:auto}.sheet-in{border-radius:24px;padding:28px}.ob-actions{grid-template-columns:1fr 1fr}}
 
 /* Privacy */
 .privacy-head{display:flex;flex-direction:column;gap:8px;padding:4px 2px}
@@ -80,11 +85,11 @@ dialog.sheet::backdrop{background:rgba(10,26,51,.45);backdrop-filter:blur(2px)}
 .never .ic{color:#B42318;flex:none}
 
 /* Footer */
-.foot{max-width:1120px;margin:0 auto;padding:4px 16px calc(28px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;font-size:13px;color:var(--mute)}
+.foot{margin:0 auto;padding:4px 16px 20px;display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;font-size:13px;color:var(--mute)}
 .foot a{color:var(--ink2);font-weight:600}
 
 /* "Your station is coming" */
-.arrive-banner{display:flex;align-items:center;gap:14px;padding:16px;border-radius:20px;color:#fff;background:linear-gradient(135deg,#1667F2,#0B3FA8);box-shadow:0 16px 32px -18px rgba(15,82,200,.9);animation:up .25s ease-out}
+.arrive-banner{display:flex;align-items:center;gap:14px;padding:16px;border-radius:var(--r-card);color:#fff;background:var(--c-primary-card);box-shadow:0 16px 32px -18px rgba(53,119,109,.9);animation:up .25s ease-out}
 .arrive-ic{width:44px;height:44px;border-radius:14px;background:rgba(255,255,255,.18);display:grid;place-items:center;flex:none;animation:bob 1.8s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(-3px)}}
 .arrive-txt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
@@ -110,7 +115,7 @@ dialog.sheet::backdrop{background:rgba(10,26,51,.45);backdrop-filter:blur(2px)}
 .call-reminder{display:flex;flex-direction:column;gap:10px}
 .call-reminder .note{margin:0;color:#8A4B00}
 .reminders{margin:8px 0 0}
-.station-alarm{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:32px;text-align:center;color:#fff;background:linear-gradient(160deg,#1667F2,#0B3FA8)}
+.station-alarm{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:32px;text-align:center;color:#fff;background:linear-gradient(160deg,var(--c-primary),#1F5C52)}
 .station-alarm h1{margin:0;font-size:2rem;line-height:1.2}
 .station-alarm p{margin:0;font-size:1.1rem}
-.station-alarm .primary{max-width:320px;background:#fff;color:#0B3FA8}
+.station-alarm .primary{max-width:320px;background:#fff;color:var(--c-primary-d)}

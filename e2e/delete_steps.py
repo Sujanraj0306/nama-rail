@@ -66,7 +66,7 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         p.get_by_role('heading', name='Check your email').wait_for()
         code = re.search(r'\b(\d{6})\b', p.request.get(f'{BASE}/api/dev/last-email', params={'to': email}).json()['text']).group(1)
         p.get_by_label('6-digit code').fill(code); p.get_by_role('button', name='Sign in', exact=True).click()
-        p.locator('.menu-btn.in').wait_for(timeout=15000)
+        p.locator('.tab-account.in').wait_for(timeout=15000)
 
     def delete_signed_in():
         email_signin()
@@ -81,7 +81,7 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         p.goto(f'{BASE}/trips'); p.get_by_role('heading', name='Your trips').wait_for(); p.wait_for_timeout(1500)
         if rows(t): raise Exception('the deleted trip is still in My trips')
         # sign out and in again: the account does not bring it back
-        p.get_by_role('button', name=re.compile('Menu')).click(); p.get_by_role('button', name='Sign out').click()
+        p.get_by_role('link', name='Account', exact=True).click(); p.get_by_role('button', name='Sign out').click()
         p.get_by_role('button', name='Sign in', exact=True).wait_for(); p.keyboard.press('Escape')
         email_signin()
         p.goto(f'{BASE}/trips'); p.get_by_role('heading', name='Your trips').wait_for(); p.wait_for_timeout(1500)

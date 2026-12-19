@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { type TicketAdded } from './api';
 import { loadConfig, waEnabledNow } from './flags';
 import { downloadVcf, waLink } from './contact';
@@ -6,12 +6,11 @@ import { acct } from './i18n-account';
 import type { Lang } from './i18n';
 import { Icon } from './Icon';
 import { session, useSession } from './session';
+import { BottomSheet } from './BottomSheet';
 import './account.css';
 
 /** Opens the "Save Nama Rail on WhatsApp" pop-up (after the first sign-in, and from the menu). */
 export const openOnboarding = () => window.dispatchEvent(new Event('nama:onboard'));
-
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const SOON_SEEN = 'nama:wa-soon';
 
@@ -22,7 +21,7 @@ const SOON_SEEN = 'nama:wa-soon';
  *
  * Pop-up after the first sign-in, from the menu ("WhatsApp setup"), and after the first ticket is added
  * (window event 'nama:ticket-added') while signed in and not yet onboarded. Any way of closing it marks the user onboarded.
- * A modal <dialog>: the page behind is inert, Tab stays inside, Escape and the backdrop close it.
+ * A bottom sheet (BottomSheet.tsx): the page behind is inert, Tab stays inside, Escape, the dim area and the handle close it.
  */
 export function Onboarding({ lang }: { lang: Lang }) {
   const t = acct(lang);
@@ -32,8 +31,6 @@ export function Onboarding({ lang }: { lang: Lang }) {
   const [optIn, setOptIn] = useState(false);
   const [acted, setActed] = useState(false);
   const [soon, setSoon] = useState(false); // the "Coming soon" card (WhatsApp off)
-  const ref = useRef<HTMLDialogElement>(null);
-  const back = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const show = () => { if (waEnabledNow()) { setSoon(false); setOpen(true); } };
@@ -55,29 +52,15 @@ export function Onboarding({ lang }: { lang: Lang }) {
 
   useEffect(() => {
     if (!open) return;
-    back.current = document.activeElement as HTMLElement | null;
     setActed(false);
     setOptIn(!!session.current()?.waOptIn);
     if (!soon) loadConfig().then((c) => setNum(c.whatsapp ?? '')).catch(() => setNum(''));
-    const d = ref.current;
-    if (d && !d.open) { try { d.showModal(); } catch { d.setAttribute('open', ''); } } // showModal focuses the close button
   }, [open]);
 
   function close() {
-    ref.current?.close();
     setOpen(false);
     if (soon) { try { localStorage.setItem(SOON_SEEN, '1'); } catch { /* ignore */ } }
     else if (session.isSignedIn() && !session.current()?.onboarded) session.setPrefs({ onboarded: true }).catch(() => {});
-    back.current?.focus?.();
-  }
-
-  function trap(e: React.KeyboardEvent) {
-    if (e.key !== 'Tab' || !ref.current) return;
-    const f = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
-    if (!f.length) return;
-    const first = f[0], last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 
   async function toggle(v: boolean) {
@@ -87,22 +70,15 @@ export function Onboarding({ lang }: { lang: Lang }) {
 
   if (!open) return null;
   if (soon) return (
-    <dialog ref={ref} className="sheet" aria-labelledby="soon-title" aria-describedby="soon-line" aria-modal="true" onKeyDown={trap}
-      onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === ref.current) close(); }}>
-      <div className="sheet-in">
-        <button className="sheet-x" aria-label={t.close} onClick={close}><Icon name="x" size={18} /></button>
+    <BottomSheet open onClose={close} labelledBy="soon-title" describedBy="soon-line" closeLabel={t.close}>
         <span className="wa-badge big"><Icon name="whatsapp" size={26} /></span>
         <h2 id="soon-title">{t.soonTitle} <span className="soon-pill">{t.soonBadge}</span></h2>
         <p id="soon-line" className="muted">{t.soonText}</p>
         <button className="primary wide" onClick={close}>{t.soonOk}</button>
-      </div>
-    </dialog>
+    </BottomSheet>
   );
   return (
-    <dialog ref={ref} className="sheet" aria-labelledby="ob-title" aria-describedby="ob-line" aria-modal="true" onKeyDown={trap}
-      onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === ref.current) close(); }}>
-      <div className="sheet-in">
-        <button className="sheet-x" aria-label={t.close} onClick={close}><Icon name="x" size={18} /></button>
+    <BottomSheet open onClose={close} labelledBy="ob-title" describedBy="ob-line" closeLabel={t.close}>
         <span className="wa-badge big"><Icon name="message" size={26} /></span>
         <h2 id="ob-title">{t.obTitle}</h2>
         <p id="ob-line" className="muted">{t.obLine}</p>
@@ -123,7 +99,6 @@ export function Onboarding({ lang }: { lang: Lang }) {
           </label>
         )}
         <button className="link skip" onClick={close}>{acted ? t.done : t.skip}</button>
-      </div>
-    </dialog>
+    </BottomSheet>
   );
 }

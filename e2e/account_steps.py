@@ -37,7 +37,7 @@ def run(p, ctx, BASE, step, shot):
         # WhatsApp is off (local default, as on the live app until Meta verifies the business): no WhatsApp buttons,
         # the "Coming soon" card instead, on the sign-in screen and in the menu
         p.goto(BASE)
-        p.get_by_role('button', name='Menu').click(); p.get_by_role('region', name='Menu').get_by_text(SOON).wait_for(); p.wait_for_timeout(300); shot('11-menu-signed-out')
+        p.get_by_role('link', name='Account', exact=True).click(); p.get_by_role('region', name='Account').get_by_text(SOON).wait_for(); p.wait_for_timeout(300); shot('11-menu-signed-out')
         if p.get_by_role('button', name=re.compile('WhatsApp')).count(): raise Exception('a WhatsApp button in the menu while WhatsApp is off')
         p.get_by_role('button', name='Sign in', exact=True).click()
         p.get_by_role('heading', name='Sign in').wait_for(); p.get_by_text(SOON).wait_for()
@@ -70,7 +70,7 @@ def run(p, ctx, BASE, step, shot):
     def signin():
         p.goto(BASE)
         before = p.evaluate("() => JSON.parse(localStorage.getItem('nama:trips') ?? '[]').filter((t) => !t.demo && !t.fromAccount).map((t) => t.token)")
-        p.get_by_role('button', name='Menu').click(); p.get_by_role('button', name='Sign in', exact=True).click()
+        p.get_by_role('link', name='Account', exact=True).click(); p.get_by_role('button', name='Sign in', exact=True).click()
         p.get_by_label('Mobile number').fill('12345'); p.get_by_label('Email').fill(email); p.get_by_role('button', name='Email me a code').click()
         p.get_by_text('Enter a 10-digit mobile number').wait_for()
         p.get_by_label('Mobile number').fill(num[:5] + ' ' + num[5:]); p.get_by_label('Email').fill('not-an-email'); p.get_by_role('button', name='Email me a code').click()
@@ -93,19 +93,19 @@ def run(p, ctx, BASE, step, shot):
                 d.get_by_role('button', name='Move', exact=True).click()
             if rc.value.json().get('claimed', 0) < 1: raise Exception('no trip moved')
             d.wait_for(state='detached', timeout=10000)
-        p.locator('.menu-btn.in').wait_for(timeout=15000)
+        p.locator('.tab-account.in').wait_for(timeout=15000)
         p.wait_for_timeout(500)
         if p.get_by_role('dialog').count(): raise Exception('a pop-up after sign-in while WhatsApp is off')
-        p.get_by_role('button', name=re.compile('Menu')).click(); p.get_by_text(masked).wait_for(); p.get_by_text('e***@example.com').wait_for()
-        p.get_by_role('region', name='Menu').get_by_text(SOON).wait_for()
+        p.get_by_role('link', name='Account', exact=True).click(); p.get_by_text(masked).wait_for(); p.get_by_text('e***@example.com').wait_for()
+        p.get_by_role('region', name='Account').get_by_text(SOON).wait_for()
         if p.get_by_role('button', name='WhatsApp setup').count(): raise Exception('WhatsApp setup shown while WhatsApp is off')
         p.wait_for_timeout(300); shot('15-menu-signed-in')
         p.keyboard.press('Escape')
     step('sign in with mobile number + emailed code (local mailbox), Move this phone\'s trips', signin)
 
     def persists():
-        p.reload(); p.locator('.menu-btn.in').wait_for(timeout=10000)
-        p.get_by_role('button', name=re.compile('Menu')).click(); p.get_by_text(masked).wait_for()
+        p.reload(); p.locator('.tab-account.in').wait_for(timeout=10000)
+        p.get_by_role('link', name='Account', exact=True).click(); p.get_by_text(masked).wait_for()
         if p.get_by_role('dialog').count(): raise Exception('pop-up shown again after Skip')
     step('still signed in after reload', persists)
 
@@ -116,5 +116,5 @@ def run(p, ctx, BASE, step, shot):
 
     def signout():
         p.get_by_role('button', name='Sign out').click(); p.get_by_role('button', name='Sign in', exact=True).wait_for()
-        p.reload(); p.get_by_role('button', name='Menu').click(); p.get_by_role('button', name='Sign in', exact=True).wait_for()
+        p.reload(); p.get_by_role('link', name='Account', exact=True).click(); p.get_by_role('button', name='Sign in', exact=True).wait_for()
     step('sign out', signout)

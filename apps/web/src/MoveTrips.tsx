@@ -4,6 +4,7 @@ import { acct } from './i18n-account';
 import type { Lang } from './i18n';
 import { Icon } from './Icon';
 import { session } from './session';
+import { BottomSheet } from './BottomSheet';
 import './account.css';
 
 /** Asks after sign-in whether this phone's own trips go into the account (afterSignIn in Login.tsx). Never automatic. */
@@ -19,7 +20,6 @@ export function MoveTrips({ lang }: { lang: Lang }) {
   const [tokens, setTokens] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-  const ref = useRef<HTMLDialogElement>(null);
   const yes = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -27,12 +27,8 @@ export function MoveTrips({ lang }: { lang: Lang }) {
     window.addEventListener('nama:move-trips', show);
     return () => window.removeEventListener('nama:move-trips', show);
   }, []);
-  useEffect(() => {
-    const d = ref.current;
-    if (tokens && d && !d.open) { try { d.showModal(); } catch { d.setAttribute('open', ''); } yes.current?.focus(); }
-  }, [tokens]);
 
-  const close = () => { ref.current?.close(); setTokens(null); };
+  const close = () => setTokens(null);
   async function move() {
     if (!tokens) return;
     setBusy(true); setMsg('');
@@ -47,17 +43,13 @@ export function MoveTrips({ lang }: { lang: Lang }) {
 
   if (!tokens) return null;
   return (
-    <dialog ref={ref} className="sheet" aria-labelledby="mv-title" aria-describedby="mv-sub" aria-modal="true"
-      onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === ref.current) close(); }}>
-      <div className="sheet-in">
-        <button className="sheet-x" aria-label={t.close} onClick={close}><Icon name="x" size={18} /></button>
+    <BottomSheet open onClose={close} labelledBy="mv-title" describedBy="mv-sub" closeLabel={t.close} initialFocus={yes}>
         <span className="wa-badge big blue"><Icon name="ticket" size={26} /></span>
         <h2 id="mv-title">{t.moveTitle}</h2>
         <p id="mv-sub" className="muted">{t.moveSub(tokens.length)}</p>
         {msg && <p className="small" role="status">{msg}</p>}
         <button ref={yes} className="primary wide" disabled={busy} onClick={move}>{busy ? '…' : t.moveYes}</button>
         <button className="secondary wide" disabled={busy} onClick={close}>{t.moveNo}</button>
-      </div>
-    </dialog>
+    </BottomSheet>
   );
 }
