@@ -25,3 +25,16 @@ describe('maskPhone', () => {
     expect(maskPhone(undefined)).toBe('••••');
   });
 });
+
+import { maskEmail, normaliseEmail } from './privacy';
+describe('normaliseEmail and maskEmail', () => {
+  it('keeps one form of an address and refuses what is not one', () => {
+    expect(normaliseEmail('  Asha.K+rail@Gmail.COM ')).toBe('asha.k+rail@gmail.com');
+    for (const bad of ['', 'asha', 'asha@', '@gmail.com', 'a b@gmail.com', 'a@gmail', 'a@@b.in', 'a..b@b.in', 42, null, 'x'.repeat(250) + '@b.in']) expect(normaliseEmail(bad as any), String(bad)).toBeNull();
+  });
+  it('shows only the first letter and the domain', () => {
+    expect(maskEmail('asha@gmail.com')).toBe('a***@gmail.com');
+    expect(maskEmail('x@b.in')).toBe('x***@b.in');
+    expect(maskEmail('')).toBe('***');
+  });
+});

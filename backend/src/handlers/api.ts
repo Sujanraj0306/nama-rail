@@ -1,10 +1,10 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { maskPnr } from '@nama/engine';
 import { put, query, ttl } from '../db';
-import { notifyOnce, vapid } from '../notify';
+import { notifyOnce, pushKey, vapid } from '../notify';
 import { buildRecovery } from '../recovery';
 import { stayFor } from '../stay';
-import { addLegs, createTrip, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
+import { validDevice, addLegs, createTrip, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
 import { parseIncoming } from '../whatsapp';
 import { handleIncoming } from '../bot';
@@ -14,6 +14,8 @@ import { authRoutes, meRoutes, rawBody, userFromRequest, verifyWebhookSignature 
 import { linkTrips } from '../accounts';
 import { allows, clientIp, hasBudget, spend } from '../limits';
 import { stepArrivals } from '../arrivals';
+import { waEnabled } from '../flags';
+import { devLast, devMailOn } from '../devmail';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -53,6 +55,7 @@ function record(trainNo: string, rows: { delayMin: number }[]) {
 }
 
 const BAD_BODY = 'Bad request body (JSON expected).';
+const header = (e: APIGatewayProxyEventV2, name: string) => Object.entries(e.headers ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
 /** The request body as an object: none, `null` or a list read as {}; text that is not JSON is `ok: false`. */
 function parseBody(e: APIGatewayProxyEventV2): { ok: boolean; body: any } {
   if (!e.body) return { ok: true, body: {} };
@@ -87,7 +90,13 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
   const seg = path.split('/').filter(Boolean);
   try {
     if (path === '/health') return json(200, { ok: true, time: Date.now() });
-    if (path === '/config') return json(200, { vapidPublic: (await vapid()).publicKey, whatsapp: process.env.WA_NUMBER ?? '' });
+    // waEnabled (flags.ts: table row CONFIG/FLAGS, else env WA_ENABLED, else off): the app shows WhatsApp only when on
+    if (path === '/config') return json(200, { vapidPublic: (await vapid()).publicKey, whatsapp: process.env.WA_NUMBER ?? '', waEnabled: await waEnabled() });
+    // local mode only: the sign-in email that would have been sent (e2e reads the code here); 404 anywhere else
+    if (path === '/dev/last-email' && method === 'GET') {
+      const m = devMailOn() ? devLast(String(e.queryStringParameters?.to ?? '')) : undefined;
+      return m ? json(200, m) : json(404, { error: 'Not found' });
+    }
     if (path === '/whatsapp' && method === 'GET') {
       const q = e.queryStringParameters ?? {};
       return q['hub.verify_token'] === process.env.WA_VERIFY ? { statusCode: 200, body: q['hub.challenge'] ?? '' } : json(403, { error: 'bad token' });
@@ -139,7 +148,9 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       }
       // only known fields from the body: the owner comes from a valid sign-in token, never from the client
       const user = await userFromRequest(e);
-      const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone, route: body?.route === true });
+      // the phone's random id (no account needed): alerts reach its push subscriptions (POST /devices/:id/push)
+      const device = validDevice(header(e, 'x-device-id')) ?? validDevice(body?.device);
+      const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone, route: body?.route === true, device });
       if (user) await linkTrips(user.phone, [r.token, ...(r.trips ?? []).map((x) => x.token)]);
       return json(201, r);
     }
@@ -178,7 +189,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       }
       if (seg[2] === 'push' && method === 'POST') {
         if (!body?.subscription?.endpoint) throw new UserError('Missing subscription');
-        await put({ pk: `TRIP#${t.token}`, sk: `PUSH#${Buffer.from(body.subscription.endpoint).toString('base64url').slice(-40)}`, sub: body.subscription, ttl: ttl(30) });
+        await put({ pk: `TRIP#${t.token}`, sk: pushKey(body.subscription.endpoint), sub: body.subscription, ttl: ttl(30) });
         return json(200, { ok: true });
       }
       if (seg[2] === 'position' && method === 'POST') {
@@ -197,6 +208,16 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
         await put({ pk: `REVIEW#${l.trainNo}`, sk: `${t.token}#${l.id}`, stars, tags, at: Date.now() });
         return json(200, { ok: true });
       }
+    }
+    // push for a phone without an account: every trip made on this device (POST /trips with X-Device-Id) alerts here
+    if (seg[0] === 'devices' && seg[2] === 'push' && seg.length === 3 && method === 'POST') {
+      const id = validDevice(seg[1]);
+      if (!id) throw new UserError('Bad device id');
+      const sub = body?.subscription ?? body?.sub;
+      if (typeof sub?.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || sub.endpoint.length > 1000) throw new UserError('Missing subscription');
+      if (!(await allows(ip, 'DEVPUSH', 30, H))) throw new UserError('Too many requests from this network. Try again in an hour.', 429);
+      await put({ pk: `DEVICE#${id}`, sk: pushKey(sub.endpoint), sub: { endpoint: sub.endpoint, keys: sub.keys, expirationTime: sub.expirationTime ?? null }, ttl: ttl(30) });
+      return json(200, { ok: true });
     }
     if (seg[0] === 'hotels' && seg[1]) {
       const q = e.queryStringParameters ?? {};

@@ -5,11 +5,13 @@ import { dropOwner, load, type TripMeta } from './trips';
 
 /**
  * Accounts, one per phone number (E.164). Rows:
- *   USER#<phone> / META          { phone, createdAt, waOptIn, onboarded, waLastInbound }
+ *   USER#<phone> / META          { phone, createdAt, waOptIn, onboarded, waLastInbound, emailHash?, emailMasked? }
+ *                                emailHash: HMAC of the email that signs this number in (auth.ts); the address itself is
+ *                                only in Cognito (it sends the codes), emailMasked ("a***@gmail.com") is for screens
  *   USER#<phone> / TRIP#<token>  { token, title, firstDep, lastArr, legs }   (trip summary for "My trips")
  *   USER#<phone> / RT#<hash>     local-mode refresh token index (see auth.ts)
  */
-export interface User { phone: string; createdAt: number; waOptIn: boolean; onboarded: boolean; waLastInbound?: number }
+export interface User { phone: string; createdAt: number; waOptIn: boolean; onboarded: boolean; waLastInbound?: number; emailHash?: string; emailMasked?: string }
 export interface TripLink { token: string; title: string; firstDep: number; lastArr: number; legs: number }
 
 const pk = (phone: string) => `USER#${phone}`;
@@ -27,7 +29,7 @@ export async function getUser(phone: string): Promise<User | undefined> {
 
 export async function upsertUser(phone: string, patch: Partial<Omit<User, 'phone' | 'createdAt'>> = {}): Promise<User> {
   const u = await getUser(phone);
-  const next: User = { phone, createdAt: u?.createdAt ?? Date.now(), waOptIn: u?.waOptIn ?? false, onboarded: u?.onboarded ?? false, waLastInbound: u?.waLastInbound };
+  const next: User = { phone, createdAt: u?.createdAt ?? Date.now(), waOptIn: u?.waOptIn ?? false, onboarded: u?.onboarded ?? false, waLastInbound: u?.waLastInbound, emailHash: u?.emailHash, emailMasked: u?.emailMasked };
   for (const [k, v] of Object.entries(patch)) if (v !== undefined) (next as any)[k] = v;
   await put({ pk: pk(phone), sk: 'META', ...next });
   return next;
