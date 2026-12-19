@@ -11,6 +11,7 @@ import { ComingSoon } from './ComingSoon';
 import { tripsToMove } from './accountBridge';
 import { useWaEnabled, waEnabledNow } from './flags';
 import './account.css';
+import './screens-account.css';
 
 const POLL_MS = 2_000, WAIT_MS = 3 * 60_000, EMAIL_WAIT_MS = 10 * 60_000;
 
@@ -194,7 +195,6 @@ export function Login({ lang }: { lang: Lang }) {
 
   return (
     <main className="account">
-      <button className="link" onClick={without}><Icon name="back" size={16} />{t.notNow}</button>
       <section className="card login">
         <span className={`wa-badge ${login && !byEmail ? '' : 'blue'}`}><Icon name={login && !byEmail ? 'message' : login ? 'lock' : 'user'} size={22} /></span>
         <h1>{!login ? t.loginTitleEmail : byEmail ? t.codeTitle : t.waitTitle}</h1>

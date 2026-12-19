@@ -11,6 +11,7 @@ import { AccountPanel, useAccountStart } from './Menu';
 import { Onboarding } from './Onboarding';
 import { MoveTrips } from './MoveTrips';
 import { Privacy } from './Privacy';
+import { Alerts } from './Alerts';
 import { acct } from './i18n-account';
 import { Header, MainTab, TabBar } from './Header';
 import { shellText } from './i18n-shell';
@@ -44,11 +45,7 @@ export default function App() {
       <Header lang={lang} onLang={() => setLang(lang === 'en' ? 'hi' : 'en')} back={back} title={title}
         extra={page === '/' ? <DemoChip t={t} lang={lang} /> : undefined} />
       {page === '/trips' && <main className="trips-page"><MyTrips t={t} lang={lang} page /></main>}
-      {/* placeholder: the Alerts builder fills this (alerts list, reminder switches per trip) */}
-      {page === '/alerts' && <main className="alerts-page">
-        <h1 className="page-h">{s.alertsTitle}</h1><p className="muted">{s.alertsSub}</p>
-        <p className="card slim muted">{s.alertsEmpty}</p>
-      </main>}
+      {page === '/alerts' && <Alerts lang={lang} />}
       {/* Account tab: sign in / profile, privacy, delete my data (the old header menu) */}
       {page === '/account' && <main className="account-page">
         <h1 className="page-h">{s.accountTitle}</h1><p className="muted">{s.accountSub}</p>
