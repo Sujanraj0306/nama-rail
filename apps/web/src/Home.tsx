@@ -7,7 +7,10 @@ import { navigate } from './nav';
 import { Search } from './Search';
 import { AddTickets } from './Tickets';
 
-/** Home: search trains first, then add your tickets, the demo, and your trips. */
+/**
+ * Home: add your tickets (PNR) first, search trains below it, then the demo and your trips.
+ * Phones: one column in that order. Laptops: tickets and search on the left, the demo and your trips on the right.
+ */
 export function Home({ t, lang }: { t: Dict; lang: Lang }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -30,14 +33,14 @@ export function Home({ t, lang }: { t: Dict; lang: Lang }) {
         <ul className="points">{t.points.map((x, i) => <li key={x}><span className="tick"><Icon name={['bell', 'wifiOff', 'undo'][i]} size={15} /></span>{x}</li>)}</ul>
       </section>
       <div className="home-main">
+        <AddTickets t={t} lang={lang} />
         <Search t={t} lang={lang} />
       </div>
       <div className="home-side">
-        <AddTickets t={t} lang={lang} />
         <div className="or">{t.or}</div>
         <button className="secondary wide" disabled={busy} onClick={demo}><Icon name="play" size={15} fill />{t.demo}</button>
         <p className="muted center small">{t.demoHint}</p>
-        {err && <p className="error">{err}</p>}
+        {err && <p className="error" role="alert">{err}</p>}
         <MyTrips t={t} lang={lang} />
       </div>
     </main>

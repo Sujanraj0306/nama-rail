@@ -35,8 +35,8 @@ export function AddTickets({ t, lang }: { t: Dict; lang: Lang }) {
   async function run(fn: () => Promise<void>) { setBusy(true); setErr(''); try { await fn(); } catch (e: any) { setErr(e.message === 'bad-image' ? (lang === 'hi' ? 'यह तस्वीर नहीं खुली। PNG या JPEG स्क्रीनशॉट चुनें।' : 'Could not open that picture. Use a PNG or JPEG screenshot.') : errText(e, lang)); } finally { setBusy(false); } }
   const tabs = [['paste', 'paste', t.tabPaste], ['photo', 'camera', t.tabPhoto], ['train', 'hash', t.tabTrain]] as const;
   return (
-    <section className="card add">
-      <div><h2><Icon name="ticket" size={19} />{t.addTickets}</h2><p className="muted small">{t.addTicketsSub}</p></div>
+    <section className="card add" aria-labelledby="add-tickets-h">
+      <div><h2 id="add-tickets-h"><Icon name="ticket" size={19} />{t.addTickets}</h2><p className="muted small">{t.addTicketsSub}</p></div>
       <div className="seg small3" role="tablist">
         {tabs.map(([k, ic, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => { setTab(k); setErr(''); }}><Icon name={ic} size={16} />{l}</button>)}
       </div>

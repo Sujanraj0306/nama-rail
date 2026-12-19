@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionResult } from '@nama/engine';
-import { addDays, changeGap, checkedText, countdown, dayDiff, departed, dur, fitWithin, istYmd, orderTrips, pretty, riskLine, rupees, seatText, short, trainsFor, tripsConnect } from './flow';
+import { addDays, changeGap, checkedText, countdown, dayDiff, departed, dur, expectedDeps, fitWithin, istYmd, legCountdowns, orderTrips, pretty, riskLine, rupees, seatText, short, timeToGo, trainsFor, tripsConnect, tripTimes } from './flow';
 import { dict } from './i18n';
 
 const M = 60_000, H = 3_600_000, DAY = 86_400_000;
@@ -11,21 +11,112 @@ const conn = (p: Partial<ConnectionResult>): ConnectionResult => ({
 });
 const hhmm = (t: number) => new Date(t).toISOString().slice(11, 16);
 
-describe('countdown', () => {
-  it('says "Starts in" a day or more ahead, with whole days and hours', () => {
-    expect(countdown(T0 + DAY + 3 * H + 20 * M, T0 + 3 * DAY, T0).text).toBe('Starts in 1 day 3 h');
-    expect(countdown(T0 + 2 * DAY, T0 + 3 * DAY, T0).text).toBe('Starts in 2 days');
-    expect(countdown(T0 + DAY + 3 * H, T0 + 3 * DAY, T0, 'hi').text).toBe('1 दिन 3 घंटे में शुरू');
+describe('time to go (largest sensible units, rounded down)', () => {
+  const S = 1000, WEEK = 7 * DAY;
+  it('14 days or more: weeks and days, dropping 0 days, 1 day singular', () => {
+    expect(timeToGo(14 * DAY)).toBe('In 2 weeks');
+    expect(timeToGo(2 * WEEK + 3 * DAY)).toBe('In 2 weeks 3 days');
+    expect(timeToGo(2 * WEEK + DAY + 5 * H)).toBe('In 2 weeks 1 day');
+    expect(timeToGo(3 * WEEK - S)).toBe('In 2 weeks 6 days');
+    expect(timeToGo(3 * WEEK)).toBe('In 3 weeks');
+    expect(timeToGo(17 * WEEK + DAY)).toBe('In 17 weeks 1 day'); // the 120-day booking window
   });
-  it('says "Departs in" within a day, rounding minutes up', () => {
-    expect(countdown(T0 + H, T0 + 5 * H, T0)).toEqual({ phase: 'before', text: 'Departs in 1 h' });
-    expect(countdown(T0 + 90 * M + 30_000, T0 + 5 * H, T0).text).toBe('Departs in 1 h 31 min');
-    expect(countdown(T0 + 10_000, T0 + 5 * H, T0).text).toBe('Departs in 1 min');
-    expect(countdown(T0 + 45 * M, T0 + 5 * H, T0, 'hi').text).toBe('45 मिनट में रवाना');
+  it('1 to 13 days: whole days only', () => {
+    expect(timeToGo(14 * DAY - S)).toBe('In 13 days');
+    expect(timeToGo(3 * DAY + 20 * H)).toBe('In 3 days');
+    expect(timeToGo(2 * DAY - S)).toBe('In 1 day');
+    expect(timeToGo(DAY)).toBe('In 1 day');
+  });
+  it('1 h to under 24 h: hours and minutes, dropping 0 min', () => {
+    expect(timeToGo(DAY - S)).toBe('In 23 h 59 min');
+    expect(timeToGo(5 * H + 20 * M + 59 * S)).toBe('In 5 h 20 min');
+    expect(timeToGo(5 * H + 30 * S)).toBe('In 5 h');
+    expect(timeToGo(H)).toBe('In 1 h');
+  });
+  it('under 1 h: "Departs in M min"; under 1 min: "Departs now"', () => {
+    expect(timeToGo(H - S)).toBe('Departs in 59 min');
+    expect(timeToGo(12 * M + 40 * S)).toBe('Departs in 12 min');
+    expect(timeToGo(M)).toBe('Departs in 1 min');
+    expect(timeToGo(M - S)).toBe('Departs now');
+    expect(timeToGo(1)).toBe('Departs now');
+  });
+  it('the same bands in Hindi', () => {
+    expect(timeToGo(2 * WEEK + 3 * DAY, 'hi')).toBe('2 हफ़्ते 3 दिन में');
+    expect(timeToGo(14 * DAY, 'hi')).toBe('2 हफ़्ते में');
+    expect(timeToGo(2 * WEEK + DAY, 'hi')).toBe('2 हफ़्ते 1 दिन में');
+    expect(timeToGo(3 * DAY, 'hi')).toBe('3 दिन में');
+    expect(timeToGo(DAY, 'hi')).toBe('1 दिन में');
+    expect(timeToGo(5 * H + 20 * M, 'hi')).toBe('5 घं 20 मि में');
+    expect(timeToGo(5 * H, 'hi')).toBe('5 घं में');
+    expect(timeToGo(12 * M, 'hi')).toBe('12 मि में रवाना');
+    expect(timeToGo(30 * S, 'hi')).toBe('अभी रवाना');
+  });
+});
+
+describe('countdown', () => {
+  it('uses the time to go before the first train leaves', () => {
+    expect(countdown(T0 + 2 * DAY, T0 + 3 * DAY, T0)).toEqual({ phase: 'before', text: 'In 2 days' });
+    expect(countdown(T0 + 5 * H + 20 * M, T0 + DAY, T0).text).toBe('In 5 h 20 min');
+    expect(countdown(T0 + 12 * M, T0 + 5 * H, T0, 'hi').text).toBe('12 मि में रवाना');
+    expect(countdown(T0 + 1, T0 + 5 * H, T0)).toEqual({ phase: 'before', text: 'Departs now' });
   });
   it('is "On the way" between the first departure and last arrival, then finished', () => {
-    expect(countdown(T0, T0 + 5 * H, T0 + H).phase).toBe('running');
+    expect(countdown(T0, T0 + 5 * H, T0)).toEqual({ phase: 'running', text: 'On the way' });
+    expect(countdown(T0, T0 + 5 * H, T0 + H, 'hi')).toEqual({ phase: 'running', text: 'यात्रा जारी है' });
     expect(countdown(T0, T0 + 5 * H, T0 + 5 * H)).toEqual({ phase: 'done', text: 'Trip finished' });
+  });
+});
+
+describe('a countdown per train inside a trip', () => {
+  const legs = [{ schedDep: T0 + 3 * DAY, schedArr: T0 + 3 * DAY + 10 * H }, { schedDep: T0 + 3 * DAY + 20 * H, schedArr: T0 + 4 * DAY + 6 * H }];
+  it('every train that has not left has its own', () => {
+    expect(legCountdowns(legs, T0)).toEqual(['In 3 days', 'In 3 days']);
+    expect(legCountdowns(legs, T0 + 2 * DAY + 10 * H)).toEqual(['In 14 h', 'In 1 day']);
+    expect(legCountdowns(legs, T0, 'hi')).toEqual(['3 दिन में', '3 दिन में']);
+  });
+  it('none once a train has left, and none for a one-train trip (the trip countdown says it)', () => {
+    expect(legCountdowns(legs, T0 + 3 * DAY + H)).toEqual([null, 'In 19 h']);
+    expect(legCountdowns(legs, T0 + 3 * DAY + 20 * H)).toEqual([null, null]);
+    expect(legCountdowns([legs[0]], T0)).toEqual([null]);
+    expect(legCountdowns([{ schedDep: 0, schedArr: 0 }, legs[1]], T0)).toEqual([null, 'In 3 days']); // unknown time: no countdown
+  });
+
+  // train 1 at 9:00, train 2 at 15:00 reported 45 min late (the demo's fog night: DEMO2 +45 from trip minute 380)
+  const late = [{ schedDep: T0, schedArr: T0 + 5 * H, delayMin: 30 }, { schedDep: T0 + 6 * H, schedArr: T0 + 10 * H, delayMin: 45 }];
+  const conns = [{ index: 0, expectedDep: T0 + 6 * H + 45 * M }];
+  it('a late train 2 counts to its expected departure (the engine\'s, as the change chip), not the timetable', () => {
+    expect(legCountdowns(late, T0 + H, 'en', conns)).toEqual([null, 'In 5 h 45 min']);
+    expect(legCountdowns(late, T0 + 6 * H, 'en', conns)).toEqual([null, 'Departs in 45 min']); // timetable time: still 45 min away
+    expect(legCountdowns(late, T0 + 6 * H + 44 * M + 30_000, 'en', conns)).toEqual([null, 'Departs now']);
+    expect(legCountdowns(late, T0 + 6 * H + 45 * M, 'en', conns)).toEqual([null, null]); // left
+    expect(legCountdowns(late, T0 + 6 * H, 'hi', conns)).toEqual([null, '45 मि में रवाना']);
+  });
+  it('without a change result, a train\'s own reported delay; when train 2 has actually left, no countdown', () => {
+    expect(legCountdowns(late, T0 + 6 * H)).toEqual([null, 'Departs in 45 min']);
+    // the engine puts the time train 2 actually left in expectedDep
+    expect(legCountdowns(late, T0 + 6 * H + 10 * M, 'en', [{ index: 0, expectedDep: T0 + 6 * H + 5 * M }])).toEqual([null, null]);
+  });
+  it('train 1 late before it leaves counts to its late time; an early reading never makes it earlier', () => {
+    const a = { schedDep: T0 + H, schedArr: T0 + 5 * H }, b = { schedDep: T0 + 8 * H, schedArr: T0 + 12 * H };
+    expect(legCountdowns([{ ...a, delayMin: 30 }, b], T0)).toEqual(['In 1 h 30 min', 'In 8 h']);
+    expect(legCountdowns([{ ...a, delayMin: -5 }, b], T0)).toEqual(['In 1 h', 'In 8 h']);
+    expect(expectedDeps([{ ...a, delayMin: 30 }, b])).toEqual([T0 + H + 30 * M, T0 + 8 * H]);
+    expect(expectedDeps([{ schedDep: 0, schedArr: 0, delayMin: 20 }])).toEqual([0]); // unknown stays unknown
+  });
+  it('a cancelled train gets no countdown (the card says Cancelled)', () => {
+    expect(legCountdowns([legs[0], { ...legs[1], cancelled: true }], T0)).toEqual(['In 3 days', null]);
+  });
+});
+
+describe('trip countdown times', () => {
+  it('first departure with train 1\'s delay, last arrival with the last train\'s delay', () => {
+    const v = { legs: [{ schedDep: T0, schedArr: T0 + 5 * H, delayMin: 20 }, { schedDep: T0 + 6 * H, schedArr: T0 + 10 * H, delayMin: 45 }], connections: [{ index: 0, expectedDep: T0 + 6 * H + 45 * M }] };
+    expect(tripTimes(v)).toEqual({ firstDep: T0 + 20 * M, lastArr: T0 + 10 * H + 45 * M });
+    expect(countdown(tripTimes(v).firstDep, tripTimes(v).lastArr, T0 + 10 * H + 30 * M).text).toBe('On the way'); // late: not finished
+  });
+  it('an unknown last arrival stays unknown even with a delay reading (no "Trip finished" before the trip)', () => {
+    expect(tripTimes({ legs: [{ schedDep: T0, schedArr: T0 + 5 * H }, { schedDep: T0 + 6 * H, schedArr: 0, delayMin: 30 }] })).toEqual({ firstDep: T0, lastArr: 0 });
+    expect(tripTimes({ legs: [] })).toEqual({ firstDep: 0, lastArr: 0 });
   });
 });
 
@@ -79,6 +170,23 @@ describe('my trips order', () => {
   });
   it('keeps a trip that just finished in the current list for 6 h', () => {
     expect(orderTrips([{ token: 'x', title: '', firstDep: now - 9 * H, lastArr: now - 5 * H }], now).current).toHaveLength(1);
+  });
+  it('a trip 8 h late stays current while it runs (My trips passes the arrival with the delay)', () => {
+    const legs = [{ schedDep: now - 20 * H, schedArr: now - 7 * H, delayMin: 8 * 60 }];
+    expect(orderTrips([{ token: 'fog', title: '', firstDep: legs[0].schedDep, lastArr: legs[0].schedArr }], now).past).toHaveLength(1); // timetable only
+    expect(orderTrips([{ token: 'fog', title: '', firstDep: legs[0].schedDep, lastArr: tripTimes({ legs }).lastArr }], now).current).toHaveLength(1);
+  });
+  it('tickets for different dates: one row each, by departure, each with its own countdown', () => {
+    // pasted in any order: 3 weeks ahead, tomorrow, 25 min from now
+    const items = [
+      { token: 'jan', title: 'Darbhanga → New Delhi', firstDep: now + 3 * 7 * DAY + 2 * DAY, lastArr: now + 3 * 7 * DAY + 3 * DAY },
+      { token: 'tmrw', title: 'New Delhi → Lucknow', firstDep: now + DAY + 2 * H, lastArr: now + DAY + 10 * H },
+      { token: 'soon', title: 'Lucknow → Kanpur', firstDep: now + 25 * M, lastArr: now + 3 * H },
+    ];
+    const { current } = orderTrips(items, now);
+    expect(current.map((x) => [x.token, countdown(x.firstDep, x.lastArr, now).text])).toEqual([
+      ['soon', 'Departs in 25 min'], ['tmrw', 'In 1 day'], ['jan', 'In 3 weeks 2 days'],
+    ]);
   });
 });
 
