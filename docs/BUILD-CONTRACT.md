@@ -66,11 +66,16 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   set, `GOOGLE_ROUTES_DAILY_CAP` (200) per IST day; else, and when Google fails, the public OSRM server
   (`https://router.project-osrm.org/route/v1/driving/lon1,lat1;lon2,lat2?overview=false`, `OSRM_URL` to change it,
   User-Agent `NamaRail/0.1 (hackathon)`, one request at a time, `ROAD_DAILY_CAP` 1000 per IST day; counters
-  `pk: 'ROADAPI', sk: 'OSRM#D#…' / 'GROUTES#D#…'`). Provider times assume empty roads: minutes x 1.2 (`providerTimeFactor`).
+  `pk: 'ROADAPI', sk: 'OSRM#D#…' / 'GROUTES#D#…'`). Stored `road.min` is the provider's own driving time (one decimal);
+  provider times assume empty roads, so the engine multiplies them by `providerTimeFactor` (1.2) each time a change is
+  evaluated (`roadMinutes()`): a new factor applies at once to cached pairs and saved trips. An estimate's `min` is final.
   OSRM answers are cached per station pair 30 days (`pk: 'ROAD#<a>#<b>', sk: 'META', road: { km, min, source }`); Google
   answers are not put in that shared cache (Google's terms), only on the trip that asked. Asked at `POST /trips` (4 s for
-  the whole request, then the estimate) and by the tick for a trip whose change still has no road time (each pair at
-  most hourly, before tracking starts too; at most 3 trips per tick run, in its first 15 s). Searches read the cache only.
+  the whole request, then the estimate, and never past the request's 26 s budget: slow PNR or schedule lookups leave less
+  or none) and by the tick for a trip whose change still has no road time (each pair at most hourly, before tracking
+  starts too; at most 3 trips per tick run, after every trip has been evaluated and alerted, with the run's time left).
+  Searches read the cache only. Recovery's onward list keeps trains from the same station or the same city only (a train
+  from a nearby town is not offered there).
   Failure, timeout or a cap: the engine's estimate, labelled. `ROAD_PROVIDER=off` turns the calls off (unit tests are off
   unless `ROAD_PROVIDER=on`). Log `road <a>-<b> <provider> ok|fail <ms>` (station codes only).
 
@@ -99,6 +104,10 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   - `meta = { railkitCalls, changesSearched, changePlaces, changePlaceNames, faresSearched }`: `railkitCalls` = RailKit SDK
     calls this search made (cache hits not counted); `changePlaces` = main station of each change city asked about (best
     first, up to 4); `changePlaceNames` = their current names, same order.
+  - Changes by road (Group 4): when fewer than 4 same-place change places exist, the places left are filled with
+    `[A, B]` pairs (`roadChangePairs` in timetable.ts): a train ends at A, the next leaves B, another town within 60 km
+    where no train meets (Madurai → Udagamandalam: Coimbatore Jn by road to Mettupalayam). `changePlaces[i]` is then A
+    (one code may appear twice) and `changePlaceNames[i]` reads `Coimbatore Jn → Mettupalayam`; the route has `transfer`.
   - One-change places come from the whole network by city (`rankCandidates` in timetable.ts). A change may arrive at one
     station of a city and leave from another: `transferMin` is then the cross-town time and `changeName` reads
     `Chennai Egmore → MGR Chennai Central (Chennai Central)`; `changeAt` stays the arrival station.
@@ -133,6 +142,11 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   has it too. When the change is not comfortable (Tight or worse) the connection's reason ends with e.g. `Mettupalayam is
   about 50 min by road from Coimbatore JN; with getting out and in at the stations allow 1 h 11 min, and you have 50 min.`
   (`(estimate)` after the station name when the road time is an estimate).
+  `roadMin` already counts `providerTimeFactor` (an offline phone divides it out before passing it back to the engine).
+  The app shows a same-city change whose road time is not known yet (`kind: 'same-city'`, `source: 'estimate'`) with the
+  km and the city's cross-town time only (`1 h 15 min to cross town`), never the straight-line guess of the minutes.
+  Stored on the trip row: `roads?: Record<'CBE>MTP', { km, min, source, at }>` (min as the provider gave it) and
+  `roadTried?: Record<'CBE>MTP', epoch>` (when each pair was last asked).
 - `GET /trips/:token` view adds: `tracking: { from: epoch, started: boolean }`, `dataNote?: string`,
   `legs[].scheduleSource: 'live'|'railkit'|'timetable2016'|'demo'`, `legs[].checkedAt?`,
   `arrivals: [{ code, name, etaAt, minutesAway, final: boolean }]` (stations where the user gets down).
