@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { dict, Lang } from './i18n';
-import { DemoChip, Home } from './Home';
+import { Home } from './Home';
 import { Live } from './Live';
 import { MyTrips } from './MyTrips';
 import { linkTo, navigate, usePath } from './nav';
@@ -42,8 +42,7 @@ export default function App() {
   const title = m ? (m[3] ? s.travelOptions : myTrips().find((x) => x.token === m[2])?.title ?? s.trip) : undefined;
   return (
     <div className="shell" lang={lang}>
-      <Header lang={lang} onLang={() => setLang(lang === 'en' ? 'hi' : 'en')} back={back} title={title}
-        extra={page === '/' ? <DemoChip t={t} lang={lang} /> : undefined} />
+      <Header lang={lang} onLang={() => setLang(lang === 'en' ? 'hi' : 'en')} back={back} title={title} />
       {page === '/trips' && <main className="trips-page"><MyTrips t={t} lang={lang} page /></main>}
       {page === '/alerts' && <Alerts lang={lang} />}
       {/* Account tab: sign in / profile, privacy, delete my data (the old header menu) */}

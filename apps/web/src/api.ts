@@ -52,7 +52,10 @@ export interface WeatherView {
   items: { legId: string; kind: WxKind; level: 'watch' | 'warning'; place: string; at: number; text: string; textHi: string }[];
   checkedAt: number; credit: string; sample?: true;
   official?: OfficialView[];
+  /** one line for the whole route (trip cards, overview); optional until every server sends it */
+  summary?: WeatherSummary;
 }
+export interface WeatherSummary { line: string; lineHi?: string; kind: 'clear' | 'cloudy' | 'rain' | 'fog' | 'storm' | 'heat' | 'snow'; tempC?: number; affects: boolean }
 
 /** GET /search (contract shapes) */
 export interface Option {

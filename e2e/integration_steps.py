@@ -37,14 +37,14 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
     step('second phone signs in with an emailed code', signin)
 
     def demo_no_popup():
-        p.goto(BASE); p.locator('.demo-chip').click()
+        p.goto(BASE); p.locator('.demo-link').click()
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000); p.locator('.level h1').first.wait_for()
         p.wait_for_timeout(2000)
         if dialog().count(): raise Exception('Coming soon card opened for the demo trip')
     step('signed in, the demo trip does not open the Coming soon card', demo_no_popup)
 
     def own_trip_popup():
-        p.goto(BASE); p.locator('input[name=pnr]').wait_for(); (p.locator('.search-open').count() and p.locator('.search-open').click()); p.locator('input[name=from]').wait_for()
+        p.goto(BASE); p.locator('input[name=pnr]').wait_for(); p.locator('input[name=from]').wait_for()
         pick_station('from', 'LKO', 'LKO'); pick_station('to', 'DBG', 'DBG')
         p.fill('input[name=date]', TOMORROW)
         p.get_by_role('button', name='Search trains', exact=True).click()

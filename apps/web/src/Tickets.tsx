@@ -50,8 +50,8 @@ export function saveCreated(r: Created, title: string, via: 'ticket' | 'train' |
 interface Found { r: Created; view?: TripView | null }
 
 /**
- * Add your tickets (Home, Figma): the PNR field with its search button, then Scan image (screenshot or PDF) and Paste
- * SMS. `search` (Search trains) comes next, then the "Add by train number" link and its form. A ticket that makes a trip
+ * Add your ticket (Home, Figma): heading, the PNR field with its search button, then Scan image (screenshot or PDF),
+ * Paste SMS and Train number (opens the train-number form under the card). `search` (Search trains) comes after. A ticket that makes a trip
  * opens the "Ticket found" sheet; a PNR that cannot be checked opens the same sheet with "Add the train by number".
  */
 export function AddTickets({ t, lang, search }: { t: Dict; lang: Lang; search?: ReactNode }) {
@@ -106,7 +106,10 @@ export function AddTickets({ t, lang, search }: { t: Dict; lang: Lang; search?: 
   const s = shellText(lang);
   return (<>
     <section className="card add home-pnr" aria-labelledby="add-tickets-h" aria-busy={!!busy}>
-      <h2 id="add-tickets-h" className="sr-only">{t.addTickets}</h2>
+      <div className="pnr-head">
+        <h2 id="add-tickets-h">{h.pnrTitle}</h2>
+        <p className="muted small">{h.pnrSub}</p>
+      </div>
       <form className="pnr-row" onSubmit={(e) => { e.preventDefault(); if (pnr.trim()) create('pnr', { text: pnr }, pnr); }}>
         <label className="pnr-field">
           <Icon name="ticket" size={20} />
@@ -127,6 +130,7 @@ export function AddTickets({ t, lang, search }: { t: Dict; lang: Lang; search?: 
           }} />
         </label>
         <button type="button" className="pnr-opt" aria-expanded={sms} onClick={() => { setSms(!sms); setErr(''); }}><Icon name="message" size={18} />{h.pasteSms}</button>
+        <button type="button" className="pnr-opt by-number-opt" aria-expanded={train} aria-controls="by-number" onClick={() => (train ? setTrain(false) : openTrain())}><Icon name="hash" size={18} />{h.byNumberOpt}</button>
       </div>
       {sms && <div className="sms-box">
         <p className="muted small">{t.pasteHint}</p>
@@ -136,10 +140,6 @@ export function AddTickets({ t, lang, search }: { t: Dict; lang: Lang; search?: 
       {err && <p className="error" role="alert">{err}</p>}
       <TicketSheet found={found} failed={failed} t={t} lang={lang} closeLabel={s.close} onLeave={leave} onFailedClose={() => setFailed('')} onByNumber={openTrain} />
     </section>
-    {search}
-    <button type="button" className="link by-number-link" aria-expanded={train} aria-controls="by-number" onClick={() => (train ? setTrain(false) : openTrain())}>
-      <Icon name="hash" size={16} />{h.byNumber}<Icon name="chevron" size={15} />
-    </button>
     {train && <section className="card add-train" id="by-number" ref={trainRef} aria-labelledby="by-number-h">
       <h2 id="by-number-h"><Icon name="hash" size={19} />{h.byNumberTitle}</h2>
       <p className="muted small">{t.trainHint}</p>
@@ -151,6 +151,7 @@ export function AddTickets({ t, lang, search }: { t: Dict; lang: Lang; search?: 
         opened(r, `${pretty(from.name, from.code)} → ${pretty(to.name, to.code)}`, 'train', t.dupTrip);
       })} />
     </section>}
+    {search}
   </>);
 }
 

@@ -20,7 +20,7 @@ def run(p, ctx, BASE, step, shot):
 
     def banner():
         p.goto(BASE)
-        p.locator('.demo-chip').click(); p.locator('.level h1').wait_for()
+        p.locator('.demo-link').click(); p.locator('.level h1').wait_for()
         def add_arrival(route):
             r = route.fetch(); v = r.json()
             v['arrivals'] = [{'code': 'LKO', 'name': 'Lucknow', 'etaAt': v['now'] + 18 * 60000, 'minutesAway': 18, 'final': False}]

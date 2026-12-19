@@ -29,13 +29,16 @@ with sync_playwright() as pw:
         if not ya < yb: raise Exception(f'{where}: expected {ya:.0f} px above {yb:.0f} px')
     def home():
         p.goto(BASE); p.locator('input[name=pnr]').wait_for()
-        # the owner's order (Figma): the PNR field at the top, the "Search trains" button below it, then My trips
-        above(p.locator('input[name=pnr]'), p.locator('.search-open'), 'home order')
+        # the owner's order: "Add your ticket" with the PNR field at the top, the search below it (always open, no Close)
+        p.get_by_role('heading', name='Add your ticket').wait_for()
+        above(p.locator('input[name=pnr]'), p.locator('input[name=from]'), 'home order')
+        if p.locator('.search-x').count() or p.locator('.demo-chip').count(): raise Exception('search Close or header Try demo still on Home')
         p.get_by_role('button', name='Scan image').or_(p.get_by_text('Scan image')).first.wait_for(); p.get_by_role('button', name='Paste SMS').wait_for()
+        p.get_by_role('button', name='Train number', exact=True).wait_for(); p.locator('.demo-link').wait_for()
         no_sideways('home'); shot('01-home')
-    step('home loads: PNR field at the top, Search trains below it', home)
+    step('home loads: Add your ticket (PNR, Scan image, Paste SMS, Train number) at the top, the search open below it', home)
     step('bad PNR shows a clear error', lambda: (p.fill('input[name=pnr]', 'hello'), p.get_by_role('button', name='Find my ticket').click(), p.locator('.add .error').wait_for()))
-    step('demo trip starts green', lambda: (p.locator('.demo-chip').click(), p.locator('.level h1').wait_for(), p.wait_for_timeout(800), shot('02-status-green')))
+    step('demo trip starts green', lambda: (p.locator('.demo-link').click(), p.locator('.level h1').wait_for(), p.wait_for_timeout(800), shot('02-status-green')))
     step('level worsens during the fog night', lambda: (p.wait_for_function("() => /At risk|Missed/.test(document.querySelector('.level h1')?.textContent ?? '')", timeout=120000), no_sideways('live'), shot('03-status-worse')))
     step('alerts history listed', lambda: p.wait_for_function("() => /Alerts \\(\\d+\\)/.test(document.body.innerText)", timeout=60000))
     def trip_layout():
@@ -119,7 +122,7 @@ with sync_playwright() as pw:
 
     # ---- new trip flow: search, track a searched route, add a train by number, my trips
     def search():
-        p.goto(BASE); p.locator('input[name=pnr]').wait_for(); (p.locator('.search-open').count() and p.locator('.search-open').click()); p.locator('input[name=from]').wait_for()
+        p.goto(BASE); p.locator('input[name=pnr]').wait_for(); p.locator('input[name=from]').wait_for()
         pick_station('from', 'NDLS', 'NDLS')
         # typing over a picked station keeps every key (the first one used to be lost)
         p.click('input[name=from]'); p.locator('input[name=from]').press_sequentially('LKO', delay=40)
@@ -163,7 +166,7 @@ with sync_playwright() as pw:
         no_sideways('tracked trip'); shot('10-tracked-trip')
     step('Track this trip creates a trip with a countdown', track_route)
     def add_by_number():
-        p.goto(BASE); (p.locator('input[name=trainNo]').count() or p.get_by_role('button', name='Add by train number').click())
+        p.goto(BASE); (p.locator('input[name=trainNo]').count() or p.get_by_role('button', name='Train number', exact=True).click())
         p.fill('input[name=trainNo]', '19165'); p.fill('input[name=trainDate]', TOMORROW)
         pick_station('boardAt', 'lucknow', 'LKO'); pick_station('getOffAt', 'DBG', 'DBG')
         shot('11-add-by-number')
@@ -217,7 +220,7 @@ with sync_playwright() as pw:
     step('My trips in Hindi', lambda: (p.get_by_role('button', name='हिंदी').click(), p.get_by_role('heading', name='आपकी यात्राएँ').wait_for(), p.locator('.trip .departs').filter(has_text=re.compile(r'(\d+ (हफ़्ते|दिन|घं|मि)) में|अभी रवाना')).first.wait_for(), shot('12b-my-trips-hindi'), p.get_by_role('button', name='English').click()))
     def fix_grouping():
         # Join is offered only for trips that connect: add a train that leaves Darbhanga (where the others end) later on
-        p.goto(BASE); (p.locator('input[name=trainNo]').count() or p.get_by_role('button', name='Add by train number').click())
+        p.goto(BASE); (p.locator('input[name=trainNo]').count() or p.get_by_role('button', name='Train number', exact=True).click())
         later = (datetime.now(timezone.utc) + timedelta(hours=5.5) + timedelta(days=2)).strftime('%Y-%m-%d')
         p.fill('input[name=trainNo]', '14006'); p.fill('input[name=trainDate]', later)
         pick_station('boardAt', 'DBG', 'DBG'); pick_station('getOffAt', 'sitamarhi', 'SMI')
@@ -242,7 +245,7 @@ with sync_playwright() as pw:
     step('join two trips, then split them again', fix_grouping)
     def picker_aliases():
         # all-India picker: an old spelling finds the city's stations (Bengaluru from "Bangalore")
-        p.goto(BASE); p.locator('input[name=pnr]').wait_for(); (p.locator('.search-open').count() and p.locator('.search-open').click()); p.locator('input[name=from]').wait_for()
+        p.goto(BASE); p.locator('input[name=pnr]').wait_for(); p.locator('input[name=from]').wait_for()
         p.fill('input[name=from]', 'Bangalore')
         opt = p.get_by_role('option', name=re.compile(r'Bengaluru|Bangalore|\b(SBC|YPR|SMVB|BNC)\b', re.I)).first
         opt.wait_for(timeout=10000)
@@ -270,7 +273,7 @@ with sync_playwright() as pw:
     q = lap.new_page(); q.on('pageerror', lambda e: errs.append(str(e)))
     def laptop():
         q.goto(BASE); q.locator('input[name=pnr]').wait_for(); q.screenshot(path=f'{OUT}/20-laptop-home.png')
-        q.locator('input[name=pnr]').wait_for(); (q.locator('.search-open').count() and q.locator('.search-open').click()); q.locator('input[name=from]').wait_for()
+        q.locator('input[name=pnr]').wait_for(); q.locator('input[name=from]').wait_for()
         q.fill('input[name=from]', 'NDLS'); q.get_by_role('option', name=re.compile('NDLS')).first.click()
         q.fill('input[name=to]', 'LKO'); q.get_by_role('option', name=re.compile('LKO')).first.click()
         q.fill('input[name=date]', TOMORROW); q.get_by_role('button', name='Search trains', exact=True).click()

@@ -10,6 +10,7 @@ import { startDemo } from './Home';
 import { Icon } from './Icon';
 import { ConfirmSheet } from './BottomSheet';
 import { linkTo, navigate } from './nav';
+import { WX_ICON, wxText } from './weather';
 
 interface Item extends TripItem { view?: TripView; fetchedAt?: number; err?: string; device: boolean }
 const MAX_LEGS = 8;
@@ -78,8 +79,9 @@ export function MyTrips({ t, lang, page, home }: { t: Dict; lang: Lang; page?: b
     ? <div className="mt-head"><h2>{shellText(lang).trips}</h2><a className="link small" {...linkTo('/trips')}>{h.viewAll}<Icon name="chevron" size={15} /></a></div>
     : <h2>{t.myTrips}</h2>;
   if (!items) return page ? <section className="mytrips"><div className="skeleton short" /></section> : null;
+  // Home: the demo is the "Try a demo trip" link at the bottom of Home
   if (!items.length) return page || home ? <section className="mytrips">{head}<div className="card slim empty-trips"><p className="muted">{home ? h.noTripsHome : t.noTrips}</p>
-    {home && <DemoButton t={t} lang={lang} />}</div></section> : null;
+    {page && <DemoButton t={t} lang={lang} />}</div></section> : null;
   const ordered = orderTrips(items, Date.now());
   const current = home ? ordered.current.slice(0, 3) : ordered.current, past = home ? [] : ordered.past;
   const canJoin = (a: Item, b: Item) => !!a.view && !!b.view && !a.demo && !b.demo && a.view.legs.length + b.view.legs.length <= MAX_LEGS && connects(a.view, b.view);
@@ -101,13 +103,30 @@ export function MyTrips({ t, lang, page, home }: { t: Dict; lang: Lang; page?: b
   );
 }
 
+/** a train as "12676 · Kovai SF Exp" (the demo's "(Delhi → Lucknow)" route suffix left out: the route is the line below) */
+export const trainLabel = (l: { trainNo: string; trainName?: string }) => {
+  const name = l.trainName?.replace(/\s*\([^)]*→[^)]*\)\s*$/, '').trim();
+  return name && name !== l.trainNo ? `${l.trainNo} · ${name}` : l.trainNo;
+};
+
+const SKY_ICON: Record<string, string> = { clear: 'sun', cloudy: 'cloud', rain: 'rain', fog: 'fog', storm: 'storm', heat: 'heat', snow: 'snow' };
+/** one weather line for a trip card: the view's summary line when the server sends it, else the first route warning */
+export function weatherLine(v: TripView | undefined, lang: Lang): { text: string; icon: string; affects?: boolean } | null {
+  const w = v?.weather;
+  if (!w) return null;
+  const sm = w.summary;
+  if (sm?.line) return { text: lang === 'hi' && sm.lineHi ? sm.lineHi : sm.line, icon: SKY_ICON[sm.kind] ?? 'cloud', affects: sm.affects };
+  const i = w.items?.[0];
+  return i ? { text: wxText(i, lang), icon: WX_ICON[i.kind] ?? 'info', affects: true } : null;
+}
+
 const dayMonth = (ms: number, lang: Lang) => new Date(ms).toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 
 /**
  * One trip (Figma "My trips" card): status chip ("On board · 19 Dec", "Tomorrow · 20 Dec") and the countdown, big
  * departure and arrival times with stations, the train (or each train with its change line, split and countdown for
- * trips of 2+ trains), "1 train · PNR ending 91", then Track train (View ticket before the day), Set alert or Calendar,
- * Share. Delete / Remove under it.
+ * trips of 2+ trains), "1 train · PNR ending 91", a weather line (live or upcoming trips), then Track train (View ticket
+ * before the day, with Calendar), Delete (Remove for a trip this phone cannot delete), Share.
  */
 function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
   x: Item; t: Dict; lang: Lang; busy: string; onSplit: (x: Item, legId: string) => void; onTrack: (x: Item) => Promise<void>; onRemove: () => void;
@@ -132,6 +151,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
   const status = !firstDep || !cd ? '' : cd.phase === 'running' ? `${h.onBoard} · ${dayMonth(firstDep, lang)}` : cd.phase === 'done' ? `${h.finished} · ${dayMonth(lastArr!, lang)}`
     : `${depDay === today ? h.today : depDay === addDays(today, 1) ? h.tomorrow : new Date(firstDep).toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', { weekday: 'short', timeZone: 'Asia/Kolkata' })} · ${dayMonth(firstDep, lang)}`;
   const title = x.demo ? x.title.replace(/^Demo: /, '') : x.title;
+  const wx = cd?.phase !== 'done' ? weatherLine(v, lang) : null;
   const pnrLine = a?.pnrPending ? h.pnrUnchecked : a?.pnr ? h.pnrEnding(/\d{2}$/.exec(a.pnr)?.[0] ?? '••') : '';
   async function share() {
     if (!v) return;
@@ -156,7 +176,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
         </> : <span className="tt-plain"><Icon name="ticket" size={17} />{title}</span>}
       </a>
       {v ? (v.legs.length === 1 ? (
-        <p className="tt-train">{a!.trainNo}{a!.trainName ? ` ${a!.trainName}` : ''}
+        <p className="tt-train">{trainLabel(a!)}
           {a!.cancelled && <span className="departs cancelled leg-cd"><Icon name="warn" size={13} />{t.cancelled}</span>}</p>
       ) : (
         <ol className="trip-legs">
@@ -168,7 +188,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
                 <li className="tl-leg">
                   <span className="leg-n" aria-label={t.trainN(i + 1)}>{i + 1}</span>
                   <div>
-                    <div className="tl-name"><b>{l.trainName ?? l.trainNo}</b> <span className="muted small">{l.trainNo}</span></div>
+                    <div className="tl-name"><b>{trainLabel(l)}</b></div>
                     <div className="small tl-when">{short(l.fromName, l.from)} {l.schedDep ? dayTime(l.schedDep, lang) : ''} → {short(l.toName, l.to)} {l.schedArr ? dayTime(l.schedArr, lang) : ''}</div>
                     {/* each train that has not left: its own countdown (trips of 2+ trains, e.g. train 2 while train 1 runs);
                         a cancelled train says so (any trip), never a countdown */}
@@ -195,28 +215,32 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
       )) : x.err ? <p className="small error">{x.err}</p> : <p className="small muted">{t.loading}</p>}
       {v && <p className="tt-meta">{h.trainsN(v.legs.length)}{pnrLine && ` · ${pnrLine}`}
         {v.tracking?.started && <span className="tracking on"><span className="dot" />{t.trackingOn}</span>}</p>}
+      {wx && <p className={`tt-wx ${wx.affects ? 'affects' : ''}`}><Icon name={wx.icon} size={15} /><span>{wx.text}</span></p>}
       <div className="trip-actions">
         {onDay
           ? <button className="primary btn-sm" disabled={!!busy} onClick={trackIt}><Icon name="radar" size={16} />{busy === 't' + x.token ? '…' : h.trackTrain}</button>
           : <a className="btn primary btn-sm" {...linkTo(`/t/${x.token}?tab=tickets`)}><Icon name="ticket" size={16} />{h.viewTicket}</a>}
-        {onDay
-          ? <a className="btn ghost btn-sm" {...linkTo('/alerts')}><Icon name="bell" size={15} />{h.setAlert}</a>
-          : <button className="ghost btn-sm" disabled={!v} onClick={() => v && downloadIcs(v)}><Icon name="calendar" size={15} />{h.calendar}</button>}
+        {!onDay && <button className="ghost btn-sm" disabled={!v} onClick={() => v && downloadIcs(v)}><Icon name="calendar" size={15} />{h.calendar}</button>}
+        {v?.canDelete
+          ? <DeleteTrip t={t} busy={!!busy} onDelete={onRemove} label={h.del} />
+          : <button className="ghost btn-sm remove-here" disabled={!!busy} onClick={onRemove}><Icon name="trash" size={15} />{t.removeHere}</button>}
         {v?.family && <button className="secondary btn-sm" onClick={share}><Icon name="share" size={15} />{h.share}</button>}
       </div>
       {toast && <p className="small muted" role="status">{toast}</p>}
-      {v?.canDelete
-        ? <DeleteTrip t={t} busy={!!busy} onDelete={onRemove} />
-        : <button className="link small remove" disabled={!!busy} onClick={onRemove}>{t.removeHere}</button>}
     </article>
   );
 }
 
-/** "Delete trip" with a confirm bottom sheet (no browser dialog): Delete this trip? This cannot be undone. Delete / Cancel. */
-export function DeleteTrip({ t, busy, onDelete }: { t: Dict; busy: boolean; onDelete: () => void }) {
+/**
+ * "Delete trip" with a confirm bottom sheet (no browser dialog): Delete this trip? This cannot be undone. Delete / Cancel.
+ * `label`: a trip card's "Delete" button (its accessible name stays "Delete trip"); else the "Delete trip" link.
+ */
+export function DeleteTrip({ t, busy, onDelete, label }: { t: Dict; busy: boolean; onDelete: () => void; label?: string }) {
   const [asking, setAsking] = useState(false);
   return <>
-    <button className="link small remove delete-trip" disabled={busy} onClick={() => setAsking(true)}><Icon name="trash" size={14} />{t.deleteTrip}</button>
+    {label
+      ? <button className="ghost btn-sm delete-trip" aria-label={t.deleteTrip} title={t.deleteTrip} disabled={busy} onClick={() => setAsking(true)}><Icon name="trash" size={15} />{label}</button>
+      : <button className="link small remove delete-trip" disabled={busy} onClick={() => setAsking(true)}><Icon name="trash" size={14} />{t.deleteTrip}</button>}
     <ConfirmSheet open={asking} danger icon="trash" title={t.deleteTrip} text={t.deleteConfirm} yes={t.deleteYes} no={t.deleteNo} busy={busy}
       onNo={() => setAsking(false)} onYes={() => { setAsking(false); onDelete(); }} />
   </>;
