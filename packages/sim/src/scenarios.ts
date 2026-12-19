@@ -1,4 +1,4 @@
-import { CrowdPoint, Leg, Observation, Stop, Trip } from '@nama/engine';
+import { CrowdPoint, Leg, Observation, RoadTime, Stop, Trip } from '@nama/engine';
 
 export const M = 60_000;
 /** 24 Dec 2026, 22:30 IST */
@@ -55,6 +55,8 @@ export interface Scenario {
   crowd?: CrowdPoint[];
   startMin?: number; // when the trip was added
   endMin: number;
+  /** road times the server knows for changes between two different stations ('CBE>MTP'), as OSRM would give them */
+  road?: Record<string, RoadTime>;
   expect: {
     alerts?: string[]; // ordered "to" levels of server alerts
     final?: string;
@@ -76,6 +78,9 @@ export interface Scenario {
     arrivalFromGps?: boolean;
     /** the first connection is impossible (different cities): flagged, red, plain reason, finite numbers */
     impossible?: boolean;
+    /** the first connection is a change by road: where its road time came from, and text its reason must contain */
+    transferSource?: 'osrm' | 'google' | 'estimate';
+    transferReason?: string;
   };
 }
 
@@ -93,7 +98,12 @@ const S = {
   GHY: st('GHY', 'Guwahati', 26.1826, 91.7519), NBQ: st('NBQ', 'New Bongaigaon', 26.4758, 90.5368), NOQ: st('NOQ', 'New Alipurduar', 26.4857, 89.5414),
   NJP: st('NJP', 'New Jalpaiguri', 26.683, 88.4434), KIR: st('KIR', 'Katihar Jn', 25.5489, 87.5664), MLDT: st('MLDT', 'Malda Town', 25.0157, 88.1303),
   BWN: st('BWN', 'Barddhaman Jn', 23.2497, 87.8703), HWH: st('HWH', 'Howrah Jn', 22.5841, 88.341),
+  PLNI: st('PLNI', 'Palani', 10.4587, 77.5212), POY: st('POY', 'Pollachi Jn', 10.6531, 77.0013), PTJ: st('PTJ', 'Podanur Jn', 10.9654, 76.9901),
+  CBE: st('CBE', 'Coimbatore Jn', 10.9976, 76.9663), MTP: st('MTP', 'Mettupalayam', 11.2997, 76.9345), ONR: st('ONR', 'Coonoor', 11.3437, 76.7913),
+  UAM: st('UAM', 'Udagamandalam', 11.4046, 76.6947),
 };
+/** Coimbatore Jn -> Mettupalayam as OSRM gives it (backend/src/fixtures/osrm/cbe-mtp.json): 45.2 km, 51 min with traffic. */
+const OSRM_CBE_MTP: Record<string, RoadTime> = { 'CBE>MTP': { km: 45.2, min: 51, source: 'osrm' } };
 
 const constant = (d: number) => () => d;
 
@@ -176,7 +186,40 @@ export const SCENARIOS: Scenario[] = [
     feed: feed('44001', 0, 450, constant(0)), endMin: 450,
     expect: { alerts: ['red'], final: 'red', impossible: true },
   },
+  // ---- A change between two different stations by road: Coimbatore Jn -> Mettupalayam (45 km) for the Ooty train
+  {
+    id: 25, name: 'Ooty: Madurai -> Coimbatore Jn 04:35, by road to Mettupalayam (51 min + 20), Nilgiri train 07:10: fits comfortably', trip: ootyTrip(365),
+    feed: [...feed('45001', 0, 365, constant(0), 5), ...feed('56136', 300, 520, constant(0))], road: OSRM_CBE_MTP, endMin: 365,
+    expect: { alerts: [], final: 'green', finalTransfer: 71, transferSource: 'osrm' },
+  },
+  {
+    id: 26, name: 'Ooty: the night train leaves Madurai 45 min late, the road change gets tight', trip: ootyTrip(365),
+    feed: [...feed('45001', 0, 410, constant(45), 5), ...feed('56136', 300, 520, constant(0))], road: OSRM_CBE_MTP, endMin: 400,
+    expect: { alerts: ['amber'], final: 'amber', finalTransfer: 71, transferSource: 'osrm', transferReason: 'Mettupalayam is about 50 min by road from Coimbatore Jn; with getting out and in at the stations allow 1 h 11 min, and you have 1 h 50 min.' },
+  },
+  {
+    id: 27, name: 'Ooty: arriving Coimbatore Jn 06:20 leaves 50 min, the road needs 1 h 11 min: Missed, with the reason', trip: ootyTrip(470),
+    feed: feed('45001', 0, 470, constant(0), 5), road: OSRM_CBE_MTP, endMin: 470,
+    expect: { alerts: ['red'], final: 'red', finalTransfer: 71, impossible: false, transferSource: 'osrm', transferReason: 'Mettupalayam is about 50 min by road from Coimbatore Jn; with getting out and in at the stations allow 1 h 11 min, and you have 50 min.' },
+  },
+  {
+    id: 28, name: 'Ooty: road time not known yet, the estimate (44 km at 35 km/h) leaves 15 min: At risk, said to be an estimate', trip: ootyTrip(410),
+    feed: feed('45001', 0, 410, constant(0), 5), endMin: 400,
+    expect: { alerts: ['orange'], final: 'orange', finalTransfer: 95, transferSource: 'estimate', transferReason: 'Mettupalayam is about 1 h 15 min by road from Coimbatore Jn (estimate)' },
+  },
 ];
+
+/**
+ * Madurai 22:30 -> Coimbatore Jn (arrives `arr` minutes later; sample night train), then the Nilgiri Mountain Railway
+ * 56136 Mettupalayam 07:10 -> Udagamandalam 12:00 (its real times). The change is 45 km by road.
+ */
+function ootyTrip(arr: number): Trip {
+  const a: Leg = { id: 'a', trainNo: '45001', trainName: 'Sample Express (Madurai -> Coimbatore)', from: 'MDU', to: 'CBE', schedDep: T0, schedArr: T0 + arr * M,
+    stops: [S.MDU(undefined, 0), S.DG(75, 77), S.PLNI(150, 152), S.POY(250, 255), S.PTJ(arr - 15, arr - 13), S.CBE(arr)] };
+  const b: Leg = { id: 'b', trainNo: '56136', trainName: 'Nilgiri Mountain Railway (Mettupalayam -> Ooty)', from: 'MTP', to: 'UAM', schedDep: T0 + 520 * M, schedArr: T0 + 810 * M,
+    stops: [S.MTP(undefined, 520), S.ONR(700, 710), S.UAM(810)] };
+  return { id: 'ooty', legs: [a, b] };
+}
 
 /** Madurai 22:45 -> Chennai Central 07:55 (2 h to change, big station: 30 min), then Chennai Central 09:55 -> KSR Bengaluru. */
 function southTrip(): Trip {
