@@ -172,27 +172,39 @@ and from main (Group 0) `position?: { trainNo, legId, lat, lon, stnCode, …, at
   The app also checks at once on the browser's `online`/`offline` events.
 - Map tiles: while online and the trip is not over, the app sends about 400 OpenFreeMap tile URLs along the route (zoom 5
   up to 11 while they fit, plus zoom 12-13 around change and get-down stations) to the service worker
-  (`postMessage({ type: 'nama-prefetch-tiles', urls }, [port])`, answer `{ ok, failed }`), once per route a week
-  (`localStorage nama:tiles:<token>`), never under automation (`navigator.webdriver`) or data saver. Cache `route-tiles`
+  (`postMessage({ type: 'nama-prefetch-tiles', urls, maxBytes? }, [port])`, answer `{ ok, failed, bytes }`), once per route a
+  week (`localStorage nama:tiles:<token>` = `{ sig, at, ok, failed, bytes? }`), never under automation (`navigator.webdriver`)
+  or data saver. Budget: Wi-Fi or unknown 400 tiles / 30 MB; mobile data (`connection.type === 'cellular'`) or 2g/3g 150
+  tiles / 8 MB (low zooms first); the worker stops at `maxBytes` (30 MB at most). The "Saved for offline" line shows the MB. Cache `route-tiles`
   (at most 1,600, oldest dropped) is served before the `tiles` cache. No tiles: plain background; route line, station dots
   and markers still draw. No style within 10 s: plain background.
 - Marker and label: online with `position` whose `sweepAt` (else `at`) is under 15 min old → "Live position · <time>";
   otherwise the timetable with the last delay at the current clock → "Estimate"; offline from a usable GPS fix →
   "Estimate from GPS". The marker element `.mk-train` carries `data-lat`, `data-lon`, `data-kind` (`live|estimate|gps`).
-- Offline GPS: a fix counts when accuracy ≤ 500 m and it is under 2 min old (else: timetable + last delay, with a line saying
-  why); it must lie within `routeToleranceKm` of the straight line between two stops (3 km, or 15% of that stretch, at most
-  25 km); the leg is the one the clock says, else any leg from 1 h before its departure to 12 h after its arrival whose
-  route the fix is on. Delay = fix time − timetable time at that place (0 while standing at a station before its departure).
-  ETA: GPS speed for the last 30 km, else timetable + that delay. Engine helpers: `placeOnRoute`, `placeAtProgress`,
-  `delayAtPlace`, `cumulativeKm`, `routeToleranceKm` (geo.ts).
-- No repeats: offline the phone's monitor starts at the levels the server already alerted; an alert whose signature
-  (`<legA>><legB>:<level>`, `arrive:<train>><code>:<min>`) is in the saved view or was shown by the phone in the last 3 h is
-  not shown. Notifications use the server's push tags (`nama-/t/<token>`, `nama-/t/<token>?arrive=<code>`), so a push that
+- Offline GPS: a fix counts when accuracy ≤ 500 m and it is under 2 min old (else: timetable + last known delay, with a line
+  saying why). Place: within `routeToleranceKm` of the straight line between two stops (3 km, or 15% of that stretch, at most
+  25 km), or within the wider `routeCorridorKm` (40% of the stretch, at most 80 km: long non-stop stretches such as
+  NDLS-CNB via Tundla) when the delay there is within 2 h of the leg's last known delay. Past the first or last stop only
+  within 5 km of it (`ROUTE_END_KM`). Candidate legs: 1 h before departure to 12 h after arrival; when several fit, the one
+  whose GPS delay is closest to its last known delay, the earlier leg on a tie. Delay = fix time − timetable time there;
+  0 before the leg's departure or at a station before its departure; never more than 5 min early mid-route (early allowed
+  within 15 km of the last stop). ETA: GPS speed for the last 30 km, else timetable + that delay.
+- Last known delay (`lastKnownDelay`): the delay GPS last showed on that leg (`localStorage nama:offgps:<token>` =
+  `{ <legId>: { delayMin, at } }`, kept 6 h, across reconnects) or the server's `delayMin`/`dataAt`, whichever is newer. It is
+  what weak/stale/off-route GPS falls back to, and it stays an observation for the engine. With no GPS place the phone never
+  sends a "better" level alert. Engine helpers: `placeOnRoute` (`onRoute`, `nearRoute`), `placeAtProgress`, `delayAtPlace`,
+  `cumulativeKm`, `routeToleranceKm`, `routeCorridorKm`, `ROUTE_END_KM` (geo.ts).
+- No repeats: offline the phone's monitor starts at the levels the server already alerted, and its alert state (hysteresis,
+  arrival thresholds) moves at most once a minute like the server's tick (the map moves on every fix). A level alert
+  (`<legA>><legB>:<level>`) is skipped only when the last level alerted for that change (this phone since the saved copy,
+  else the server's latest) is the same level: orange, amber, then orange again alerts. An arrival alert
+  (`arrive:<train>><code>:<min>`) in the saved view or shown by the phone in the last 3 h is not shown. Notifications use the server's push tags (`nama-/t/<token>`, `nama-/t/<token>?arrive=<code>`), so a push that
   arrives after reconnecting replaces the phone's own. Back online the server's view replaces the phone's alerts.
 - Screen Wake Lock while a trip is tracked (toggle, default on, `localStorage nama:wake`); the screen always says tracking
   pauses when the app is closed or the phone is locked.
 - Test mode (localhost, 127.0.0.1, *.localhost only): `/t/<token>?simulateGps=1` replays a fix every 1.5 s along the running
-  leg (`&simSpeed=<km/h>`, default 90) through the same path as real GPS; `&blockNetwork=1` makes trip polls fail as offline.
+  leg (`&simSpeed=<km/h>`, default 90; `&simKmLeft=<km>` starts that far before the leg's last stop) through the same path as
+  real GPS; `&blockNetwork=1` makes trip polls fail as offline. Online, the marker stays the server's (live or estimate).
   Replayed fixes are never shared (`/position`). E2E: `e2e/offline_steps.py`.
 
 ## Stations, cities and change times (all India)
