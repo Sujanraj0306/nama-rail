@@ -6,6 +6,8 @@ import { Icon } from './Icon';
 import { resumePendingLogin } from './Login';
 import { openOnboarding } from './Onboarding';
 import { ApiError, session, signOut, useSession } from './session';
+import { ComingSoon } from './ComingSoon';
+import { useWaEnabled } from './flags';
 import './account.css';
 
 /** "Delete my data" with an in-page confirmation (no window.confirm): DELETE /me, then signed out on this phone. */
@@ -34,9 +36,13 @@ export function DeleteAccount({ lang, className = 'item danger', onDone }: { lan
   );
 }
 
-/** Header menu: sign in (optional), or the signed-in phone (masked), WhatsApp setup, Privacy, Delete my data, Sign out. */
+/**
+ * Header menu: sign in (optional), or the signed-in phone (masked), WhatsApp setup, Privacy, Delete my data, Sign out.
+ * While WhatsApp is off (waEnabled false) the WhatsApp parts are replaced by the "Coming soon" card.
+ */
 export function AccountMenu({ lang }: { lang: Lang }) {
   const t = acct(lang);
+  const wa = useWaEnabled();
   const s = useSession();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -75,14 +81,15 @@ export function AccountMenu({ lang }: { lang: Lang }) {
         <div id="acct-menu" ref={panel} className="menu-panel" role="region" aria-label={t.menu}>
           {note && <p className="ok small" role="status"><Icon name="check" size={15} /> {note}</p>}
           {s ? <>
-            <div className="who"><span className="avatar"><Icon name="user" size={18} /></span><div><small>{t.signedInAs}</small><b>{s.phoneMasked}</b></div></div>
-            <button className="item" onClick={() => { close(); openOnboarding(); }}><Icon name="message" size={18} />{t.waSetup}</button>
+            <div className="who"><span className="avatar"><Icon name="user" size={18} /></span><div><small>{t.signedInAs}</small><b>{s.phoneMasked}</b>{s.emailMasked && <small className="email">{s.emailMasked}</small>}</div></div>
+            {wa ? <button className="item" onClick={() => { close(); openOnboarding(); }}><Icon name="message" size={18} />{t.waSetup}</button> : <ComingSoon lang={lang} id="menu-soon" />}
             <button className="item" onClick={() => go('/privacy')}><Icon name="shield" size={18} />{t.privacy}</button>
             <DeleteAccount lang={lang} onDone={setNote} />
             <button className="item" onClick={async () => { await signOut(); setNote(''); btn.current?.focus(); }}><Icon name="logout" size={18} />{t.signOut}</button>
           </> : <>
-            <p className="small muted">{t.signInWhy}</p>
-            <button className="primary wide" onClick={() => go(`/login?next=${encodeURIComponent(location.pathname)}`)}><Icon name="message" size={17} />{t.signInWa}</button>
+            <p className="small muted">{wa ? t.signInWhy : t.signInWhyNoWa}</p>
+            <button className="primary wide" onClick={() => go(`/login?next=${encodeURIComponent(location.pathname)}`)}><Icon name="user" size={17} />{t.signIn}</button>
+            {!wa && <ComingSoon lang={lang} id="menu-soon" />}
             <button className="item" onClick={() => go('/privacy')}><Icon name="shield" size={18} />{t.privacy}</button>
           </>}
         </div>
