@@ -51,6 +51,13 @@ export function simulatedFix(stops: Stop[], startProgress: number, elapsedMs: nu
 
 export interface SimStart { stops: Stop[]; progress: number }
 
+/** Test mode `&simKmLeft=<km>`: start the replay this far before the end of the leg (to see "your station is coming"). */
+export function simStartAt(s: SimStart, kmLeft?: number): SimStart {
+  if (!kmLeft || !(kmLeft > 0)) return s;
+  const total = placeAtProgress(s.stops, 0)?.totalKm ?? 0;
+  return total ? { ...s, progress: Math.max(0, (total - kmLeft) / total) } : s;
+}
+
 /**
  * GPS while the page is open (works with no network). With the replay on, `simStart()` gives the route and where to
  * begin (asked again until it has one); each replayed fix goes through the same `onFix` as a real one.
@@ -65,10 +72,11 @@ export function useGps(enabled: boolean, simStart?: () => SimStart | null): { fi
     if (!enabled) return;
     const onFix = (f: GpsFix) => { setFix(f); setError(undefined); };
     if (sim) {
-      const kmh = Number(new URLSearchParams(location.search).get('simSpeed')) || SIM_KMH;
+      const q = new URLSearchParams(location.search);
+      const kmh = Number(q.get('simSpeed')) || SIM_KMH, kmLeft = Number(q.get('simKmLeft')) || undefined;
       let start: (SimStart & { t0: number }) | null = null;
       const id = setInterval(() => {
-        if (!start) { const s = startRef.current?.(); if (!s) return; start = { ...s, t0: Date.now() }; }
+        if (!start) { const s = startRef.current?.(); if (!s) return; start = { ...simStartAt(s, kmLeft), t0: Date.now() }; }
         const f = simulatedFix(start.stops, start.progress, Date.now() - start.t0, kmh, Date.now());
         if (f) onFix(f);
       }, SIM_EVERY_MS);

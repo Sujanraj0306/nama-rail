@@ -42,3 +42,15 @@ describe('GPS replay (test mode)', () => {
     expect(end.speedKmh).toBe(0);
   });
 });
+
+import { simStartAt } from './gps';
+import { placeAtProgress } from '@nama/engine';
+describe('GPS replay start km before the end (test mode)', () => {
+  it('starts 12 km before the last stop; without the option, where it was', () => {
+    const s = { stops, progress: 0.1 };
+    const p = simStartAt(s, 12);
+    const at = placeAtProgress(stops, p.progress)!;
+    expect(at.totalKm - at.progressKm).toBeCloseTo(12, 3);
+    expect(simStartAt(s)).toBe(s);
+  });
+});
