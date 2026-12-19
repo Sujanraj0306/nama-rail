@@ -1,0 +1,138 @@
+{
+ "success": true,
+ "data": {
+  "trainNo": "12637",
+  "trainName": "PANDIAN SF EXP",
+  "period": {
+   "fromDate": "19-09-2026",
+   "toDate": "19-12-2026"
+  },
+  "summary": {
+   "totalRuns": 88,
+   "averageDelayMinutes": 11.1,
+   "averageDestinationArrivalDelayMinutes": 2.5
+  },
+  "stations": [
+   {
+    "stationCode": "MS",
+    "stationName": "CHENNAI EGMORE",
+    "arrival": {
+     "averageDelayMinutes": null
+    },
+    "departure": {
+     "averageDelayMinutes": 2
+    }
+   },
+   {
+    "stationCode": "TBM",
+    "stationName": "TAMBARAM",
+    "arrival": {
+     "averageDelayMinutes": 9
+    },
+    "departure": {
+     "averageDelayMinutes": 9.6
+    }
+   },
+   {
+    "stationCode": "CGL",
+    "stationName": "CHENGALPATTU JN",
+    "arrival": {
+     "averageDelayMinutes": 13.6
+    },
+    "departure": {
+     "averageDelayMinutes": 14.2
+    }
+   },
+   {
+    "stationCode": "MLMR",
+    "stationName": "MELMARUVATHUR",
+    "arrival": {
+     "averageDelayMinutes": 16
+    },
+    "departure": {
+     "averageDelayMinutes": 16.8
+    }
+   },
+   {
+    "stationCode": "VM",
+    "stationName": "VILLUPURAM JN",
+    "arrival": {
+     "averageDelayMinutes": 5.7
+    },
+    "departure": {
+     "averageDelayMinutes": 8.5
+    }
+   },
+   {
+    "stationCode": "VRI",
+    "stationName": "VRIDDHACHALAM JN",
+    "arrival": {
+     "averageDelayMinutes": 6.2
+    },
+    "departure": {
+     "averageDelayMinutes": 6.8
+    }
+   },
+   {
+    "stationCode": "TPJ",
+    "stationName": "TIRUCHCHIRAPPALLI JN",
+    "arrival": {
+     "averageDelayMinutes": 4.3
+    },
+    "departure": {
+     "averageDelayMinutes": 6.8
+    }
+   },
+   {
+    "stationCode": "MPA",
+    "stationName": "MANAPARAI",
+    "arrival": {
+     "averageDelayMinutes": 14.1
+    },
+    "departure": {
+     "averageDelayMinutes": 14.6
+    }
+   },
+   {
+    "stationCode": "DG",
+    "stationName": "DINDIGUL JN",
+    "arrival": {
+     "averageDelayMinutes": 14.6
+    },
+    "departure": {
+     "averageDelayMinutes": 14.8
+    }
+   },
+   {
+    "stationCode": "ABI",
+    "stationName": "AMBATURAI",
+    "arrival": {
+     "averageDelayMinutes": 18.3
+    },
+    "departure": {
+     "averageDelayMinutes": 18.8
+    }
+   },
+   {
+    "stationCode": "KQN",
+    "stationName": "KODAIKANAL ROAD",
+    "arrival": {
+     "averageDelayMinutes": 20.3
+    },
+    "departure": {
+     "averageDelayMinutes": 20.1
+    }
+   },
+   {
+    "stationCode": "MDU",
+    "stationName": "MADURAI JN",
+    "arrival": {
+     "averageDelayMinutes": 2.5
+    },
+    "departure": {
+     "averageDelayMinutes": null
+    }
+   }
+  ]
+ }
+}

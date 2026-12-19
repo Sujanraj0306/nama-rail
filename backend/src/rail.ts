@@ -218,8 +218,14 @@ const trimTrack = (d: any) => ({
   status: d?.status, statusText: d?.statusText, isLive: d?.isLive, delayMinutes: d?.delayMinutes, lastUpdatedAt: d?.lastUpdatedAt,
   currentLocation: d?.currentLocation ? { stnCode: d.currentLocation.stnCode, status: d.currentLocation.status, delayMinutes: d.currentLocation.delayMinutes } : undefined,
   // intermediate (non-halt) points carry scheduled times only, so they add nothing
-  route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false).map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure })),
+  route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false)
+    .map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure, ...(r?.platform ? { platform: String(r.platform) } : {}) })),
 });
+
+// RailKit marks stops the train has reached as 'arrived' (live answers, Dec 2026) and older answers as 'passed';
+// 'at-station' is where it stands now. Anything else known ('departed', ...) except 'upcoming' counts as reached.
+const reachedStop = (s: any) => typeof s?.status === 'string' && s.status !== '' && s.status !== 'upcoming';
+const atStop = (s: any) => s?.status === 'at-station';
 
 /** "Dec 17, 2026, 20:40" (IST) -> epoch ms */
 function updatedAt(s: unknown): number | undefined {
@@ -248,12 +254,12 @@ export function parseTrack(trainNo: string, startYmd: string, d: any, at: number
   if (/cancel/i.test(`${d?.status ?? ''} ${d?.statusText ?? ''}`)) return { trainNo, at, delayMin: 0, source: 'feed', cancelled: true };
   if (staleTrack(d, at)) return null;
   const route: any[] = Array.isArray(d?.route) ? d.route : [];
-  const reached = route.filter((s) => s?.status === 'passed' || s?.status === 'at-station');
+  const reached = route.filter(reachedStop);
   if (!reached.length) return null;
   let delay: number | undefined;
   for (let i = reached.length - 1; i >= 0 && delay === undefined; i--) {
     const s = reached[i];
-    for (const ev of s.status === 'passed' ? [s.departure, s.arrival] : [s.arrival, s.departure]) {
+    for (const ev of atStop(s) ? [s.arrival, s.departure] : [s.departure, s.arrival]) {
       const a = trackTime(ev?.actual, startYmd), sc = trackTime(ev?.scheduled, startYmd);
       if (a !== undefined && sc !== undefined) { delay = Math.round((a - sc) / M); break; }
     }
@@ -262,10 +268,12 @@ export function parseTrack(trainNo: string, startYmd: string, d: any, at: number
   if (delay === undefined) return null;
   const o: Observation = { trainNo, at, delayMin: delay, source: 'feed' };
   if (leg) {
-    const left = route.find((s) => s?.stnCode === leg.from && s.status === 'passed');
+    // left the boarding station: a later stop is reached (its own 'arrived' can mean standing there)
+    const i = route.findIndex((s) => s?.stnCode === leg.from);
+    const left = i >= 0 && (/^(passed|departed)$/.test(route[i]?.status) || route.slice(i + 1).some(reachedStop)) ? route[i] : undefined;
     const dep = trackTime(left?.departure?.actual, startYmd);
     if (dep !== undefined) o.departedAt = dep;
-    const there = route.find((s) => s?.stnCode === leg.to && (s.status === 'passed' || s.status === 'at-station'));
+    const there = route.find((s) => s?.stnCode === leg.to && reachedStop(s));
     const arr = trackTime(there?.arrival?.actual, startYmd);
     if (arr !== undefined) o.arrivedAt = arr;
   }

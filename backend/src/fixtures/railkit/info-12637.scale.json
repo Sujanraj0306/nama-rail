@@ -1,0 +1,283 @@
+{
+ "success": true,
+ "data": {
+  "trainInfo": {
+   "train_no": "12637",
+   "train_name": "PANDIAN SF EXP",
+   "train_name_hindi": "म्स् म्दु पन्दन् स्फ् इएक्सप्",
+   "type": "SUPERFAST",
+   "type_code": "SUF",
+   "subtype": "SUPERFAST",
+   "owning_railway": "SR",
+   "gauge": "BG",
+   "from_stn_name": "CHENNAI EGMORE",
+   "from_stn_code": "MS",
+   "to_stn_name": "MADURAI JN",
+   "to_stn_code": "MDU",
+   "from_time": "21:40",
+   "to_time": "05:25",
+   "travel_time": "07:45 hrs",
+   "running_days": "1111111",
+   "daysOfRunFromSource": "DAILY",
+   "total_distance": 496,
+   "destination_day": 2,
+   "classes": [
+    "1A",
+    "2A",
+    "3A",
+    "SL",
+    "GEN",
+    "PWD"
+   ],
+   "prs_classes": [
+    "1A",
+    "2A",
+    "3A",
+    "SL"
+   ],
+   "pantry_type": ""
+  },
+  "route": [
+   {
+    "stnCode": "MS",
+    "stnName": "CHENNAI EGMORE",
+    "stationNameHindi": "चेन्नई इग्मोर",
+    "division": "MAS",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "--",
+    "departure": "21:40",
+    "halt": "0 min",
+    "haltMinutes": 0,
+    "distance": "0",
+    "day": "1",
+    "platform": 4,
+    "coordinates": {
+     "latitude": 13.077848,
+     "longitude": 80.260363
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "TBM",
+    "stnName": "TAMBARAM",
+    "stationNameHindi": "तंबरम",
+    "division": "MAS",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "22:05",
+    "departure": "22:07",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "25",
+    "day": "1",
+    "platform": 7,
+    "coordinates": {
+     "latitude": 12.925766,
+     "longitude": 80.118055
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "CGL",
+    "stnName": "CHENGALPATTU JN",
+    "stationNameHindi": "चेंगलपट्टु जं",
+    "division": "MAS",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "22:33",
+    "departure": "22:35",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "56",
+    "day": "1",
+    "platform": 6,
+    "coordinates": {
+     "latitude": 12.692844,
+     "longitude": 79.981499
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "MLMR",
+    "stnName": "MELMARUVATHUR",
+    "stationNameHindi": "मेलमरुवत्तूर",
+    "division": "MAS",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "22:58",
+    "departure": "23:00",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "91",
+    "day": "1",
+    "platform": 3,
+    "coordinates": {
+     "latitude": 12.429494,
+     "longitude": 79.833741
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "VM",
+    "stnName": "VILLUPURAM JN",
+    "stationNameHindi": "विल्लुपुरम जं",
+    "division": "TPJ",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "00:03",
+    "departure": "00:05",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "158",
+    "day": "2",
+    "platform": 5,
+    "coordinates": {
+     "latitude": 11.942601,
+     "longitude": 79.499731
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "VRI",
+    "stnName": "VRIDDHACHALAM JN",
+    "stationNameHindi": "वृद्धाचलम जं",
+    "division": "TPJ",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "00:50",
+    "departure": "00:52",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "213",
+    "day": "2",
+    "platform": 4,
+    "coordinates": {
+     "latitude": 11.534945,
+     "longitude": 79.316053
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "TPJ",
+    "stnName": "TIRUCHCHIRAPPALLI JN",
+    "stationNameHindi": "तिरुच्चिरापल्ली जं",
+    "division": "TPJ",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "02:45",
+    "departure": "02:50",
+    "halt": "5 min",
+    "haltMinutes": 5,
+    "distance": "336",
+    "day": "2",
+    "platform": 4,
+    "coordinates": {
+     "latitude": 10.794167,
+     "longitude": 78.685455
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "MPA",
+    "stnName": "MANAPARAI",
+    "stationNameHindi": "मनापराई",
+    "division": "MDU",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "03:14",
+    "departure": "03:15",
+    "halt": "1 min",
+    "haltMinutes": 1,
+    "distance": "372",
+    "day": "2",
+    "platform": 2,
+    "coordinates": {
+     "latitude": 10.6073,
+     "longitude": 78.4178
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "DG",
+    "stnName": "DINDIGUL JN",
+    "stationNameHindi": "दिंडीगुल",
+    "division": "MDU",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "03:52",
+    "departure": "03:55",
+    "halt": "3 min",
+    "haltMinutes": 3,
+    "distance": "429",
+    "day": "2",
+    "platform": 4,
+    "coordinates": {
+     "latitude": 10.3539,
+     "longitude": 77.9855
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "ABI",
+    "stnName": "AMBATURAI",
+    "stationNameHindi": "अम्बातुरई",
+    "division": "MDU",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "04:04",
+    "departure": "04:05",
+    "halt": "1 min",
+    "haltMinutes": 1,
+    "distance": "440",
+    "day": "2",
+    "platform": 3,
+    "coordinates": {
+     "latitude": 10.2717,
+     "longitude": 77.924
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "KQN",
+    "stnName": "KODAIKANAL ROAD",
+    "stationNameHindi": "कोडाइकनाल रोड",
+    "division": "MDU",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "04:13",
+    "departure": "04:15",
+    "halt": "2 min",
+    "haltMinutes": 2,
+    "distance": "454",
+    "day": "2",
+    "platform": 1,
+    "coordinates": {
+     "latitude": 10.1798,
+     "longitude": 77.9098
+    },
+    "directionChangeCount": 0
+   },
+   {
+    "stnCode": "MDU",
+    "stnName": "MADURAI JN",
+    "stationNameHindi": "मदुरै जं",
+    "division": "MDU",
+    "zone": "SR",
+    "daysOfArrival": "DAILY",
+    "arrival": "05:25",
+    "departure": "--",
+    "halt": "0 min",
+    "haltMinutes": 0,
+    "distance": "496",
+    "day": "2",
+    "platform": 1,
+    "coordinates": {
+     "latitude": 9.920197,
+     "longitude": 78.110604
+    },
+    "directionChangeCount": 0
+   }
+  ]
+ }
+}
