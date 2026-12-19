@@ -10,7 +10,7 @@ import { planArrivals, prettyStation } from '@nama/engine';
 import { incr } from './db';
 import { maskPhone } from './privacy';
 import { station } from './rail';
-import type { TripMeta } from './trips';
+import { load, type TripMeta } from './trips';
 
 const MIN = 60_000;
 export const CALL_BEFORE_MIN = 15;
@@ -116,6 +116,12 @@ export async function sendCalls(t: TripMeta, ev: Ev, realNow = Date.now()): Prom
     if (called[key]) continue;
     called[key] = realNow; // marked before the call: never twice, no retries
     if (isNightIst(realNow) && !t.call.night) continue;
+    // the switch as stored now (the owner may have turned it off while this tick fetched live status)
+    const fresh = await load(t.token);
+    if (!fresh?.call?.on || fresh.owner !== t.owner) { t.call.on = false; break; }
+    if (fresh.call.called?.[key]) continue;
+    // durable claim before calling: the in-memory mark can be lost if the trip changes before the tick saves it
+    if ((await incr('CALLS', `S#${t.token}#${key}`, { below: 1, ttl: Math.floor(realNow / 1000) + 3 * 86400 })) === null) continue;
     if ((await placeCall(t, targets[i].name, realNow)).ok) n++;
     if (!t.call.on) break;
   }
