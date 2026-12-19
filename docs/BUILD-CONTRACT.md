@@ -191,6 +191,14 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   the trains stay one trip in the given order, with warnings, never split. A body that is not JSON, or `pnrs`/`text` of the
   wrong type → 400. `{ demo: true }`: 20 per client address an hour; a demo opens at trip minute 120 (`DEMO_START_MIN`).
   Recovery takes `?lang=en|hi` for the plan B text.
+  Part 2 (19 Dec): `GET /trips/:token/recovery` on a one-train trip (no connection) no longer answers `{ none: true }`: it
+  answers the same Recovery shape plus `single: true` (recovery.ts `buildTrainRecovery`). Before the train leaves
+  (timetable + latest delay): `at` = the boarding station, `onward` = other trains from it to the destination today and
+  tomorrow leaving after now (never the same train; fares for the top 3), `stay` near the boarding station, `refund` =
+  `{ deadline: expected departure, linkedNeeded: false, trainNo, steps }` (TDR "train late more than three hours and
+  passenger not travelled", filed before the train leaves). Once it has left: `at` = the destination, `onward: []`,
+  `noteCode: 'onBoard'`, `stay` near the destination (night = expected arrival). `back` is always `[]`; no plan B text.
+  `{ none: true }` stays only for a trip with no legs left to plan for.
   PNR fallback (pnr-fallback, 19 Dec): a failed PNR lookup never dead-ends. rail.ts `pnrLookup` tells apart `ok`,
   `not-found` (RailKit answered "Flushed Pnr Or Pnr Not Yet Generated", "PNR not found", "invalid PNR") and `unavailable`
   (no key, budget or quota pause, timeout, transient "Unable to Process the request", or an answer parsePnr cannot read:
@@ -290,6 +298,12 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   hour past are left out (the web card does the same with its own clock offline, and shows the worst item left); at most
   4 (one per train and hazard, warnings first). `at` is a whole IST hour. The demo always carries a sample
   (`sample: true`: dense fog near Kanpur), never fetched. A separate "Weather watch" card; `level` and `connections` unchanged.
+  Part 2 (19 Dec), web only: the card shows on every real trip. A hazard as before; `weather` with `checkedAt` and no item
+  left: "No weather risk on your route · checked HH:MM" (Open-Meteo credited); no `weather` yet (more than 24 h before the
+  first train): "Your route is checked for weather from 24 h before the train", until the last train is due. The demo shows
+  only its sample. Trip screen: the Plan B button ("Plan B: next trains, stay, refund"; "Trip options" on one train) is
+  always shown (not in the family view); at At risk / Missed it moves under the status card, filled in the level's colour,
+  with "Your plan B is ready".
   Group 5b: `kind` may also be `'landslide'|'flood'` (48 h rain); `weather.official?: [{ event, text (verbatim), lang,
   source (e.g. 'Uttarakhand SDMA'), sourceUrl, place, until, severity? }]` (NDMA SACHET; never part of `level`; the view may
   carry only `official` with `level: 'none'`, also before the first good Open-Meteo check, `checkedAt` then being when the
@@ -510,4 +524,4 @@ Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports
 
 ## Ports for local server + e2e per unit
 realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121,
-g4-transfer 3134, g5-weather 3135, g5b-hazards 3151, g3-trip 3161.
+g4-transfer 3134, g5-weather 3135, g5b-hazards 3151, g3-trip 3161, part2-planb 3192.
