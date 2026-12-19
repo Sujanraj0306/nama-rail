@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import type { WeatherView } from './api';
+import { dict } from './i18n';
+import { weatherShown, wxIcon, wxText } from './weather';
+
+const item = (p: Partial<WeatherView['items'][number]> = {}): WeatherView['items'][number] => ({ legId: 'L1', kind: 'fog', level: 'warning', place: 'Kanpur Central', at: 1, text: 'Dense fog forecast near Kanpur Central around 4 AM.', textHi: 'Kanpur Central के पास सुबह 4 बजे के आसपास घने कोहरे का अनुमान।', ...p });
+const view = (p: Partial<WeatherView> = {}): WeatherView => ({ level: 'warning', items: [item()], checkedAt: 1, credit: 'Weather data by Open-Meteo.com', ...p });
+
+describe('weather watch card', () => {
+  it('shows only a watch or a warning with at least one line', () => {
+    expect(weatherShown(undefined)).toBeNull();
+    expect(weatherShown(view({ level: 'none', items: [] }))).toBeNull();
+    expect(weatherShown(view({ items: [] }))).toBeNull();
+    expect(weatherShown(view({ items: [item({ text: '' })] }))).toBeNull();
+    expect(weatherShown({ level: 'odd' } as any)).toBeNull(); // an unknown shape from another server
+    expect(weatherShown(view())?.items).toHaveLength(1);
+    expect(weatherShown(view({ level: 'watch', sample: true }))?.sample).toBe(true);
+  });
+  it('the line in the chosen language, the icon of the worst hazard', () => {
+    expect(wxText(item(), 'hi')).toContain('घने कोहरे');
+    expect(wxText(item({ textHi: '' }), 'hi')).toBe('Dense fog forecast near Kanpur Central around 4 AM.');
+    expect(wxText(item(), 'en')).toBe('Dense fog forecast near Kanpur Central around 4 AM.');
+    expect(wxIcon(view({ items: [item({ kind: 'storm' }), item()] }))).toBe('storm');
+  });
+  it('every string in English and Hindi, worded as a risk', () => {
+    for (const l of ['en', 'hi'] as const) {
+      const t = dict(l);
+      expect(t.wxTitle && t.wxRisk && t.wxCredit && t.wxSample && t.wxCreditSample && t.wxLevel.watch && t.wxLevel.warning).toBeTruthy();
+      expect(t.wxChecked('4:10 am')).toContain('4:10 am');
+    }
+    expect(dict('en').wxRisk).toMatch(/^A risk, not a certain delay\./);
+    expect(dict('en').wxCredit).toBe('Weather data by Open-Meteo.com');
+  });
+});

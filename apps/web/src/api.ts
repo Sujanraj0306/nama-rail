@@ -16,7 +16,16 @@ export interface TripView { token: string; code: string; /** read-only token for
   /** live checks start at `from` (2 h before the first train unless the user starts them) */
   tracking?: { from: number; started: boolean };
   /** honest note when live data failed or the 2016 timetable was used; dataNotes: the same as codes (for Hindi) */
-  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016')[] }
+  dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016')[];
+  /** weather watch along the route (Open-Meteo; the demo: a sample). Never part of `level`. */
+  weather?: WeatherView }
+/** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md) */
+export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow';
+export interface WeatherView {
+  level: 'none' | 'watch' | 'warning';
+  items: { legId: string; kind: WxKind; level: 'watch' | 'warning'; place: string; at: number; text: string; textHi: string }[];
+  checkedAt: number; credit: string; sample?: true;
+}
 
 /** GET /search (contract shapes) */
 export interface Option {
