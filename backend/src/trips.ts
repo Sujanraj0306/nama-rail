@@ -9,6 +9,7 @@ import { queueHotels } from './recovery';
 import { addDays, istDate, validYmd } from './search';
 import { oldSchedule, oldTrainName } from './timetable';
 import { demoWeather, WeatherState, weatherView } from './weather';
+import { factView } from './facts';
 
 export { UserError };
 /** A leg as stored on a trip (rail.ts): ticket class, run date, where its stop times came from, and when. */
@@ -89,7 +90,7 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   const fresh = await load(t.token);
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
   Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, weather: t.weather });
-  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt }); });
+  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, fact: o.fact, factSent: o.factSent }); });
   return writeTrip(fresh);
 }
 
@@ -534,6 +535,8 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
   await Promise.all(t.legs.map(async (l) => {
     if (l.arrivedAt || now < l.schedDep - 3 * H || now > l.schedArr + 6 * H) return;
     const r = await liveFeed(l.trainNo, l.runDate ?? istYmd(l.schedDep), { from: l.from, to: l.to }, now);
+    // the train itself cancelled / diverted / rescheduled: kept (a later normal reading does not undo it); a new kind replaces it
+    if (r.fact && r.fact.kind !== l.fact?.kind) l.fact = r.fact;
     if (r.obs) {
       worked = true;
       l.checkedAt = r.obs.at;
@@ -653,7 +656,9 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
       history: t.demo ? undefined : l.history,
       // last halt reached and platforms: only what the live feed or the timetable says, never a guess
       lastStn: o?.lastStn ? { code: o.lastStn, name: station(o.lastStn)?.name ?? l.stops?.find((s) => s.code === o.lastStn)?.name ?? o.lastStn, at: o.at } : undefined,
-      platformFrom: platformAt(o, l, l.from), platformTo: platformAt(o, l, l.to) }; }),
+      platformFrom: platformAt(o, l, l.from), platformTo: platformAt(o, l, l.to),
+      // the train itself cancelled / diverted / rescheduled, from the live status (facts.ts): shown before the weather
+      trainFact: t.demo ? undefined : factView(l) }; }),
     connections: ev.result.connections,
     alerts: t.alerts.slice(-10),
     /** stations still ahead where the passenger gets down (none after a missed change) */
