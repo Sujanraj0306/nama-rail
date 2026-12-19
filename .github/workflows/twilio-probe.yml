@@ -1,0 +1,15 @@
+name: Twilio probe
+on: { workflow_dispatch: {}, push: { paths: [scripts/twilio-probe.mjs, .github/workflows/twilio-probe.yml] } }
+jobs:
+  call:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/twilio-probe.mjs
+        env:
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
+          TEST_CALL_TO: ${{ secrets.TEST_CALL_TO }}
