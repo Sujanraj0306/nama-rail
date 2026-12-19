@@ -30,6 +30,13 @@ const en = {
   transferHere: (a: string, b: string) => `${a} to ${b} by road`,
   noShare: 'The family link is not ready yet',
   trackingTitle: 'Tracking settings',
+  tabOptions: 'Travel options', tabTicketsMore: 'Tickets & more', journeyTools: 'Journey tools',
+  offlineLine: 'You are offline. Tracking is approximate now; you will get exact results when you are back online.',
+  alertsCard: (n: number) => `Alerts (${n})`, alertsNone: 'No alerts for this trip yet.', latest: 'Latest', seeAlerts: 'See alerts',
+  wxRoute: 'Weather along your route', wxSampleTag: 'Sample data',
+  sky: { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', fog: 'Fog', storm: 'Storm', heat: 'Very hot', snow: 'Snow' } as Record<string, string>,
+  noMoreOn: 'No more trains today to continue.', noMoreBack: 'No more trains today to go back. You can book a stay.',
+  tomorrowTrains: 'Trains tomorrow', bookStay: 'Book a stay', fromNow: 'Trains leaving 30 min from now or later.',
 };
 export type TripScreenDict = typeof en;
 const hi: TripScreenDict = {
@@ -61,5 +68,12 @@ const hi: TripScreenDict = {
   transferHere: (a, b) => `${a} से ${b} सड़क से`,
   noShare: 'परिवार का लिंक अभी तैयार नहीं है',
   trackingTitle: 'ट्रैकिंग सेटिंग',
+  tabOptions: 'यात्रा विकल्प', tabTicketsMore: 'टिकट और अन्य', journeyTools: 'यात्रा टूल',
+  offlineLine: 'आप ऑफ़लाइन हैं। अभी ट्रैकिंग अनुमानित है; ऑनलाइन लौटते ही आपको सटीक जानकारी मिलेगी।',
+  alertsCard: (n) => `अलर्ट (${n})`, alertsNone: 'इस यात्रा के लिए अभी कोई अलर्ट नहीं।', latest: 'नया', seeAlerts: 'अलर्ट देखें',
+  wxRoute: 'आपके रास्ते का मौसम', wxSampleTag: 'नमूना डेटा',
+  sky: { clear: 'साफ़', cloudy: 'बादल', rain: 'बारिश', fog: 'कोहरा', storm: 'तूफ़ान', heat: 'बहुत गर्म', snow: 'बर्फ़' },
+  noMoreOn: 'आज आगे जाने के लिए और कोई ट्रेन नहीं है।', noMoreBack: 'आज वापस जाने के लिए और कोई ट्रेन नहीं है। आप रुकने की जगह बुक कर सकते हैं।',
+  tomorrowTrains: 'कल की ट्रेनें', bookStay: 'रुकने की जगह बुक करें', fromNow: 'अभी से 30 मिनट या बाद में जाने वाली ट्रेनें।',
 };
 export const tripScreenText = (lang: Lang): TripScreenDict => (lang === 'hi' ? hi : en);

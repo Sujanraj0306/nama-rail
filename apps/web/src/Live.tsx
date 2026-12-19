@@ -32,10 +32,12 @@ import { ArriveCard, ArrivedCard, downloadIcs, HeadDelay, lv, PushButton, Review
 import { StationTimeline } from './TripMap';
 import { AddMore, TripTickets } from './TripTickets';
 import { TripMore } from './TripMore';
+import { RecoveryContent } from './Recovery';
 import './screens-trip.css';
 
 const M = 60_000;
-type TripTab = 'overview' | 'map' | 'tickets' | 'more';
+/** Overview, Map, Travel options (continue, go back, stay, refund), Tickets & more (tickets, then the journey tools) */
+type TripTab = 'overview' | 'map' | 'options' | 'tickets';
 
 /** Live status of one trip (also the family's read-only view). */
 export function Live({ token, t, lang, family }: { token: string; t: Dict; lang: Lang; family?: boolean }) {
@@ -49,10 +51,14 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const [toast, setToast] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [tab, setTabState] = useState<TripTab>(() => {
-    // `?tab=tickets` (Home's Edit / View ticket) opens that tab; the family view has only Overview and Map
+    // `?tab=tickets` (Home's Edit / View ticket) opens that tab (`more`: the same, merged); `?tab=options` the travel
+    // options; the family view has only Overview and Map
     const q = new URLSearchParams(location.search).get('tab');
-    return q === 'map' || (!family && (q === 'tickets' || q === 'more')) ? q : 'overview';
+    return q === 'map' ? 'map' : family ? 'overview' : q === 'tickets' || q === 'more' ? 'tickets' : q === 'options' ? 'options' : 'overview';
   });
+  // the travel options are asked for (live train lists) only once that tab has been opened
+  const [optsSeen, setOptsSeen] = useState(tab === 'options');
+  const [optsIndex, setOptsIndex] = useState<number | undefined>(undefined);
   const timelineRef = useRef<HTMLDivElement>(null);
   const device = deviceId(); // the phone's random id (device.ts); crowd positions keep only its first 12 characters
 
@@ -92,9 +98,9 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
     api.position(token, { legId: running.id, lat: fix.lat, lon: fix.lon, device }).catch(() => {});
   }, [fix, share, view, offline]);
 
-  // header: "Journey tools" on the More tab, "Fog Mode · Demo" on the demo trip, else the trip's own title (App)
+  // header: "Fog Mode · Demo" on the demo trip, else the trip's own title (App)
   const demoTitle = view?.demo ? tripScreenText(lang).demoTitle : null;
-  useEffect(() => { setHeaderTitle(tab === 'more' && !family ? shellText(lang).journeyTools : demoTitle); }, [tab, demoTitle, lang]);
+  useEffect(() => { setHeaderTitle(demoTitle); }, [tab, demoTitle, lang]);
   useEffect(() => () => setHeaderTitle(null), []);
 
   if (err && !view) return (
@@ -130,7 +136,8 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const hotLevel: Level | undefined = conns.length ? worst?.level : view.level;
   const hot = !family && (hotLevel === 'orange' || hotLevel === 'red');
   const planBLabel = view.legs.length === 1 ? t.tripOptions : t.planBBtn;
-  const toPlanB = () => navigate(`/t/${token}/recovery${hot && worst ? `?i=${conns.indexOf(worst)}` : ''}`);
+  // Plan B opens the Travel options tab (the change at risk when there is one); /t/<token>/recovery still works on its own
+  const toPlanB = () => { setOptsIndex(hot && worst ? conns.indexOf(worst) : undefined); setOptsSeen(true); setTab('options'); };
   const bannerShown = !family && !!dueStation(arrivals); // within 20 min the banner says it; the card covers 20 to 90 min
   // the train on its track (the line through every station it passes, else straight between stops), pointing the way it goes
   const onTrack = trainOnTrack(view.legs, tr.marker, family ? null : fix);
@@ -144,13 +151,29 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const s = shellText(lang), x = tripScreenText(lang);
   const setTab = (k: TripTab, focusId?: string) => {
     setTabState(k);
+    if (k === 'options') setOptsSeen(true);
     requestAnimationFrame(() => {
       const el = focusId ? document.getElementById(focusId) : null;
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); else window.scrollTo({ top: 0 });
     });
   };
   const tabs: { id: TripTab; label: string }[] = family ? [{ id: 'overview', label: s.overview }, { id: 'map', label: s.map }]
-    : [{ id: 'overview', label: s.overview }, { id: 'map', label: s.map }, { id: 'tickets', label: s.tickets }, { id: 'more', label: s.more }];
+    : [{ id: 'overview', label: s.overview }, { id: 'map', label: s.map }, { id: 'options', label: x.tabOptions }, { id: 'tickets', label: x.tabTicketsMore }];
+  const alertCount = view.alerts.length + tr.localAlerts.length;
+  const latestAlert = tr.localAlerts.length ? tr.localAlerts[tr.localAlerts.length - 1] : view.alerts[view.alerts.length - 1];
+  // every alert of this trip (the phone's own offline ones first, labelled): the family's list, and kept (hidden) under
+  // the owner's "See alerts" card so an offline alert and the server's later one are never both counted
+  const alertList = (
+    <>
+      {tr.localAlerts.slice().reverse().map((a) => (
+        <p key={'l' + a.sig} className="alert local" data-sig={a.sig}>{a.kind === 'arrival' ? <Icon name="pin" size={14} /> : <span className="dot" style={{ background: LEVEL_UI[a.to ?? 'green'].color }} />}
+          <span>{dayTime(a.time, lang)} · {a.arrival ? arrivalText(a.arrival, lang) : <><b>{LEVEL_UI[a.to ?? 'green'][lang]}</b> · {a.reason}</>} <span className="src-tag">{a.src === 'gps' ? t.posGps : t.posEstimate}</span></span></p>
+      ))}
+      {view.alerts.slice().reverse().map((a, i) => a.kind === 'arrival'
+        ? <p key={i} className="alert" data-sig={serverSig(a)}><Icon name="pin" size={14} /><span>{dayTime(a.time, lang)} · {a.reason}</span></p>
+        : <p key={i} className="alert" data-sig={serverSig(a)}><span className="dot" style={{ background: LEVEL_UI[a.to].color }} /><span>{dayTime(a.time, lang)} · <b>{LEVEL_UI[a.to][lang]}</b> · {a.reason}</span></p>)}
+    </>
+  );
   // the delay for the last train's arrival (offline: the phone's estimate when it is on that train)
   const lastDelay = offline && tr.summary?.legId === last?.id ? tr.summary?.delayMin ?? last?.delayMin : last?.delayMin;
   // Arrived: the last train is in (timetable + the last delay seen) and no change was missed on the way
@@ -159,6 +182,14 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   // "Travel options from <station>": the change that needs it, else where the trip ends
   const optAt = worst && conns.length ? pretty(view.legs[worst.index]?.toName, worst.at) : pretty(last?.toName, last?.to);
   const delayFor = (l: typeof last) => (offline && tr.summary?.legId === l?.id ? tr.summary?.delayMin ?? l?.delayMin : l?.delayMin);
+  const weatherCard = <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} demo={view.demo} firstDep={view.legs[0]?.schedDep} lastArr={last ? last.schedArr + (last.delayMin ?? 0) * M : undefined} />;
+  const travelCard = (
+    <section className="card travel-opts">
+      <h3>{x.travelFrom(optAt)}</h3>
+      <p className="small muted">{x.travelSub}</p>
+      <button className="secondary wide planb-btn" onClick={toPlanB}><Icon name="swap" size={17} />{planBLabel}<Icon name="arrow" size={17} /></button>
+    </section>
+  );
 
   return (
     <main className="live trip-screen">
@@ -172,9 +203,10 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
 
       <Tabs items={tabs} value={tab} onChange={(k) => setTab(k)} label={s.tripTabs} idBase="trip" />
 
-      {/* Overview, top: cancelled/diverted first, countdown, the status and arrival card, Plan B when the trip is at risk */}
+      {/* Overview, in order: (1) the status card, (2) the train cards, (3) the map (below), (4) the weather, then the rest */}
       <div className="ov-top" hidden={tab !== 'overview'}>
         <TrainFacts legs={view.legs} t={t} lang={lang} />{/* cancelled / diverted / rescheduled from the live status: first */}
+        {offline && <p className="card slim off-line" role="status"><Icon name="wifiOff" size={16} /><span>{x.offlineLine}</span></p>}
         <TripStatus view={view} now={now} t={t} lang={lang} family={family} onTrack={async () => { try { await api.track(token); await load(); } catch (e: any) { setToast(e.message); } }} />
         {view.dataNote && <div className="banner note"><Icon name="info" size={18} /><span>{lang === 'hi' && view.dataNotes?.length ? view.dataNotes.map((c) => noteText(c === 'timetable2016' ? 'tripTimetable2016' : c, '', lang)).join('। ') : view.dataNote}</span></div>}
         {arrived ? <ArrivedCard last={last!} delayMin={lastDelay} lang={lang} />
@@ -185,31 +217,23 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
         {arrived && !family && <Review view={view} t={t} />}
         {next && next.minutesAway <= 90 && !bannerShown && <ArriveCard next={next} t={t} lang={lang} />}
         {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
+        <TrainCards legs={view.legs} conns={conns} token={token} t={t} lang={lang} family={family} est={offline ? tr.summary : null} />
+        {onTrack && onLeg && <NextStation leg={onLeg} on={onTrack} delayMin={offline ? tr.summary?.delayMin ?? onLeg.delayMin : onLeg.delayMin} live={nextLive} eta={offEta} lang={lang} />}
+        {offline && tr.summary && <OfflinePanel s={tr.summary} t={t} lang={lang} gpsError={gps.error} simulated={gps.simulated} />}
       </div>
 
       {/* one map for Overview (preview, "Open map") and the Map tab (large, with its buttons): it keeps the train's place */}
       <div className={`trip-map ${tab === 'map' ? 'full' : 'preview'}`} hidden={!showMap}>
         <RouteMap legs={view.legs} now={now} runningLegId={runningLegId} points={points} train={trainAt} follow lang={lang}
           height={tab === 'map' ? 340 : 196} mode={tab === 'map' ? 'full' : 'preview'} onOpenMap={() => setTab('map')}
-          onOfflineTimes={() => timelineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
           labels={{ openMap: x.openMap, recentre: x.recentre, allStops: x.allStops, offlineTimes: x.offlineTimes }} />
       </div>
 
       <TabPanel idBase="trip" id="overview" active={tab === 'overview'}>
         <div className="ov-body">
-          <TrainCards legs={view.legs} conns={conns} token={token} t={t} lang={lang} family={family} est={offline ? tr.summary : null} />
-          {onTrack && onLeg && <NextStation leg={onLeg} on={onTrack} delayMin={offline ? tr.summary?.delayMin ?? onLeg.delayMin : onLeg.delayMin} live={nextLive} eta={offEta} lang={lang} />}
-          {offline && tr.summary && <OfflinePanel s={tr.summary} t={t} lang={lang} gpsError={gps.error} simulated={gps.simulated} />}
+          {weatherCard}{/* the weather along the route: its own card, never part of the level */}
           {!family && (
             <div className="actions">
-              {!hot && (
-                <section className="card travel-opts">
-                  <h3>{x.travelFrom(optAt)}</h3>
-                  <p className="small muted">{x.travelSub}</p>
-                  <button className="secondary wide planb-btn" onClick={toPlanB}><Icon name="swap" size={17} />{planBLabel}<Icon name="arrow" size={17} /></button>
-                </section>
-              )}
-              <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} demo={view.demo} firstDep={view.legs[0]?.schedDep} lastArr={last ? last.schedArr + (last.delayMin ?? 0) * M : undefined} />{/* weather watch: its own line, never part of the level */}
               <PushButton token={token} t={t} lang={lang} />
               {/* a call ~15 min before each get-down station, this trip only, off by default */}
               <div id="trip-call"><CallReminderCard token={token} value={view.callReminder} lang={lang} /></div>
@@ -219,10 +243,18 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
                 <button className="tile" onClick={() => downloadIcs(view)}><span className="ib"><Icon name="calendar" /></span>{t.calendar}</button>
                 <WhatsAppButton code={view.code} t={t} />
               </div>
+              {/* a copy of the Travel options tab's way in: next trains, a stay (retiring room first), the refund */}
+              {travelCard}
               {/* WhatsApp updates for this trip (Twilio, limited testing), off by default */}
               <WhatsAppUpdates token={token} lang={lang} />
               <label className="toggle card slim"><span><b>{t.help}</b><br /><small className="muted">{t.helpSub}</small></span>
                 <input type="checkbox" role="switch" checked={share} onChange={(e) => { setShare(e.target.checked); localStorage.setItem('nama:share', e.target.checked ? '1' : '0'); }} /></label>
+              {/* the alerts history lives on the Alerts page now: a count, the latest one, and the way there */}
+              <section className="card slim alerts-card" id="trip-alert-list">
+                <div className="row"><b>{x.alertsCard(alertCount)}</b><button className="secondary btn-sm" onClick={() => navigate('/alerts')}><Icon name="bell" size={15} />{x.seeAlerts}</button></div>
+                <p className="small muted latest">{latestAlert ? <>{x.latest}: {dayTime(latestAlert.time, lang)} · {'sig' in latestAlert && latestAlert.arrival ? arrivalText(latestAlert.arrival, lang) : latestAlert.reason}</> : x.alertsNone}</p>
+                <div className="alerts" hidden>{alertList}</div>
+              </section>
               {!arrived && <Review view={view} t={t} />}
               {/* this account or phone made the trip: delete it for good (My trips forgets it too) */}
               {view.canDelete && !offline && <DeleteTrip t={t} busy={deleting} onDelete={async () => {
@@ -231,36 +263,31 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
               }} />}
             </div>
           )}
-          {family && <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} demo={view.demo} firstDep={view.legs[0]?.schedDep} lastArr={last ? last.schedArr + (last.delayMin ?? 0) * M : undefined} />}
-          {view.alerts.length + tr.localAlerts.length > 0 && (
-            <details className="card slim alerts"><summary>{lang === 'hi' ? 'अलर्ट' : 'Alerts'} ({view.alerts.length + tr.localAlerts.length})</summary>
-              {/* offline: the phone's own alerts first, labelled as estimates (gone once the server's view is back) */}
-              {tr.localAlerts.slice().reverse().map((a) => (
-                <p key={'l' + a.sig} className="alert local" data-sig={a.sig}>{a.kind === 'arrival' ? <Icon name="pin" size={14} /> : <span className="dot" style={{ background: LEVEL_UI[a.to ?? 'green'].color }} />}
-                  <span>{dayTime(a.time, lang)} · {a.arrival ? arrivalText(a.arrival, lang) : <><b>{LEVEL_UI[a.to ?? 'green'][lang]}</b> · {a.reason}</>} <span className="src-tag">{a.src === 'gps' ? t.posGps : t.posEstimate}</span></span></p>
-              ))}
-              {view.alerts.slice().reverse().map((a, i) => a.kind === 'arrival'
-                ? <p key={i} className="alert" data-sig={serverSig(a)}><Icon name="pin" size={14} /><span>{dayTime(a.time, lang)} · {a.reason}</span></p>
-                : <p key={i} className="alert" data-sig={serverSig(a)}><span className="dot" style={{ background: LEVEL_UI[a.to].color }} /><span>{dayTime(a.time, lang)} · <b>{LEVEL_UI[a.to][lang]}</b> · {a.reason}</span></p>)}
-            </details>
+          {family && alertCount > 0 && (
+            <details className="card slim alerts"><summary>{lang === 'hi' ? 'अलर्ट' : 'Alerts'} ({alertCount})</summary>{alertList}</details>
           )}
         </div>
       </TabPanel>
 
       <TabPanel idBase="trip" id="map" active={tab === 'map'}>
         <div ref={timelineRef} className="tl-wrap">
-          <StationTimeline legs={view.legs} now={now} delayFor={delayFor} lang={lang} />
+          <StationTimeline legs={view.legs} now={now} delayFor={delayFor} lang={lang} on={onTrack} />
           <p className="small muted tl-note"><Icon name="check" size={14} />{x.timesNote}</p>
         </div>
       </TabPanel>
 
-      {!family && <TabPanel idBase="trip" id="tickets" active={tab === 'tickets'}>
-        <TripTickets view={view} t={t} lang={lang} onAdded={(m) => { if (m) setWarn([m]); load(); setTab('overview'); }} />
+      {!family && <TabPanel idBase="trip" id="options" active={tab === 'options'}>
+        {optsSeen && <RecoveryContent key={optsIndex ?? 'first'} token={token} t={t} lang={lang} index={optsIndex} embedded />}
       </TabPanel>}
 
-      {!family && <TabPanel idBase="trip" id="more" active={tab === 'more'}>
-        <TripMore view={view} conns={conns} token={token} t={t} lang={lang} tracking={trackingNow}
-          onAlerts={() => setTab('overview', 'trip-alerts')} onTransfer={toPlanB} onCalendar={() => downloadIcs(view)} onOptions={toPlanB} />
+      {/* Tickets & more: the tickets first, then the journey tools */}
+      {!family && <TabPanel idBase="trip" id="tickets" active={tab === 'tickets'}>
+        <TripTickets view={view} t={t} lang={lang} onAdded={(m) => { if (m) setWarn([m]); load(); setTab('overview'); }} />
+        <div className="tm-tools">
+          <h3>{x.journeyTools}</h3>
+          <TripMore view={view} conns={conns} token={token} t={t} lang={lang} tracking={trackingNow}
+            onAlerts={() => setTab('overview', 'trip-alerts')} onTransfer={toPlanB} onCalendar={() => downloadIcs(view)} />
+        </div>
       </TabPanel>}
       {toast && <div className="toast" onAnimationEnd={() => setToast('')}>{toast}</div>}
     </main>

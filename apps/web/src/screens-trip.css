@@ -49,6 +49,13 @@
 .tl-sub{font-size:var(--fs-sm);color:var(--c-mute)}
 .tl-row.last .tl-sub{color:var(--c-accent);font-weight:var(--fw-semibold)}
 .tl-row.passed:not(.last) .tl-txt b{color:var(--c-ink2)}
+/* passed stops fade to grey (the line behind the train too); the last one stays highlighted; the ones ahead are normal */
+.tl-row.passed:not(.last){opacity:.5}
+.tl-row.passed:not(.last) .tl-dot{background:var(--c-mute);border-color:var(--c-mute)}
+.tl-row.passed::before{background:var(--c-mute)}
+.tl-row.passed:not(.last) .tl-time{color:var(--c-mute);font-weight:var(--fw-semibold)}
+.tl-row.last{opacity:1}
+.tl-row.last .tl-txt b{color:var(--c-accent)}
 .tl-time{grid-column:3;font-size:var(--fs-md);font-weight:var(--fw-bold);color:var(--c-ink);padding-top:4px;white-space:nowrap}
 .tl-note{display:flex;align-items:center;gap:6px;padding:0 var(--sp-1)}
 
@@ -93,3 +100,26 @@
 /* More tab */
 .trip-more .tool-row .secondary{min-width:96px;justify-content:center}
 .trip-more .tool-row .secondary:disabled{opacity:.5}
+
+/* r2: weather along the route (Overview, below the map) */
+.route-wx .wx-temp{margin-left:auto;font-weight:var(--fw-bold);color:var(--c-ink)}
+.route-wx .wx-line{margin:var(--sp-2) 0;font-weight:var(--fw-semibold);color:var(--c-ink)}
+.route-wx .wx-line.affects{color:var(--c-ink)}
+.route-wx.affects{border-left:4px solid #C77700}
+.wx-places{list-style:none;margin:0 0 var(--sp-2);padding:0;display:grid;grid-template-columns:1fr;gap:6px}
+.wx-place{display:flex;align-items:center;gap:6px;min-width:0;padding:6px 8px;border-radius:10px;background:var(--c-page);font-size:var(--fs-sm)}
+.wx-place .wx-pn{font-weight:var(--fw-semibold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.wx-place .wx-pk{color:var(--c-mute);white-space:nowrap}
+.wx-place.fog,.wx-place.rain,.wx-place.storm,.wx-place.snow{background:#FFF4E0}
+/* r2: one line when offline, the alerts card, the travel options tab */
+.off-line{display:flex;gap:8px;align-items:flex-start}
+.alerts-card .row{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2)}
+.alerts-card .latest{margin:6px 0 0}
+.recovery.embedded{padding:0}
+.recovery .rec-day{margin:var(--sp-3) 0 var(--sp-1);font-size:var(--fs-md)}
+.recovery .rec-none{display:flex;gap:6px;align-items:flex-start}
+.tm-tools{margin-top:var(--sp-4)}
+.tm-tools h3{margin:0 0 var(--sp-2)}
+/* r2: four trip tabs fit a 360 px phone (two-word labels wrap rather than overflow) */
+.trip-screen .seg-tabs{gap:4px}
+.trip-screen .seg-tab{padding-left:4px;padding-right:4px;font-size:var(--fs-sm);white-space:normal;line-height:1.15;min-width:0;overflow-wrap:anywhere}

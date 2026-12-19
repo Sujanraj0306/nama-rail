@@ -333,6 +333,14 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   only its sample. Trip screen: the Plan B button ("Plan B: next trains, stay, refund"; "Trip options" on one train) is
   always shown (not in the family view); at At risk / Missed it moves under the status card, filled in the level's colour,
   with "Your plan B is ready".
+  Redesign r2 (19 Dec): `weather.summary?: { line, lineHi, kind: 'clear'|'cloudy'|'rain'|'fog'|'storm'|'heat'|'snow', tempC?,
+  affects: boolean, places: [{ name, kind, tempC? }], sample? }`: the sky along the route at the last good check, built in
+  the tick from the same Open-Meteo answer (weather_code, temperature_2m, visibility, precipitation at the hour the train
+  is due at each sampled place; no extra calls), one line worded as a risk ("Clear along your route, 24–29°C. Weather is
+  unlikely to affect your timing." / "Rain near Tiruppur around 5 PM. It could slow the train a little."). Never part of
+  the level. The demo has a labelled sample summary (`sample: true`). Trip cards read `summary?.line`.
+  Travel options (`GET /trips/:token/recovery`): onward / back trains leave at least 30 min after now (LEAD_MIN) and after
+  the arrival plus the change allowance; one-train trips the same.
   Group 5b: `kind` may also be `'landslide'|'flood'` (48 h rain); `weather.official?: [{ event, text (verbatim), lang,
   source (e.g. 'Uttarakhand SDMA'), sourceUrl, place, until, severity? }]` (NDMA SACHET; never part of `level`; the view may
   carry only `official` with `level: 'none'`, also before the first good Open-Meteo check, `checkedAt` then being when the
