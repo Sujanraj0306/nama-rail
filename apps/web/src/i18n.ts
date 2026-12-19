@@ -77,6 +77,11 @@ const D = {
     noClass: (c: string) => `No ${c} on this train`,
     notPossible: 'Not possible', diffCities: 'Not possible: different cities',
     diffCitiesWhy: (a: string, b: string) => `${a} and ${b} are in different cities, so this change cannot be made. Check the tickets.`,
+    // weather watch along the route (WeatherWatch.tsx)
+    wxTitle: 'Weather watch', wxLevel: { watch: 'Watch', warning: 'Warning' } as Record<string, string>,
+    wxRisk: 'A risk, not a certain delay. Your connection status above comes from train times only.',
+    wxChecked: (at: string) => `Forecast checked at ${at}`, wxCredit: 'Weather data by Open-Meteo.com',
+    wxSample: 'Sample data', wxCreditSample: 'Sample weather for the demo. Real trips use Open-Meteo.com',
   },
   hi: {
     tagline: 'आपकी पूरी रेल यात्रा, हमारी नज़र में।',
@@ -153,6 +158,10 @@ const D = {
     noClass: (c: string) => `इस ट्रेन में ${c} नहीं`,
     notPossible: 'संभव नहीं', diffCities: 'संभव नहीं: अलग शहर',
     diffCitiesWhy: (a: string, b: string) => `${a} और ${b} अलग शहरों में हैं, यह बदलाव नहीं हो सकता। टिकट जाँच लें।`,
+    wxTitle: 'मौसम पर नज़र', wxLevel: { watch: 'सावधान', warning: 'चेतावनी' } as Record<string, string>,
+    wxRisk: 'यह एक जोखिम है, पक्की देरी नहीं। ऊपर का कनेक्शन स्टेटस सिर्फ़ ट्रेन के समय से है।',
+    wxChecked: (at: string) => `पूर्वानुमान ${at} पर जाँचा गया`, wxCredit: 'मौसम डेटा Open-Meteo.com से',
+    wxSample: 'नमूना डेटा', wxCreditSample: 'डेमो के लिए नमूना मौसम। असली यात्राओं में Open-Meteo.com',
   },
 };
 export type Dict = typeof D.en;

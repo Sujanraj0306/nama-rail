@@ -97,6 +97,15 @@ const sameAlert = (prev: { id?: string; etaAt?: number } | undefined, id: string
  * kept (WASENT#<token>), and an identical one is not sent again.
  */
 async function whatsappAlert(token: string, alert: Alert, text: string, title: string, body: string, link: string): Promise<string[]> {
+  const id = `${alert.kind}|${alert.from}>${alert.to}`;
+  return whatsappSend(token, { sk: alert.key, id, etaAt: alert.arrival?.etaAt, same: (prev) => sameAlert(prev, id, alert) }, text, title, body, link);
+}
+
+/**
+ * One message to every number that follows the trip (see whatsappAlert): free text inside the 24 h window, else the
+ * template. The last message sent per number and `sk` is kept (WASENT#<token>); `same` says when it is a repeat.
+ */
+async function whatsappSend(token: string, m: { sk: string; id: string; etaAt?: number; same: (prev: { id?: string; etaAt?: number } | undefined) => boolean }, text: string, title: string, body: string, link: string): Promise<string[]> {
   const trip = await get<{ owner?: string; demo?: unknown }>(`TRIP#${token}`, 'META');
   const rows = await query<{ phone: string }>(`TRIP#${token}`, 'WA#');
   const nums = new Set(rows.map((r) => String(r.phone).replace(/\D/g, '')).filter(Boolean));
@@ -105,14 +114,14 @@ async function whatsappAlert(token: string, alert: Alert, text: string, title: s
   const { sendTemplate, sendText } = await import('./whatsapp');
   const tpl = process.env.WA_TEMPLATE;
   const demo = trip?.demo ? 'Demo trip (sample data)\n' : '';
-  const id = `${alert.kind}|${alert.from}>${alert.to}`;
+  const { id } = m;
   const out: string[] = [];
   for (const d of nums) {
     const user = await getUser('+' + d);
     const phoneLink = await get<{ waLastInbound?: number; optOut?: boolean }>(`PHONE#${d}`, 'META');
     if (user ? !user.waOptIn : phoneLink?.optOut) continue;
-    const key = { pk: `WASENT#${token}`, sk: `${hash(d)}#${alert.key}` };
-    if (sameAlert(await get(key.pk, key.sk), id, alert)) continue;
+    const key = { pk: `WASENT#${token}`, sk: `${hash(d)}#${m.sk}` };
+    if (m.same(await get(key.pk, key.sk))) continue;
     const last = Math.max(user?.waLastInbound ?? 0, phoneLink?.waLastInbound ?? 0);
     let ok = false;
     if (Date.now() - last < WA_WINDOW_MS) ok = await sendText(d, scrub(demo + text));
@@ -120,8 +129,41 @@ async function whatsappAlert(token: string, alert: Alert, text: string, title: s
     if (!ok && tpl) ok = await sendTemplate(d, tpl, [scrub(demo ? `${title} (demo)` : title), scrub(body), link]);
     else if (!ok && Date.now() - last >= WA_WINDOW_MS) console.log('wa alert skipped', maskPhone(d), 'outside the 24 h window and no WA_TEMPLATE');
     if (!ok) continue;
-    await put({ ...key, id, etaAt: alert.arrival?.etaAt, at: Date.now(), ttl: Math.floor(Date.now() / 1000) + 3 * 86400 });
+    await put({ ...key, id, etaAt: m.etaAt, at: Date.now(), ttl: Math.floor(Date.now() / 1000) + 3 * 86400 });
     out.push('whatsapp');
   }
   return out;
+}
+
+// ---- Weather watch alerts (weather.ts): one per change of the forecast level ----
+export interface WeatherChange { seq: number; from: 'none' | 'watch' | 'warning'; level: 'none' | 'watch' | 'warning'; item?: { text: string; textHi: string } }
+
+/**
+ * The weather alert's words: a title and one line (a risk, never a certain delay; no PNR, no names), in the trip's
+ * language. Level 'none' after a watch says the forecast cleared.
+ */
+export function weatherLines(c: WeatherChange, lang: 'en' | 'hi'): { title: string; body: string } {
+  const hi = lang === 'hi';
+  if (c.level === 'none' || !c.item) return hi
+    ? { title: 'मौसम पर नज़र: अब साफ़', body: 'आपके रास्ते के मौसम पूर्वानुमान में अब कोहरा, भारी बारिश, तूफ़ान, भीषण गर्मी या बर्फ़बारी नहीं है।' }
+    : { title: 'Weather watch cleared', body: 'The forecast along your route no longer shows fog, heavy rain, storms, extreme heat or snow.' };
+  const title = hi ? (c.level === 'warning' ? 'मौसम चेतावनी' : 'मौसम पर नज़र') : (c.level === 'warning' ? 'Weather warning' : 'Weather watch');
+  return { title, body: hi ? `${c.item.textHi} यह एक जोखिम है, पक्की देरी नहीं।` : `${c.item.text} A risk, not a certain delay.` };
+}
+
+/** Push and WhatsApp for a change of the forecast level (the caller claims it once per change: weather.ts). */
+export async function notifyWeather(token: string, c: WeatherChange, lang: 'en' | 'hi' = 'en'): Promise<string[]> {
+  const link = `${await getAppUrl()}/t/${token}`;
+  const { title, body } = weatherLines(c, lang);
+  const results: string[] = [];
+  await vapid();
+  // its own notification tag (sw.ts tags by url): never replaces a level or arrival alert
+  for (const s of await pushSubs(token)  /* the trip's and its phone's */) {
+    try { await webpush.sendNotification(s.sub, JSON.stringify({ title, body, url: `/t/${token}?wx=1`, level: c.level }), { TTL: 3600, urgency: 'normal' }); results.push('push'); }
+    catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
+  }
+  const id = `weather|${c.from}>${c.level}#${c.seq}`;
+  results.push(...(await whatsappSend(token, { sk: 'WEATHER', id, same: (prev) => prev?.id === id }, `${title}: ${body}\n${link}`, title, body, link)
+    .catch((e) => { console.error('wa weather', (e as Error)?.message); return [] as string[]; })));
+  return results;
 }

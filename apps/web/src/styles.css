@@ -330,3 +330,19 @@ ol.card{padding-left:36px;gap:8px}
 .banner.live-down p{margin:4px 0 6px}
 .banner.confirm-old{margin-top:10px}
 .banner.confirm-old p{margin:0 0 8px}
+
+/* Weather watch (WeatherWatch.tsx): its own calm blue card under the risk line, never a risk colour */
+.wx{border-color:var(--blue-100);background:linear-gradient(180deg,var(--blue-50),#fff 80%);gap:8px}
+.wx.warning{border-color:#CBD3FF}
+.wx-head{display:flex;align-items:center;gap:10px}
+.wx-head h3{flex:1;font-size:16px}
+.wx-ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:#fff;border:1px solid var(--blue-100);color:var(--blue-d);flex:none}
+.wx.warning .wx-ic{color:#3730A3;border-color:#CBD3FF}
+.wx-pill{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:#fff;color:#12408F;border:1px solid var(--blue-100);flex:none}
+.wx-pill.warning{background:#EEF0FF;color:#3730A3;border-color:#CBD3FF}
+.wx-items{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.wx-items li{display:flex;gap:8px;align-items:flex-start;font-weight:600;color:var(--ink);font-size:14.5px}
+.wx-items .ic{color:var(--blue-d);margin-top:3px}
+.wx-risk{color:var(--ink2)}
+.wx-foot{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.wx-foot a{color:var(--blue-d);font-weight:600}

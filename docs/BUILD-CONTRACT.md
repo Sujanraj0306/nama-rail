@@ -61,6 +61,32 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   (`pk: 'WEB#<code>', sk: 'LIST'`); `SEARCH_DAILY_CAP` 30 per IST day and `SEARCH_MONTHLY_CAP` 900 per IST month
   (`pk: 'WEBSEARCH', sk: 'D#…' / 'M#…'`), then empty with `source: 'none'`. Only the hotels function holds the key; the API
   and tick get `WEB_SEARCH_ON=1`. Log `websearch <code> <provider> <status> <n>` (no key, no query).
+- **Weather** (weather.ts, Group 5): Open-Meteo forecast API (free, no key, data CC BY 4.0; the app credits
+  "Weather data by Open-Meteo.com" with a link to https://open-meteo.com/). Fetched ONLY in the tick, never in a request,
+  never for the demo: first check within 24 h of the first departure, again within the hour before it, then every hour
+  while the trip runs, until every train has arrived (a failed try is retried after 10 min). The tick runs the weather
+  in its own pass after every trip's live status and level alerts (a check starts only in the first 42 s of the run),
+  and after one Open-Meteo failure or the day's cap it tries no more weather checks in that run. Places: where the passenger boards, a stop about every
+  120 km, and where they get off (at most 8 per train), each at the hour the train is due there (timetable + latest
+  delay, never earlier); places passed more than 30 min ago are skipped. One request carries many places
+  (`latitude=a,b,c&longitude=...&hourly=visibility,precipitation,weather_code,temperature_2m,snowfall&timezone=Asia/Kolkata
+  &timeformat=unixtime&start_hour=&end_hour=`), the whole IST hour nearest the due time is used (India is UTC+5:30, so
+  hours are rounded in IST; the reading and the hour in the text are the same hour). Cache per place (0.1 degree) and
+  hour for 1 hour (`pk: 'WXC#<lat>,<lon>', sk: 'H#<UTC time of that IST hour, YYYY-MM-DDTHH>'`). Places are counted per IST day (`pk: 'WEATHER',
+  sk: 'D#YYYY-MM-DD'`, `WEATHER_DAILY_CAP`, default 2000), then no fetch (the last forecast stays). `WEATHER=off` stops
+  it. Log `weather <n> places <ms> ok|fail day=<n>`. Thresholds (one place, `WX` in weather.ts): fog visibility < 1000 m
+  watch, < 200 m warning (WMO codes 45/48 when there is no visibility); rain >= 7.6 mm/h watch, >= 25 warning; weather
+  code 95 watch, 96/99 (hail) warning; temperature >= 45 C watch, >= 47 warning; snowfall > 0 at a forecast elevation
+  >= 1500 m watch, >= 2 cm/h warning. "This train has often run late lately (N min on average over R runs)" only when
+  `legs[].history` (RailKit getTrainDelays) or the train's own record (`RECORD#<trainNo>`, last 30 days, one run per
+  date: rows for different stations on one day are the same run) has 3+ runs averaging 15+ min. The weather NEVER changes the level or the connections.
+  Alerts: push (url `/t/<token>?wx=1`, its own notification tag) and WhatsApp (one line + link, no PNR, no names; template
+  outside the 24 h window) once per change of the forecast level per trip (`weather.sentLevel`, claimed under
+  `SENT#<token>` / `WX#<seq>#<from>><to>`); a first 'none' sends nothing. A higher level is sent at once. A lower level
+  (down to 'none': "Weather watch cleared") is sent only when it is seen on two checks in a row AND a place behind the
+  level last sent (`weather.sentPlaces`, `<legId>|<code>`) is still ahead of the train, so the forecast there really
+  changed; a reading near a threshold never flip-flops (`weather.downAt` marks the first lower check). When the level
+  falls only because those places are behind the train (or the trip is over), `sentLevel` is updated with no message.
 
 ## HTTP API (all under /api; JSON). New or changed endpoints
 - `GET /stations?q=luck` → `{ stations: [{ code, name, city? }] }` (max 8; backward compatible: `city` is new).
@@ -121,6 +147,12 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   `legs[].lastStn?: { code, name, at }` (last halt the live feed says the train reached) and `legs[].platformFrom?` /
   `platformTo?: { no, live }`: the live feed's platform at the passenger's stations, else the timetable's (`live: false`,
   RailKit train info); absent when neither gives one (never guessed).
+  New, optional (Group 5): `weather?: { level: 'none'|'watch'|'warning', items: [{ legId, kind: 'fog'|'rain'|'storm'|'heat'|'snow',
+  level: 'watch'|'warning', place, at (epoch ms, the hour), text, textHi }], checkedAt, credit: 'Weather data by Open-Meteo.com',
+  sample?: true }`. Absent before the first check (or right after the trains changed); `level` is the worst item; items an
+  hour past are left out (the web card does the same with its own clock offline, and shows the worst item left); at most
+  4 (one per train and hazard, warnings first). `at` is a whole IST hour. The demo always carries a sample
+  (`sample: true`: dense fog near Kanpur), never fetched. A separate "Weather watch" card; `level` and `connections` unchanged.
 - `POST /trips/:token/track` → start tracking now (otherwise tracking starts 2 h before the first departure).
 - `POST /trips/:token/split { legId }` and `POST /trips/merge { tokens: [a, b] }` → fix grouping by hand.
 - Recovery response adds `checkedAt` and `note?`; real trips never contain `trainNo: 'SAMPLE'`. `stay.hotelsPending` exists already.
@@ -247,4 +279,5 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 Shared helpers (create if missing, same names): `backend/src/privacy.ts` exports `maskPhone(e164)`, `normalisePhone(input)` → E.164 or null.
 
 ## Ports for local server + e2e per unit
-realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121.
+realdata 3101, trips 3102, auth 3103, whatsapp 3104, arrivals 3105, web-flow 3106, web-account 3107, integration 3110, india-network 3121,
+g5-weather 3135.

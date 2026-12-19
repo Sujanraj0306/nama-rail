@@ -3,11 +3,16 @@ import { notifyOnce } from '../notify';
 import { evaluate, fillHistory, load, refreshFeed, refreshPositions, runningRuns, saveEvaluated, trackingStarted } from '../trips';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
+import { weatherStep } from '../weather';
+import type { Observation } from '@nama/engine';
+import type { TripMeta } from '../trips';
 
 // Live-status calls stop for this run after this long; the trips left get theirs next minute (Lambda timeout 55 s).
 const FEED_BUDGET_MS = 35_000;
 // The whole run stops here, well inside the 55 s timeout; the trips left are evaluated next minute.
 const RUN_BUDGET_MS = 45_000;
+// The weather pass runs after every trip's live status and alerts; a check starts only before this (fetch timeout 6 s).
+const WEATHER_BUDGET_MS = 42_000;
 
 /** Real trips first, then demo trips (rows written before the demo flag count as real): many demo trips can never
  *  push a real trip's alert past the run's time. Otherwise the stored order is kept. */
@@ -17,7 +22,10 @@ export const tickOrder = <T extends { demo?: boolean }>(rows: T[]): T[] => [...r
  * Runs every minute and evaluates every active trip that is being tracked: the demo always, a real trip from its
  * trackingFrom (else 2 h before the first train). Real trips ask RailKit for live status at most every 5 minutes
  * (refreshFeed decides); demo trips never call it. Level alerts and "your station is coming" alerts (arrivals.ts) go
- * out here, so both have minute precision. Hotels are fetched by their own function (handlers/hotels.ts).
+ * out here, so both have minute precision. Hotels are fetched by their own function (handlers/hotels.ts). The weather
+ * watch (weather.ts) is checked here too, from 24 h before the first train: never for the demo, never in a request. It
+ * runs in its own pass after every trip's live status and level alerts, so a slow Open-Meteo never delays those, and
+ * after one failure (or the day's cap) no more weather checks are tried in this run.
  */
 export async function handler() {
   const started = Date.now();
@@ -26,6 +34,7 @@ export async function handler() {
   const active = tickOrder(await query<{ sk: string; end: number; demo?: boolean }>(ACTIVE));
   let sent = 0, done = 0;
   const runs = new Set<string>(); // trains running on tracked trips: one Live Train Map call after the loop
+  const wx: { t: TripMeta; obs: Observation[] }[] = []; // real trips for the weather pass at the end
   for (const a of active) {
     if (Date.now() - started > RUN_BUDGET_MS) { console.log(`tick out of time: ${active.length - done} trips left for the next run`); break; }
     done++;
@@ -35,7 +44,10 @@ export async function handler() {
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
       // the train's 3-month delay record, once per leg (shown before departure too)
       const filled = Date.now() - started < FEED_BUDGET_MS && (await fillHistory(t));
-      if (!trackingStarted(t)) { if (filled) await saveEvaluated(t); continue; } // before tracking starts: no live calls, no alerts
+      if (!trackingStarted(t)) { // before tracking starts: no live calls, no level alerts
+        if (!filled || (await saveEvaluated(t))) { if (!t.demo) wx.push({ t, obs: [] }); }
+        continue;
+      }
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
       for (const r of runningRuns(t)) runs.add(r);
       const ev = await evaluate(t);
@@ -48,11 +60,22 @@ export async function handler() {
       if (t.demo && ev.now > t.legs[t.legs.length - 1].schedArr + 3_600_000) { await del(ACTIVE, t.token); }
       // only the fields this run changed, and never over a split, merge or added train that landed while it waited
       if (!(await saveEvaluated(t))) console.log('tick', t.token.slice(0, 4), 'trip changed meanwhile; next run');
+      else if (!t.demo) wx.push({ t, obs: ev.obs }); // delays from this run's readings
     } catch (e) { console.error('tick', a.sk, e); }
   }
   // where each running train is now (Live Train Map), at most every 5 minutes, for every tracked run at once
   const found = Date.now() - started < RUN_BUDGET_MS ? await refreshPositions(runs).catch((e) => { console.error('tick positions', e); return null; }) : null;
   if (found !== null) console.log(`tick positions ${found}/${runs.size}`);
+  // weather watch (weather.ts): Open-Meteo only from here, after everything above; stops at the first failure
+  for (const { t, obs } of wx) {
+    if (Date.now() - started > WEATHER_BUDGET_MS) { console.log('tick weather out of time; next run'); break; }
+    try {
+      const w = await weatherStep(t, obs);
+      sent += w.sent.length;
+      if (w.changed && !(await saveEvaluated(t))) console.log('tick weather', t.token.slice(0, 4), 'trip changed meanwhile; next run');
+      if (w.failed) { console.log('tick weather unavailable; no more checks this run'); break; }
+    } catch (e) { console.error('tick weather', t.token.slice(0, 4), e); }
+  }
   return { trips: active.length, sent };
 }
 
