@@ -5,6 +5,9 @@ import type { Lang } from './i18n';
 import { Icon } from './Icon';
 import { resumePendingLogin } from './Login';
 import { openOnboarding } from './Onboarding';
+import { openMoveTrips } from './MoveTrips';
+import { tripsToMove } from './accountBridge';
+import { myTrips } from './api';
 import { ApiError, session, signOut, useSession } from './session';
 import { ComingSoon } from './ComingSoon';
 import { useWaEnabled } from './flags';
@@ -46,6 +49,7 @@ export function AccountMenu({ lang }: { lang: Lang }) {
   const s = useSession();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
+  const [toMove, setToMove] = useState<string[]>([]);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const close = () => { setOpen(false); setNote(''); };
@@ -60,6 +64,14 @@ export function AccountMenu({ lang }: { lang: Lang }) {
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
   }, []);
+
+  // signed in: this phone's own trips the account does not have yet can still be moved later ("Not now" or an error)
+  useEffect(() => {
+    if (!open || !s) { setToMove([]); return; }
+    let live = true;
+    session.accountTrips().then((theirs) => { if (live) setToMove(tripsToMove(myTrips(), theirs.map((x) => x.token))); }).catch(() => {});
+    return () => { live = false; };
+  }, [open, !!s]);
 
   useEffect(() => {
     if (!open) return;
@@ -83,6 +95,7 @@ export function AccountMenu({ lang }: { lang: Lang }) {
           {s ? <>
             <div className="who"><span className="avatar"><Icon name="user" size={18} /></span><div><small>{t.signedInAs}</small><b>{s.phoneMasked}</b>{s.emailMasked && <small className="email">{s.emailMasked}</small>}</div></div>
             {wa ? <button className="item" onClick={() => { close(); openOnboarding(); }}><Icon name="message" size={18} />{t.waSetup}</button> : <ComingSoon lang={lang} id="menu-soon" />}
+            {toMove.length > 0 && <button className="item" onClick={() => { close(); openMoveTrips(toMove); }}><Icon name="ticket" size={18} />{t.moveMenu}</button>}
             <button className="item" onClick={() => go('/privacy')}><Icon name="shield" size={18} />{t.privacy}</button>
             <DeleteAccount lang={lang} onDone={setNote} />
             <button className="item" onClick={async () => { await signOut(); setNote(''); btn.current?.focus(); }}><Icon name="logout" size={18} />{t.signOut}</button>

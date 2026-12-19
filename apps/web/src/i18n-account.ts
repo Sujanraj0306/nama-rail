@@ -36,7 +36,7 @@ const D = {
     loginTitleEmail: 'Sign in', loginSubEmail: 'Your mobile number is your account. We email you a 6-digit code to prove it is you. No password.',
     emailLabel: 'Email', emailHint: 'We send your sign-in code here. Your account stays your mobile number.',
     emailBad: 'Enter your email address, like name@gmail.com.', sendCode: 'Email me a code',
-    codeTitle: 'Check your email', codeSentTo: (m: string) => `We sent a 6-digit code to ${m}. It can take a minute; check the spam folder too.`,
+    codeTitle: 'Check your email', codeSentTo: (m: string) => `We sent a 6-digit code to ${m}. It can take a minute; check the spam folder too. If this number signed in before, the code goes only to the email used then.`,
     codeLabelEmail: '6-digit code', expiresIn: 'The code works for', resend: 'Send a new code', otherEmail: 'Use a different number or email',
     continueWithout: 'Continue without signing in',
     withoutSub: 'Search, live tracking, offline mode, your options and alerts on this phone all work without an account.',
@@ -52,6 +52,7 @@ const D = {
     moveSub: (n: number) => `${n} ${n === 1 ? 'trip is' : 'trips are'} saved on this phone. Your account keeps its own trips too.`,
     moveYes: 'Move', moveNo: 'Not now', moved: (n: number) => `${n} ${n === 1 ? 'trip' : 'trips'} moved into your account.`,
     moveFailed: 'Could not move the trips. Try again from the menu later.',
+    moveMenu: "Move this phone's trips into your account",
   },
   hi: {
     menu: 'मेन्यू', close: 'बंद करें', signIn: 'साइन इन', signInWa: 'WhatsApp से साइन इन', signOut: 'साइन आउट',
@@ -82,7 +83,7 @@ const D = {
     loginTitleEmail: 'साइन इन', loginSubEmail: 'आपका मोबाइल नंबर ही आपका अकाउंट है। हम आपके ईमेल पर 6 अंकों का कोड भेजते हैं ताकि पता चले कि यह आप हैं। कोई पासवर्ड नहीं।',
     emailLabel: 'ईमेल', emailHint: 'साइन-इन कोड हम यहाँ भेजते हैं। आपका अकाउंट आपका मोबाइल नंबर ही रहता है।',
     emailBad: 'अपना ईमेल पता लिखें, जैसे name@gmail.com।', sendCode: 'ईमेल पर कोड भेजें',
-    codeTitle: 'अपना ईमेल देखें', codeSentTo: (m: string) => `हमने ${m} पर 6 अंकों का कोड भेजा है। इसमें एक मिनट लग सकता है; स्पैम फ़ोल्डर भी देखें।`,
+    codeTitle: 'अपना ईमेल देखें', codeSentTo: (m: string) => `हमने ${m} पर 6 अंकों का कोड भेजा है। इसमें एक मिनट लग सकता है; स्पैम फ़ोल्डर भी देखें। अगर इस नंबर से पहले साइन इन हुआ है, तो कोड सिर्फ़ उसी ईमेल पर जाता है जो तब इस्तेमाल हुआ था।`,
     codeLabelEmail: '6 अंकों का कोड', expiresIn: 'कोड इतनी देर चलेगा:', resend: 'नया कोड भेजें', otherEmail: 'दूसरा नंबर या ईमेल डालें',
     continueWithout: 'साइन इन किए बिना आगे बढ़ें',
     withoutSub: 'खोज, लाइव ट्रैकिंग, ऑफ़लाइन मोड, आपके विकल्प और इस फ़ोन पर अलर्ट, सब बिना अकाउंट के चलते हैं।',
@@ -98,6 +99,7 @@ const D = {
     moveSub: (n: number) => `इस फ़ोन पर ${n} यात्रा सेव है। आपके अकाउंट की अपनी यात्राएँ भी बनी रहेंगी।`,
     moveYes: 'ले जाएँ', moveNo: 'अभी नहीं', moved: (n: number) => `${n} यात्रा आपके अकाउंट में ले जाई गई।`,
     moveFailed: 'यात्राएँ नहीं ले जा सके। बाद में मेन्यू से फिर कोशिश करें।',
+    moveMenu: 'इस फ़ोन की यात्राएँ अपने अकाउंट में ले जाएँ',
   },
 };
 export type AccountDict = typeof D.en;
