@@ -43,7 +43,7 @@ def run(b, BASE, step, OUT, errs):
     s = {}
 
     def offline_gps():
-        p.goto(BASE); p.get_by_role('heading', name='Search trains').wait_for()
+        p.goto(BASE); p.locator('input[name=pnr]').wait_for()
         made = p.evaluate(FIND_AND_CREATE)
         if not made.get('token'): raise Exception('could not create a running trip: ' + str(made.get('error')))
         print(f"  (train {made['trainNo']}, {'from the 2016 timetable' if made['searched'] else 'searched times only'})")

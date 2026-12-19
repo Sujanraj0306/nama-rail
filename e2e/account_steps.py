@@ -20,7 +20,7 @@ def run(p, ctx, BASE, step, shot):
 
     def banner():
         p.goto(BASE)
-        p.get_by_role('button', name=re.compile('demo trip')).click(); p.locator('.level h1').wait_for()
+        p.locator('.demo-chip').click(); p.locator('.level h1').wait_for()
         def add_arrival(route):
             r = route.fetch(); v = r.json()
             v['arrivals'] = [{'code': 'LKO', 'name': 'Lucknow', 'etaAt': v['now'] + 18 * 60000, 'minutesAway': 18, 'final': False}]
@@ -63,7 +63,7 @@ def run(p, ctx, BASE, step, shot):
 
     def without():
         p.goto(f'{BASE}/login'); p.get_by_role('button', name='Continue without signing in').click()
-        p.get_by_role('heading', name='Search trains').wait_for()
+        p.locator('input[name=pnr]').wait_for()
     step('"Continue without signing in" goes back to the app', without)
 
     email = f'e2e.{num}@example.com'

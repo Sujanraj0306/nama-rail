@@ -1,0 +1,87 @@
+/* Home, My trips cards, Search entry and the "Ticket found" sheet (Figma 2-home-ticket-found). Theme tokens: theme.css. */
+
+.shell main.home{gap:var(--sp-3)!important;padding-top:var(--sp-3)!important}
+
+/* PNR card: field with a ticket icon and the teal search button, then Scan image | Paste SMS */
+.home-pnr{gap:var(--sp-2)!important;padding:var(--sp-3)!important}
+.pnr-row{display:flex;gap:var(--sp-2);align-items:stretch}
+.pnr-field{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:1px solid var(--c-chip-line);border-radius:var(--r-inner);padding:0 12px;background:var(--c-card);min-height:52px;color:var(--c-mute);transition:border-color .15s,box-shadow .15s}
+.pnr-field:focus-within{border-color:var(--c-primary);box-shadow:0 0 0 4px var(--c-primary-50)}
+.pnr-field input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;font-size:var(--fs-md);color:var(--c-ink);padding:0;min-height:48px;box-shadow:none!important;letter-spacing:.01em}
+.pnr-field input::placeholder{color:var(--c-placeholder)}
+.pnr-go{width:52px;min-width:52px;min-height:52px;padding:0;border-radius:var(--r-inner);background:var(--c-primary);color:#fff;display:grid;place-items:center;flex:none}
+.pnr-go:hover:not(:disabled){background:var(--c-primary-d)}
+.pnr-go:disabled{opacity:1;cursor:default}
+.pnr-more{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+.pnr-opt{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:6px 8px;background:transparent;color:var(--c-ink);font-size:var(--fs-sm);font-weight:var(--fw-semibold);border-radius:var(--r-chip);cursor:pointer;box-shadow:none;position:relative}
+.pnr-opt .ic{color:var(--c-accent)}
+.pnr-opt:hover{background:var(--c-chip)}
+.pnr-opt+.pnr-opt::before{content:'';position:absolute;left:0;top:12px;bottom:12px;width:1px;background:var(--c-line)}
+.pnr-opt.file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.pnr-opt.busy{color:var(--c-mute)}
+.sms-box{display:flex;flex-direction:column;gap:var(--sp-2);border-top:1px solid var(--c-line);padding-top:var(--sp-3)}
+.home-pnr>.error{margin:0}
+
+/* Search trains: one full-width teal button (icon, centred label, arrow), opening the search card */
+.search-open{min-height:52px;display:grid!important;grid-template-columns:24px 1fr 24px;align-items:center;font-size:var(--fs-md);border-radius:var(--r-btn)}
+.search-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--sp-2)}
+.search-x{position:static!important;flex:none}
+.by-number-link{align-self:center;display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-sm);font-weight:var(--fw-semibold);min-height:36px;padding:4px 8px;margin:-4px 0}
+.by-number-link .ic:last-child{transition:transform .15s}
+.by-number-link[aria-expanded=true] .ic:last-child{transform:rotate(90deg)}
+.add-train h2{display:flex;align-items:center;gap:8px;font-size:var(--fs-lg)}
+.add-train h2 .ic{color:var(--c-accent)}
+
+/* My trips: title row with View all */
+.mytrips .mt-head{display:flex;align-items:center;justify-content:space-between;margin-top:var(--sp-1)}
+.mytrips .mt-head h2{font-size:var(--fs-xl);font-weight:var(--fw-bold);color:var(--c-ink);letter-spacing:-.02em;text-transform:none;margin:0}
+.mytrips .mt-head .link{display:inline-flex;align-items:center;gap:2px;text-decoration:none;font-weight:var(--fw-semibold);color:var(--c-accent)}
+.empty-trips{align-items:stretch;text-align:center}
+
+/* Trip card */
+.mytrips .trip{gap:var(--sp-2)!important;padding:var(--sp-3)!important}
+.trip-top{display:flex;align-items:center;gap:var(--sp-2);min-height:24px}
+.trip-status{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-sm);font-weight:var(--fw-semibold);color:var(--c-primary-ink);white-space:nowrap}
+.trip-status.done{color:var(--c-mute)}
+.trip-top .departs,.trip-top .departs.running,.trip-top .departs.before{margin:0 0 0 auto!important;background:none!important;padding:0!important;border:0!important;font-size:var(--fs-sm);font-weight:var(--fw-semibold);color:var(--c-primary-ink);background:none;padding:0;white-space:nowrap}
+.trip-top .departs .ic{display:none}
+.trip-top .departs.done{color:var(--c-mute)}
+.trip .trip-title{display:flex;flex-direction:column;align-items:stretch;gap:2px;background:var(--c-inner);border-radius:var(--r-inner);padding:10px 12px;text-decoration:none;color:var(--c-ink)}
+.trip .trip-title span{overflow:visible;white-space:normal}
+.trip .trip-title:hover{background:#E6F0F5}
+.tt-times{display:flex!important;align-items:center;gap:10px}
+.tt-times strong{font-size:var(--fs-time);font-weight:var(--fw-bold);letter-spacing:-.02em;white-space:nowrap!important}
+.tt-line{flex:1;display:flex!important;align-items:center;justify-content:center;gap:6px;color:var(--c-accent);min-width:40px}
+.tt-line::before,.tt-line::after{content:'';flex:1;border-top:2px solid var(--c-accent);opacity:.7}
+.tt-stns{display:flex!important;justify-content:space-between;gap:10px;font-size:var(--fs-sm);color:var(--c-ink2);font-weight:var(--fw-medium)}
+.tt-stns span:last-child{text-align:right}
+.tt-plain{display:flex!important;align-items:center;gap:8px;font-weight:var(--fw-bold)}
+.tt-train{font-size:var(--fs-sm);color:var(--c-mute);margin:0 0 0 2px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tt-meta{font-size:var(--fs-xs);color:var(--c-mute);margin:-4px 0 0 2px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tt-meta .tracking{font-size:var(--fs-xs)}
+.trip-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-2)}
+.trip-actions:has(> :nth-child(2):last-child){grid-template-columns:1.3fr 1fr}
+.trip-actions>*{min-height:40px;justify-content:center;gap:6px;padding:6px 8px;font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-decoration:none}
+.trip-actions .primary{box-shadow:none}
+.mytrips .trip .remove{align-self:flex-start;margin-top:-2px}
+.mytrips .trip .trip-legs{background:var(--c-inner);border-radius:var(--r-inner);padding:8px 10px}
+
+/* "Ticket found" sheet */
+.ticket-sheet .tf-head{display:flex;align-items:center;gap:10px;padding-right:44px}
+.ticket-sheet .tf-head h2{padding-right:0;font-size:var(--fs-xl)}
+.ticket-sheet .tf-ic{color:var(--c-primary);display:grid;place-items:center}
+.ticket-sheet .tf-ic.warn{color:var(--risk-amber)}
+.ticket-sheet .tf-edit{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-weight:var(--fw-semibold);min-height:36px}
+.tf-trip{display:flex;flex-direction:column;gap:6px}
+.tf-route{font-size:var(--fs-xl);font-weight:var(--fw-bold);letter-spacing:-.01em;color:var(--c-ink)}
+.tf-leg p{margin:0}
+.tf-times{font-weight:var(--fw-semibold);color:var(--c-ink);margin-top:2px!important}
+.tf-status{font-size:var(--fs-sm);font-weight:var(--fw-semibold);color:var(--c-primary-ink);margin:2px 0 0}
+.tf-status.pending{color:var(--risk-amber-ink)}
+.tf-rule{border:0;border-top:1px solid var(--c-line);margin:4px 0}
+.tf-q{font-size:var(--fs-lg);font-weight:var(--fw-bold);color:var(--c-ink)}
+.tf-btn{display:grid!important;grid-template-columns:24px 1fr 24px;align-items:center;min-height:52px;font-size:var(--fs-md)}
+.ticket-sheet .error{margin:0}
+.mytrips .trip .tl-name{font-size:var(--fs-base)}
+.mytrips .trip .tl-when{color:var(--c-mute)}
+.mytrips .trip .change-chip{font-size:var(--fs-xs)}

@@ -23,7 +23,7 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         d.get_by_role('button', name='OK').click(); d.wait_for(state='detached')
 
     def add_train(double=False):
-        p.goto(BASE); p.get_by_role('tab', name=re.compile('Train no')).click()
+        p.goto(BASE); (p.locator('input[name=trainNo]').count() or p.get_by_role('button', name='Add by train number').click())
         p.fill('input[name=trainNo]', '19165'); p.fill('input[name=trainDate]', TOMORROW)
         pick_station('boardAt', 'lucknow', 'LKO'); pick_station('getOffAt', 'DBG', 'DBG')
         btn = p.get_by_role('button', name='Add this train')

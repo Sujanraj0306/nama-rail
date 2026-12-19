@@ -1,11 +1,15 @@
 import { Fragment, useEffect, useState } from 'react';
 import { accountTrips, onAccountChange, removeAccountTrip } from './accountBridge';
 import { api, ApiError, deleteTripEverywhere, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
-import { changeGap, countdown, COUNTDOWN_TICK_MS, dur, impossibleChange, legCountdowns, orderTrips, pretty, short, TripItem, tripsConnect as connects, tripTimes } from './flow';
-import { dayTime, Dict, errText, Lang, LEVEL_UI } from './i18n';
+import { addDays, changeGap, countdown, COUNTDOWN_TICK_MS, dur, impossibleChange, istYmd, legCountdowns, orderTrips, pretty, short, TripItem, tripsConnect as connects, tripTimes } from './flow';
+import { dayTime, Dict, errText, Lang, LEVEL_UI, time } from './i18n';
+import { homeText } from './i18n-home';
+import { shellText } from './i18n-shell';
+import { downloadIcs, shareFamily } from './tripShare';
+import { startDemo } from './Home';
 import { Icon } from './Icon';
 import { ConfirmSheet } from './BottomSheet';
-import { linkTo } from './nav';
+import { linkTo, navigate } from './nav';
 
 interface Item extends TripItem { view?: TripView; fetchedAt?: number; err?: string; device: boolean }
 const MAX_LEGS = 8;
@@ -14,7 +18,7 @@ const MAX_LEGS = 8;
  * My trips: trips saved on this phone plus the account's trips (when signed in), in time order. Trains that connect
  * show as one trip with the change between them; the user can fix the grouping (split / join) by hand.
  */
-export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean }) {
+export function MyTrips({ t, lang, page, home }: { t: Dict; lang: Lang; page?: boolean; home?: boolean }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
@@ -68,14 +72,21 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
     else await off();
   });
 
+  const h = homeText(lang);
+  // Home: "My trips" with View all, the next 3 trips; no trips yet: a way to the demo trip (sample data)
+  const head = home
+    ? <div className="mt-head"><h2>{shellText(lang).trips}</h2><a className="link small" {...linkTo('/trips')}>{h.viewAll}<Icon name="chevron" size={15} /></a></div>
+    : <h2>{t.myTrips}</h2>;
   if (!items) return page ? <section className="mytrips"><div className="skeleton short" /></section> : null;
-  if (!items.length) return page ? <section className="mytrips"><h2>{t.myTrips}</h2><p className="card slim muted">{t.noTrips}</p></section> : null;
-  const { current, past } = orderTrips(items, Date.now());
+  if (!items.length) return page || home ? <section className="mytrips">{head}<div className="card slim empty-trips"><p className="muted">{home ? h.noTripsHome : t.noTrips}</p>
+    {home && <DemoButton t={t} lang={lang} />}</div></section> : null;
+  const ordered = orderTrips(items, Date.now());
+  const current = home ? ordered.current.slice(0, 3) : ordered.current, past = home ? [] : ordered.past;
   const canJoin = (a: Item, b: Item) => !!a.view && !!b.view && !a.demo && !b.demo && a.view.legs.length + b.view.legs.length <= MAX_LEGS && connects(a.view, b.view);
   const card = (x: Item) => <TripCard key={x.token} x={x} t={t} lang={lang} busy={busy} onSplit={split} onTrack={track} onRemove={() => remove(x)} />;
   return (
     <section className="mytrips" aria-busy={!!busy}>
-      <h2>{t.myTrips}</h2>
+      {head}
       {msg && <div className="banner note" role="status"><Icon name="info" size={18} /><span>{msg}</span></div>}
       {current.map((x, i) => (
         <Fragment key={x.token}>
@@ -90,9 +101,19 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
   );
 }
 
+const dayMonth = (ms: number, lang: Lang) => new Date(ms).toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+
+/**
+ * One trip (Figma "My trips" card): status chip ("On board · 19 Dec", "Tomorrow · 20 Dec") and the countdown, big
+ * departure and arrival times with stations, the train (or each train with its change line, split and countdown for
+ * trips of 2+ trains), "1 train · PNR ending 91", then Track train (View ticket before the day), Set alert or Calendar,
+ * Share. Delete / Remove under it.
+ */
 function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
-  x: Item; t: Dict; lang: Lang; busy: string; onSplit: (x: Item, legId: string) => void; onTrack: (x: Item) => void; onRemove: () => void;
+  x: Item; t: Dict; lang: Lang; busy: string; onSplit: (x: Item, legId: string) => void; onTrack: (x: Item) => Promise<void>; onRemove: () => void;
 }) {
+  const h = homeText(lang);
+  const [toast, setToast] = useState('');
   const v = x.view;
   // demo trips run on a fast clock
   const now = v?.demo && x.fetchedAt ? v.now + (Date.now() - x.fetchedAt) * (v.speed || 1) : Date.now();
@@ -101,16 +122,43 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
   const tt = v ? tripTimes(v) : undefined;
   const firstDep = tt?.firstDep || x.firstDep, lastArr = tt?.lastArr || x.lastArr;
   const cd = firstDep && lastArr ? countdown(firstDep, lastArr, now, lang) : null;
+  // on board: the time left to the last arrival ("58 min to go"), as in the design
+  const cdText = cd?.phase === 'running' && lastArr ? (lang === 'hi' ? `${dur((lastArr - now) / 60_000, lang)} बाकी` : `${dur((lastArr - now) / 60_000, lang)} to go`) : cd?.text;
   // each train's own countdown counts to when it is expected to leave (a late train 2: its late time, as the change chip)
   const legCd = v ? legCountdowns(v.legs, now, lang, v.connections) : [];
+  const a = v?.legs[0], z = v?.legs[v.legs.length - 1];
+  const today = istYmd(now), depDay = firstDep ? istYmd(firstDep) : '';
+  const onDay = cd?.phase === 'running' || (!!depDay && depDay <= today);
+  const status = !firstDep || !cd ? '' : cd.phase === 'running' ? `${h.onBoard} · ${dayMonth(firstDep, lang)}` : cd.phase === 'done' ? `${h.finished} · ${dayMonth(lastArr!, lang)}`
+    : `${depDay === today ? h.today : depDay === addDays(today, 1) ? h.tomorrow : new Date(firstDep).toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', { weekday: 'short', timeZone: 'Asia/Kolkata' })} · ${dayMonth(firstDep, lang)}`;
+  const title = x.demo ? x.title.replace(/^Demo: /, '') : x.title;
+  const pnrLine = a?.pnrPending ? h.pnrUnchecked : a?.pnr ? h.pnrEnding(/\d{2}$/.exec(a.pnr)?.[0] ?? '••') : '';
+  async function share() {
+    if (!v) return;
+    try { if (await shareFamily(v, h.shareTitle)) { setToast(h.shareCopied); setTimeout(() => setToast(''), 2500); } } catch { /* share sheet closed */ }
+  }
+  async function trackIt() {
+    // tracking that has not started yet starts here (as Start tracking did), then the trip opens
+    if (v?.tracking && !v.tracking.started && onDay) await onTrack(x);
+    navigate(`/t/${x.token}`);
+  }
   return (
-    <article className="card trip">
-      <div className="trip-head">
-        <a className="trip-title" {...linkTo(`/t/${x.token}`)}><Icon name="ticket" size={17} /><span>{x.demo ? x.title.replace(/^Demo: /, '') : x.title}</span></a>
+    <article className={`card trip ${cd?.phase ?? ''}`}>
+      <div className="trip-top">
+        {status && <span className={`trip-status ${cd?.phase ?? ''}`}><Icon name={cd?.phase === 'running' ? 'trainFront' : 'calendar'} size={15} />{status}</span>}
         {x.demo && <span className="pill">{t.demoTag}</span>}
+        {cd && <span className={`departs ${cd.phase}`} role="timer">{cdText}</span>}
       </div>
-      {cd && <p className={`departs ${cd.phase}`} role="timer"><Icon name="clock" size={15} />{cd.text}</p>}
-      {v ? (
+      <a className="trip-title" {...linkTo(`/t/${x.token}`)} aria-label={title}>
+        {a && z ? <>
+          <span className="tt-times" aria-hidden="true"><strong>{time(a.schedDep, lang)}</strong><span className="tt-line"><Icon name="trainFront" size={18} /></span><strong>{time(z.schedArr, lang)}</strong></span>
+          <span className="tt-stns" aria-hidden="true"><span>{short(a.fromName, a.from)}</span><span>{short(z.toName, z.to)}</span></span>
+        </> : <span className="tt-plain"><Icon name="ticket" size={17} />{title}</span>}
+      </a>
+      {v ? (v.legs.length === 1 ? (
+        <p className="tt-train">{a!.trainNo}{a!.trainName ? ` ${a!.trainName}` : ''}
+          {a!.cancelled && <span className="departs cancelled leg-cd"><Icon name="warn" size={13} />{t.cancelled}</span>}</p>
+      ) : (
         <ol className="trip-legs">
           {v.legs.map((l, i) => {
             const c = v.connections[i];
@@ -144,14 +192,19 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
             );
           })}
         </ol>
-      ) : x.err ? <p className="small error">{x.err}</p> : <p className="small muted">{t.loading}</p>}
-      <div className="trip-foot">
-        {v?.tracking && (v.tracking.started
-          ? <span className="tracking on"><span className="dot" />{t.trackingOn}</span>
-          : <button className="secondary" disabled={!!busy} onClick={() => onTrack(x)}><Icon name="radar" size={16} />{busy === 't' + x.token ? '…' : t.startTracking}</button>)}
-        <a className="btn primary" {...linkTo(`/t/${x.token}`)}>{t.open}<Icon name="arrow" size={16} /></a>
+      )) : x.err ? <p className="small error">{x.err}</p> : <p className="small muted">{t.loading}</p>}
+      {v && <p className="tt-meta">{h.trainsN(v.legs.length)}{pnrLine && ` · ${pnrLine}`}
+        {v.tracking?.started && <span className="tracking on"><span className="dot" />{t.trackingOn}</span>}</p>}
+      <div className="trip-actions">
+        {onDay
+          ? <button className="primary btn-sm" disabled={!!busy} onClick={trackIt}><Icon name="radar" size={16} />{busy === 't' + x.token ? '…' : h.trackTrain}</button>
+          : <a className="btn primary btn-sm" {...linkTo(`/t/${x.token}`)}><Icon name="ticket" size={16} />{h.viewTicket}</a>}
+        {onDay
+          ? <a className="btn ghost btn-sm" {...linkTo('/alerts')}><Icon name="bell" size={15} />{h.setAlert}</a>
+          : <button className="ghost btn-sm" disabled={!v} onClick={() => v && downloadIcs(v)}><Icon name="calendar" size={15} />{h.calendar}</button>}
+        {v?.family && <button className="secondary btn-sm" onClick={share}><Icon name="share" size={15} />{h.share}</button>}
       </div>
-      {v?.tracking && !v.tracking.started && <p className="small muted">{t.trackingFrom(dayTime(v.tracking.from, lang))}</p>}
+      {toast && <p className="small muted" role="status">{toast}</p>}
       {v?.canDelete
         ? <DeleteTrip t={t} busy={!!busy} onDelete={onRemove} />
         : <button className="link small remove" disabled={!!busy} onClick={onRemove}>{t.removeHere}</button>}
@@ -166,5 +219,17 @@ export function DeleteTrip({ t, busy, onDelete }: { t: Dict; busy: boolean; onDe
     <button className="link small remove delete-trip" disabled={busy} onClick={() => setAsking(true)}><Icon name="trash" size={14} />{t.deleteTrip}</button>
     <ConfirmSheet open={asking} danger icon="trash" title={t.deleteTrip} text={t.deleteConfirm} yes={t.deleteYes} no={t.deleteNo} busy={busy}
       onNo={() => setAsking(false)} onYes={() => { setAsking(false); onDelete(); }} />
+  </>;
+}
+
+/** Home with no trips yet: "Try a demo trip" (sample data, labelled on the trip). */
+function DemoButton({ t, lang }: { t: Dict; lang: Lang }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  return <>
+    <button className="secondary wide" disabled={busy} onClick={async () => { setBusy(true); setErr(''); try { await startDemo(lang); } catch (e: any) { setErr(e.message); setBusy(false); } }}>
+      <Icon name="play" size={15} fill />{t.demo}</button>
+    <p className="muted center small">{t.demoHint}</p>
+    {err && <p className="error" role="alert">{err}</p>}
   </>;
 }

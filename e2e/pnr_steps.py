@@ -25,8 +25,14 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
         if re.search(r'demo|try again in a minute', text, re.I): raise Exception(f'{where}: error suggests the demo or a retry: {text}')
 
     def sms_trip():
-        p.goto(BASE); p.get_by_role('heading', name='Add your tickets (PNR)').wait_for()
-        p.fill('textarea', sms); p.get_by_role('button', name='Watch my trip').click()
+        p.goto(BASE); p.locator('input[name=pnr]').wait_for()
+        p.get_by_role('button', name='Paste SMS').click(); p.fill('textarea', sms); p.get_by_role('button', name='Watch my trip').click()
+        # the "Ticket found" sheet: the train, the PNR never in full; Done opens the trip
+        d = p.get_by_role('dialog', name='Ticket found'); d.wait_for(timeout=30000)
+        d.get_by_text(re.compile('12676')).first.wait_for(timeout=20000); d.get_by_text('PNR not checked yet').wait_for()
+        if '4512345629' in d.inner_text(): raise Exception('the PNR is shown in full in the Ticket found sheet')
+        d.get_by_role('button', name='Add connecting train').wait_for(); shot('29-ticket-found')
+        d.get_by_role('button', name='Done').click()
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+'), timeout=30000)
         p.get_by_text('From your ticket. PNR details not confirmed yet', exact=False).first.wait_for(timeout=20000)
         p.get_by_text(re.compile('Kovai', re.I)).first.wait_for()
@@ -36,15 +42,17 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
     step('PNR not checkable: the booking SMS builds the trip, labelled "From your ticket"', sms_trip)
 
     def bare_pnr():
-        p.goto(BASE); p.get_by_role('heading', name='Add your tickets (PNR)').wait_for()
-        p.fill('textarea', '4512345678'); p.get_by_role('button', name='Watch my trip').click()
+        p.goto(BASE); p.locator('input[name=pnr]').wait_for()
+        p.fill('input[name=pnr]', '4512345678'); p.get_by_role('button', name='Find my ticket').click()
+        p.get_by_role('dialog', name='Ticket not found yet').wait_for(timeout=30000)  # the same sheet, never a dead end
         err = p.locator('.add .error'); err.wait_for(timeout=30000)
         text = err.inner_text()
         if text.strip() != PENDING: raise Exception(f'expected the owner\'s message, saw: {text}')
         no_demo(text, 'bare PNR')
         shot('31-pnr-pending')
         p.get_by_role('button', name='Add the train by number').click()
-        if p.get_by_role('tab', name=re.compile('Train no')).get_attribute('aria-selected') != 'true': raise Exception('the Train no. tab did not open')
+        p.locator('input[name=trainNo]').wait_for(timeout=5000)  # the train form opened (the sheet closed)
+        if p.get_by_role('dialog').count(): raise Exception('the sheet stayed open over the train form')
         p.get_by_text(re.compile(r'PNR ••••78 is kept')).wait_for()
         # the day after: the SMS trip above is this train tomorrow, and the same train again would open that trip (duplicate)
         day2 = (datetime.strptime(TOMORROW, '%Y-%m-%d') + timedelta(days=1)).strftime('%Y-%m-%d')
@@ -60,9 +68,8 @@ def run(b, BASE, step, OUT, errs, TOMORROW):
 
     def errors_never_demo():
         # the other real-ticket errors (nothing found in the text, a picture with reading off) never point at the demo
-        p.goto(BASE); p.fill('textarea', 'my ticket is for tomorrow'); p.get_by_role('button', name='Watch my trip').click()
+        p.goto(BASE); p.fill('input[name=pnr]', 'my ticket is for tomorrow'); p.get_by_role('button', name='Find my ticket').click()
         e = p.locator('.add .error'); e.wait_for(timeout=20000); no_demo(e.inner_text(), 'no PNR')
-        p.get_by_role('tab', name=re.compile('Screenshot')).click()
         p.set_input_files('.add input[type=file]', files=[{'name': 'ticket.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4\n%made up\n'}])
         e = p.locator('.add .error').filter(has_text=re.compile('not available right now')); e.wait_for(timeout=20000)
         if 'Train no.' not in e.inner_text(): raise Exception(f'picture error does not name the Train no. tab: {e.inner_text()}')

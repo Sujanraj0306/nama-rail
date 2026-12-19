@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 import { ConfirmSheet } from './BottomSheet';
 import { StationInput } from './StationInput';
 import { opened } from './Tickets';
+import { shellText } from './i18n-shell';
 
 const CLASSES = ['SL', '3A', '2A'] as const;
 interface Query { from: Station | null; to: Station | null; date: string; pax: number; cls: string }
@@ -15,7 +16,7 @@ type Res = SearchResult & { pax: number; cls: string; date: string; from?: strin
 const SAVED = 'nama:search';
 
 /** Search trains: From / To / Date / Passengers / Class, then direct trains and routes with one change. */
-export function Search({ t, lang }: { t: Dict; lang: Lang }) {
+export function Search({ t, lang, onClose }: { t: Dict; lang: Lang; onClose?: () => void }) {
   const today = istYmd(Date.now());
   const saved = (() => { try { const s = JSON.parse(sessionStorage.getItem(SAVED) ?? 'null'); return s && s.q.date >= today ? s : null; } catch { return null; } })();
   const [q, setQ] = useState<Query>(saved?.q ?? { from: null, to: null, date: today, pax: 1, cls: 'SL' });
@@ -48,7 +49,8 @@ export function Search({ t, lang }: { t: Dict; lang: Lang }) {
   return (
     <>
       <section className="card search">
-        <div><h2><Icon name="search" size={19} />{t.searchTitle}</h2><p className="muted small">{t.searchSub}</p></div>
+        <div className="search-head"><div><h2><Icon name="search" size={19} />{t.searchTitle}</h2><p className="muted small">{t.searchSub}</p></div>
+          {onClose && <button type="button" className="sheet-x search-x" aria-label={shellText(lang).close} title={shellText(lang).close} onClick={() => { sessionStorage.removeItem(SAVED); onClose(); }}><Icon name="x" size={18} /></button>}</div>
         <div className="fromto">
           <StationInput name="from" label={t.from} value={q.from} onChange={(s) => set({ from: s })} placeholder={t.stationPh} empty={t.noStations} />
           <button type="button" className="swap" aria-label={t.swap} title={t.swap} onClick={() => set({ from: q.to, to: q.from })}><Icon name="swap" size={18} /></button>
