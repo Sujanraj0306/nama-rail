@@ -268,3 +268,25 @@ describe('stations', () => {
     expect(searchStations('zzzzqq')).toEqual([]);
   });
 });
+
+describe('search: one change by road to a nearby town', () => {
+  it('Madurai -> Udagamandalam: a train to Coimbatore Jn, the road to Mettupalayam, the Nilgiri train; the route carries the road', async () => {
+    useTimetable({ trains: {
+      '16609': ['Night', 'SL,3A', [['MDU', -1, 1395], ['CBE', 1710, -1]]],
+      '56136': ['Nilgiri', '2S', [['MTP', -1, 430], ['ONR', 630, 640], ['UAM', 720, -1]]],
+    } });
+    const next = addDays(DATE, 1);
+    lists[`MDU-CBE-${DATE}`] = [tr('16609', 'MDU', 'CBE', DATE, '23:15', 315)];
+    lists[`MTP-UAM-${next}`] = [tr('56136', 'MTP', 'UAM', next, '07:10', 290, { classes: ['2S'] })];
+    const r = await search({ from: 'MDU', to: 'UAM', date: DATE, fares: '0' }, NOW);
+    expect(r.meta.changesSearched).toBe(true);
+    expect(r.meta.changePlaces).toEqual(['CBE']);
+    expect(r.meta.changePlaceNames[0]).toMatch(/Coimbatore.* → Mettupalayam/i);
+    expect(r.oneChange).toHaveLength(1);
+    const rt = r.oneChange[0];
+    expect(rt.legs.map((o) => o.trainNo)).toEqual(['16609', '56136']);
+    expect(rt).toMatchObject({ changeAt: 'CBE', changeMin: 160, transferMin: 95, level: 'green' }); // no cached road: the estimate
+    expect(rt.transfer).toMatchObject({ from: 'CBE', to: 'MTP', kind: 'nearby', source: 'estimate' });
+    expect(between.mock.calls.filter(([f, t]) => f === 'MDU' && t === 'CBE')).toHaveLength(1);
+  });
+});

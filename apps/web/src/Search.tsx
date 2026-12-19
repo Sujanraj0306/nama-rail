@@ -130,9 +130,14 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
     setMore(true); setErr('');
     try { await onChanges(); } catch (e: any) { setErr(errText(e, lang)); } finally { setMore(false); }
   }
-  // change places by name: where a route shows it, else the name the server sent, else the station code
-  const placeName = (code: string, i: number) => { const rt = r.oneChange.find((x) => x.changeAt === code); return short(rt ? rt.legs[0].toName : r.meta?.changePlaceNames?.[i], code); };
-  const places = r.meta?.changesSearched && r.meta.changePlaces?.length ? r.meta.changePlaces.map(placeName).join(', ') : '';
+  // change places by name: where a route shows it, else the name the server sent, else the station code; a change by
+  // road to a nearby town keeps the server's 'Coimbatore Jn → Mettupalayam'
+  const placeName = (code: string, i: number) => {
+    const sent = r.meta?.changePlaceNames?.[i];
+    if (sent?.includes(' → ')) return short(sent, code);
+    const rt = r.oneChange.find((x) => x.changeAt === code); return short(rt ? rt.legs[0].toName : sent, code);
+  };
+  const places = r.meta?.changesSearched && r.meta.changePlaces?.length ? [...new Set(r.meta.changePlaces.map(placeName))].join(', ') : '';
   const skipped = r.meta?.changesSearched === false && !r.oneChange.length;
 
   return (

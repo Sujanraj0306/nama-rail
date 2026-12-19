@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BIG_JUNCTIONS, CITIES, cityCodes, cityOf, cityProper, currentCode, distKm, Stop } from '@nama/engine';
+import { BIG_JUNCTIONS, canChange, CITIES, cityCodes, cityOf, cityProper, currentCode, distKm, NEARBY_KM, Stop } from '@nama/engine';
 import { istToEpoch, station } from './rail';
 
 const M = 60_000;
@@ -91,20 +91,11 @@ const mainOf = (place: string) => CITIES.find((c) => c.id === place)?.codes[0] ?
 
 export interface Candidate { code: string; place: string; big: boolean; n1: number; n2: number; detourKm: number; score: number }
 
-/**
- * Places B (a city, or a station outside the listed cities) where some train runs from -> B and another B -> to, using
- * every station of the start, change and destination cities (a train into Chennai Egmore and one out of Chennai Central
- * meet at "Chennai"). The code is the city's main station, which live searches use (RailKit also lists trains from the
- * other stations of that city). The whole network counts: any station or city in any zone can be a change place.
- *
- * Score: trains each way (the smaller side) shrunk by the detour, (1 + detour / trip)^2, halved for stations that are not
- * big junctions. Detours up to 40% of the trip (150 km at least) are kept; a big hub with 5+ trains each way may take a
- * detour up to 1.2 times the trip, and the best such hub (trains / (1 + detour / trip)) is always in the top 4, so
- * Madurai -> Bengaluru offers Chennai next to Erode and Salem.
- */
-export function rankCandidates(from: string, to: string): Candidate[] {
+/** Places reached by a train from the start's city (out1) and places with a train to the destination's city (in2),
+ *  each with the trains, leaving out trains that run all the way. */
+function reachMaps(from: string, to: string) {
   const tab = timetable();
-  if (!tab) return [];
+  if (!tab) return null;
   const fromSet = cityCodes(from), toSet = new Set(cityCodes(to));
   const fromPlace = placeOf(from), toPlace = placeOf(to);
   const direct = new Set<string>();
@@ -118,7 +109,24 @@ export function rankCandidates(from: string, to: string): Candidate[] {
     }
     return n;
   };
-  const out1 = reach(fromSet, true), in2 = reach(toSet, false);
+  return { out1: reach(fromSet, true), in2: reach(toSet, false), fromPlace, toPlace };
+}
+
+/**
+ * Places B (a city, or a station outside the listed cities) where some train runs from -> B and another B -> to, using
+ * every station of the start, change and destination cities (a train into Chennai Egmore and one out of Chennai Central
+ * meet at "Chennai"). The code is the city's main station, which live searches use (RailKit also lists trains from the
+ * other stations of that city). The whole network counts: any station or city in any zone can be a change place.
+ *
+ * Score: trains each way (the smaller side) shrunk by the detour, (1 + detour / trip)^2, halved for stations that are not
+ * big junctions. Detours up to 40% of the trip (150 km at least) are kept; a big hub with 5+ trains each way may take a
+ * detour up to 1.2 times the trip, and the best such hub (trains / (1 + detour / trip)) is always in the top 4, so
+ * Madurai -> Bengaluru offers Chennai next to Erode and Salem.
+ */
+export function rankCandidates(from: string, to: string): Candidate[] {
+  const m = reachMaps(from, to);
+  if (!m) return [];
+  const { out1, in2, fromPlace, toPlace } = m;
   const directKm = Math.max(1, km(from, to));
   const all = [...out1.keys()].filter((p) => in2.has(p) && p !== fromPlace && p !== toPlace)
     .flatMap((place) => {
@@ -143,4 +151,49 @@ export function rankCandidates(from: string, to: string): Candidate[] {
 /** Codes of the best change places (see rankCandidates). */
 export function changeCandidates(from: string, to: string, limit = 5): string[] {
   return rankCandidates(from, to).slice(0, limit).map((c) => c.code);
+}
+
+/**
+ * Changes by road for a search, [A, B]: a train from -> A, the road from A to B (another town within NEARBY_KM in a
+ * straight line, e.g. Coimbatore Jn -> Mettupalayam for the Ooty train), then a train B -> to. Only where no train
+ * meets: A has no train on to the destination and no train from the start reaches B. Shortest road first (the road is
+ * the slow and costly part); a pair is kept only when it adds a train to the destination that a shorter road does not
+ * already offer. Detours as in rankCandidates. Straight-line km only, never a routing call.
+ */
+export function roadChangePairs(from: string, to: string, limit = 2): [string, string][] {
+  if (limit <= 0) return [];
+  const m = reachMaps(from, to);
+  if (!m) return [];
+  const { out1, in2, fromPlace, toPlace } = m;
+  const directKm = Math.max(1, km(from, to)), maxDetour = Math.max(150, 0.4 * directKm);
+  const pos = (place: string) => { const code = mainOf(place), s = station(code); return s ? { place, code, lat: s.lat, lon: s.lon } : undefined; };
+  const ends = [...out1.keys()].filter((p) => p !== fromPlace && p !== toPlace && !in2.has(p)).map(pos)
+    .filter((a): a is NonNullable<typeof a> => !!a && km(from, a.code) > 30);
+  const found: { a: string; b: string; roadKm: number; trains: Set<string> }[] = [];
+  for (const p2 of in2.keys()) {
+    if (p2 === fromPlace || p2 === toPlace || out1.has(p2)) continue;
+    const b = pos(p2);
+    if (!b) continue;
+    // A: the place with the most trains from the start (a big junction counts double) for its road distance, so
+    // Coimbatore Jn rather than a halt a few km nearer
+    let best: (typeof found)[number] & { score: number } | undefined;
+    for (const a of ends) {
+      if (Math.abs(a.lat - b.lat) > 0.6 || Math.abs(a.lon - b.lon) > 0.7) continue; // cheap box before the distance
+      const roadKm = distKm(a.lat, a.lon, b.lat, b.lon);
+      if (!(roadKm <= NEARBY_KM) || !canChange(a.code, b.code, station)) continue;
+      if (km(from, a.code) + roadKm + km(b.code, to) - directKm > maxDetour) continue;
+      const big = (cityProper(a.code)?.codes ?? [a.code]).some((c) => BIG_JUNCTIONS.has(c) || trainsAt(c).length >= HUB_TRAINS);
+      const score = (out1.get(a.place)!.size * (big ? 2 : 1)) / (1 + roadKm / 30);
+      if (!best || score > best.score) best = { a: a.code, b: b.code, roadKm, trains: in2.get(p2)!, score };
+    }
+    if (best) found.push(best);
+  }
+  const out: [string, string][] = [], offered = new Set<string>();
+  for (const f of found.sort((x, y) => x.roadKm - y.roadKm)) {
+    if ([...f.trains].every((no) => offered.has(no))) continue;
+    f.trains.forEach((no) => offered.add(no));
+    out.push([f.a, f.b]);
+    if (out.length === limit) break;
+  }
+  return out;
 }
