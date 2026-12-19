@@ -278,6 +278,11 @@ describe('words and view', () => {
     expect(itemText(hit, 'Kanpur Central', at, { avgMin: 10, runs: 20 }).text).not.toMatch(/late lately/);
     expect(itemText(hit, 'Kanpur Central', at, { avgMin: 90, runs: 2 }).text).not.toMatch(/late lately/);
     expect(itemText({ kind: 'heat', level: 'watch', value: 45.6 }, 'Jhansi', at).text).toBe('Extreme heat (46 °C) forecast near Jhansi around 4 AM.');
+    // RailKit's per-station averages: the hazard's own station when the record has it
+    const rec = { avgMin: 20, runs: 85, stations: { CNB: 64, ETW: 5 } };
+    expect(itemText(hit, 'Kanpur Central', at, rec, 'CNB').text).toBe('Dense fog forecast near Kanpur Central around 4 AM. This train has often been late here lately (64 min on average over 85 runs).');
+    expect(itemText(hit, 'Etawah', at, rec, 'ETW').text).toBe('Dense fog forecast near Etawah around 4 AM.'); // 5 min there: no claim
+    expect(itemText(hit, 'Tundla', at, rec, 'TDL').text).toMatch(/often run late lately \(20 min on average over 85 runs\)/);
     expect(itemText(hit, 'Kanpur Central', at).textHi).toBe('Kanpur Central के पास सुबह 4 बजे के आसपास घने कोहरे का अनुमान।');
   });
   it("uses the leg's RailKit history, else the train's own record (last 30 days)", async () => {

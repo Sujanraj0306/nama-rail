@@ -86,7 +86,7 @@ export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
  * A trip leg as stored: the engine's Leg plus the ticket class, the run's start date (for live status), where its times
  * came from, the last live reading time, and the train's actual arrival at `to` once known.
  */
-export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: ScheduleSource; checkedAt?: number; arrivedAt?: number };
+export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: ScheduleSource; checkedAt?: number; arrivedAt?: number; history?: TrainHistory; historyAt?: number };
 export interface PnrInfo { pnr: string; trainNo: string; trainName?: string; from: string; to: string; date: string; schedDep?: number; schedArr?: number; cls?: string; status?: string; chartPrepared?: boolean }
 export interface TrainOption {
   trainNo: string; trainName: string; from: string; to: string; fromName?: string; toName?: string;
@@ -294,6 +294,56 @@ export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: 
 
 export async function liveStatus(trainNo: string, startDateYmd: string, leg?: { from: string; to: string }): Promise<Observation | null> {
   return (await liveFeed(trainNo, startDateYmd, leg)).obs;
+}
+
+// ---------- Live Train Map: every running train's position in one call ----------
+
+/** Where a run is now (Live Train Map). runDate = the run's start date (YYYY-MM-DD), as on a leg. */
+export interface LivePos { trainNo: string; runDate: string; stnCode: string; lat: number; lon: number; nextCode?: string; nextLat?: number; nextLon?: number; at: number; sweepAt: number }
+const dmyToYmd = (s: unknown) => { const m = String(s ?? '').match(/^(\d{2})-(\d{2})-(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : undefined; };
+/** The runs asked for (`want`: "<trainNo>#<runDate>") from a Live Train Map answer; stale snapshots give nothing. */
+export function parseLiveMap(d: any, want: Set<string>): LivePos[] {
+  if (!d || d.stale === true) return [];
+  const sweepAt = Date.parse(String(d.lastSweepAt ?? '')) || 0;
+  const out: LivePos[] = [];
+  for (const t of Array.isArray(d.trains) ? d.trains : []) {
+    const trainNo = String(t?.trainNo ?? ''), runDate = dmyToYmd(t?.journeyDate);
+    if (!runDate || !want.has(`${trainNo}#${runDate}`)) continue;
+    const c = t.currentStation, n = t.upcomingStation;
+    const lat = num(c?.lat), lon = num(c?.lon);
+    if (lat === undefined || lon === undefined || !c?.code) continue;
+    out.push({ trainNo, runDate, stnCode: String(c.code), lat, lon, sweepAt, at: Date.parse(String(t.lastChangedAt ?? '')) || sweepAt,
+      ...(n?.code && num(n.lat) !== undefined && num(n.lon) !== undefined ? { nextCode: String(n.code), nextLat: num(n.lat), nextLon: num(n.lon) } : {}) });
+  }
+  return out;
+}
+/** One Live Train Map call (no cache row: the caller stores the runs it wants). Null when RailKit is not available. */
+export async function liveMapPositions(want: Set<string>): Promise<LivePos[] | null> {
+  if (!want.size) return [];
+  const r = await call('getLiveTrainMap', [], 0, { cache: false, timeoutMs: 15_000, trim: (d) => ({ stale: d?.stale, lastSweepAt: d?.lastSweepAt, trains: parseLiveMap(d, want) }) });
+  return r?.ok ? (r.data?.trains ?? []) : null;
+}
+
+// ---------- A train's record: average delays over its last 3 months of runs ----------
+
+export interface TrainHistory { runs: number; avgDelayMin: number; avgArrDelayMin?: number; from: string; to: string; stations?: Record<string, number> }
+const dmy = (s: unknown) => dmyToYmd(s) ?? '';
+/** getTrainDelays answer -> averages; `stops` keeps only those stations' average arrival delays. */
+export function parseDelays(d: any, stops?: string[]): TrainHistory | null {
+  const runs = num(d?.summary?.totalRuns), avg = num(d?.summary?.averageDelayMinutes);
+  if (!runs || avg === undefined) return null;
+  const keep = stops ? new Set(stops) : undefined, stations: Record<string, number> = {};
+  for (const st of Array.isArray(d?.stations) ? d.stations : []) {
+    const v = num(st?.arrival?.averageDelayMinutes) ?? num(st?.departure?.averageDelayMinutes);
+    if (st?.stationCode && v !== undefined && (!keep || keep.has(st.stationCode))) stations[st.stationCode] = Math.round(v);
+  }
+  const arr = num(d?.summary?.averageDestinationArrivalDelayMinutes);
+  return { runs, avgDelayMin: Math.round(avg), ...(arr !== undefined ? { avgArrDelayMin: Math.round(arr) } : {}), from: dmy(d?.period?.fromDate), to: dmy(d?.period?.toDate), ...(Object.keys(stations).length ? { stations } : {}) };
+}
+/** Cached a day per train. Null when unknown (no runs in 3 months, RailKit down). */
+export async function trainHistory(trainNo: string, stops?: string[]): Promise<TrainHistory | null> {
+  const r = await call('getTrainDelays', [trainNo], 86400);
+  return r?.ok ? parseDelays(r.data, stops) : null;
 }
 
 // ---------- Trains between stations, fares, seats ----------

@@ -241,20 +241,28 @@ const NAMES: Record<WxKind, { en: [string, string]; hi: [string, string] }> = {
   heat: { en: ['Extreme heat', 'Severe heat'], hi: ['भीषण गर्मी', 'बहुत भीषण गर्मी'] },
   snow: { en: ['Snow', 'Heavy snow'], hi: ['बर्फ़बारी', 'बहुत बर्फ़बारी'] },
 };
-/** How late a train has run lately, when the data is there (legs[].history from RailKit, else its track record). */
-export interface LateRecord { avgMin: number; runs: number }
+/**
+ * How late a train has run lately, when the data is there: legs[].history (RailKit getTrainDelays, 3 months; `stations` =
+ * average arrival delay at the leg's stops), else its own track record. Never invented: no data, no claim.
+ */
+export interface LateRecord { avgMin: number; runs: number; stations?: Record<string, number> }
 export const oftenLate = (r: LateRecord | undefined): r is LateRecord => !!r && r.runs >= WX.lateRuns && r.avgMin >= WX.lateAvgMin;
 
-/** The warning line, in English and Hindi: hazard, place and time, plus how late this train has run (only when known). */
-export function itemText(hit: WxHit, place: string, at: number, late?: LateRecord): { text: string; textHi: string } {
+/**
+ * The warning line, in English and Hindi: hazard, place and time, plus how late this train has run (only when known;
+ * at the hazard's station itself when the record has that station).
+ */
+export function itemText(hit: WxHit, place: string, at: number, late?: LateRecord, code?: string): { text: string; textHi: string } {
   const w = hit.level === 'warning' ? 1 : 0;
   const heat = hit.kind === 'heat' && hit.value !== undefined ? ` (${Math.round(hit.value)} °C)` : '';
   let text = `${NAMES[hit.kind].en[w]}${heat} forecast near ${place} around ${hourText(at, 'en')}.`;
   let textHi = `${place} के पास ${hourText(at, 'hi')} के आसपास ${NAMES[hit.kind].hi[w]}${heat} का अनुमान।`;
-  if (oftenLate(late)) {
-    const avg = Math.round(late.avgMin);
-    text += ` This train has often run late lately (${avg} min on average over ${late.runs} runs).`;
-    textHi += ` यह ट्रेन हाल में अक्सर देर से चली है (${late.runs} बार में औसतन ${avg} मिनट)।`;
+  const here = code !== undefined && typeof late?.stations?.[code] === 'number' ? late.stations[code] : undefined;
+  const rec = late && here !== undefined ? { ...late, avgMin: here } : late;
+  if (oftenLate(rec)) {
+    const avg = Math.round(rec.avgMin);
+    text += here !== undefined ? ` This train has often been late here lately (${avg} min on average over ${rec.runs} runs).` : ` This train has often run late lately (${avg} min on average over ${rec.runs} runs).`;
+    textHi += here !== undefined ? ` यह ट्रेन हाल में यहाँ अक्सर देर से पहुँची है (${rec.runs} बार में औसतन ${avg} मिनट)।` : ` यह ट्रेन हाल में अक्सर देर से चली है (${rec.runs} बार में औसतन ${avg} मिनट)।`;
   }
   return { text, textHi };
 }
@@ -271,7 +279,7 @@ export function buildItems(points: WxPoint[], got: (WxReading | null)[], late: R
   return [...best.values()]
     .sort((a, b) => rank(b.hit.level) - rank(a.hit.level) || a.p.due - b.p.due)
     .slice(0, 4)
-    .map(({ p, hit }) => ({ legId: p.legId, kind: hit.kind, level: hit.level, code: p.code, place: p.name, at: nearestHour(p.due), ...itemText(hit, p.name, nearestHour(p.due), late[p.trainNo]) }));
+    .map(({ p, hit }) => ({ legId: p.legId, kind: hit.kind, level: hit.level, code: p.code, place: p.name, at: nearestHour(p.due), ...itemText(hit, p.name, nearestHour(p.due), late[p.trainNo], p.code) }));
 }
 
 /** A signature of the trains a check was for. */
@@ -300,9 +308,9 @@ async function lateRecords(legs: Leg[], now: number): Promise<Record<string, Lat
   const out: Record<string, LateRecord | undefined> = {};
   for (const l of legs) {
     if (l.trainNo in out) continue;
-    const h = (l as Leg & { history?: { runs?: number; avgDelayMin?: number; avgArrDelayMin?: number } }).history;
+    const h = (l as Leg & { history?: { runs?: number; avgDelayMin?: number; avgArrDelayMin?: number; stations?: Record<string, number> } }).history;
     const avg = h?.avgArrDelayMin ?? h?.avgDelayMin;
-    if (h && typeof avg === 'number' && typeof h.runs === 'number') { out[l.trainNo] = { avgMin: avg, runs: h.runs }; continue; }
+    if (h && typeof avg === 'number' && typeof h.runs === 'number') { out[l.trainNo] = { avgMin: avg, runs: h.runs, ...(h.stations ? { stations: h.stations } : {}) }; continue; }
     const since = new Date(now - 30 * DAY).toISOString().slice(0, 10);
     const rows = (await query<{ sk: string; delayMin: number }>(`RECORD#${l.trainNo}`, undefined, { desc: true, limit: 10 }).catch(() => []))
       .filter((r) => r.sk >= since && typeof r.delayMin === 'number');

@@ -130,6 +130,13 @@ Every unit builds against this file. If you must change a shape here, keep it ba
 - `GET /trips/:token` view adds: `tracking: { from: epoch, started: boolean }`, `dataNote?: string`,
   `legs[].scheduleSource: 'live'|'railkit'|'timetable2016'|'demo'`, `legs[].checkedAt?`,
   `arrivals: [{ code, name, etaAt, minutesAway, final: boolean }]` (stations where the user gets down).
+- `GET /trips/:token` (19 Dec, Group 0) also carries `position?: { trainNo, legId, lat, lon, stnCode, stnName?, nextCode?, nextName?,
+  nextLat?, nextLon?, at, sweepAt, source: 'live-map' }`: the running train's station and the next one from RailKit's Live
+  Train Map, only when its snapshot is under 15 min old (real trips; the tick calls the map at most every 5 min, one call
+  for every tracked run, and keeps `LIVEPOS#<trainNo>#<runDate>` for an hour). `legs[].history?: { runs, avgDelayMin,
+  avgArrDelayMin?, from, to, stations? }`: the train's average delays over its last 3 months (RailKit `getTrainDelays`,
+  fetched by the tick once per leg, cached a day per train, retried every 12 h when unknown; `stations` = average arrival
+  delay at this leg's stops). Live status (`trackTrainV2`) stops say `arrived` for reached stops and may carry `platform`.
   New, optional (Group 5): `weather?: { level: 'none'|'watch'|'warning', items: [{ legId, kind: 'fog'|'rain'|'storm'|'heat'|'snow',
   level: 'watch'|'warning', place, at (epoch ms, the hour), text, textHi }], checkedAt, credit: 'Weather data by Open-Meteo.com',
   sample?: true }`. Absent before the first check (or right after the trains changed); `level` is the worst item; items an
