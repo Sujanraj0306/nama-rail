@@ -39,7 +39,10 @@ export interface TripView { token: string; code: string; /** read-only token for
   /** weather watch along the route (Open-Meteo; the demo: a sample). Never part of `level`. */
   weather?: WeatherView;
   /** this account or phone may delete the trip (DELETE /trips/:token); else only "Remove" (off this phone and out of the account) */
-  canDelete?: boolean }
+  canDelete?: boolean;
+  /** "Call me before my station" for this trip: only for the signed-in owner (docs/BUILD-CONTRACT.md) */
+  callReminder?: CallReminder }
+export interface CallReminder { on: boolean; night: boolean; lastError?: 'unverified' | 'cap' | 'failed' }
 /** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md) */
 export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow' | 'landslide' | 'flood';
 /** an official warning on the route (NDMA SACHET), exactly as published, with its source */
@@ -186,6 +189,9 @@ export const api = {
   trip: (token: string) => cachedView(`/trips/${token}`, `trip:${token}`),
   /** the family's read-only view (no trip token, code or PNR in it) */
   family: (fam: string) => cachedView(`/f/${fam}`, `fam:${fam}`),
+  /** the call reminder switch for this trip (signed in; the trip becomes this account's if it has no owner) */
+  setCall: (token: string, b: { on: boolean; night: boolean; lang?: string }) => req<{ callReminder: CallReminder }>('PUT', `/trips/${token}/call`, b),
+  testCall: (token: string) => req<{ ok: boolean; error?: string; callReminder: CallReminder }>('POST', `/trips/${token}/call/test`, {}),
   track: (token: string) => req<{ tracking: { from: number; started: boolean } }>('POST', `/trips/${token}/track`, {}),
   split: (token: string, legId: string) => req<{ token: string; code: string }>('POST', `/trips/${token}/split`, { legId }),
   merge: (a: string, b: string) => req<{ token: string; code: string; warnings: string[] }>('POST', '/trips/merge', { tokens: [a, b] }),

@@ -67,6 +67,11 @@ jobs:
           WA_APP_SECRET: ${{ secrets.WA_APP_SECRET }}
           GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
           SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
+          TWILIO_WA_FROM: ${{ secrets.TWILIO_WA_FROM }}
+          TWILIO_WA_JOIN: ${{ secrets.TWILIO_WA_JOIN }}
         run: |
           P=("LlmProvider=${{ vars.LLM_PROVIDER || 'off' }}")
           [ -n "$ANTHROPIC_API_KEY" ] && P=("AnthropicKey=$ANTHROPIC_API_KEY" "LlmProvider=${{ vars.LLM_PROVIDER || 'anthropic' }}")
@@ -82,6 +87,13 @@ jobs:
           [ -n "${{ vars.BEDROCK_MODEL }}" ] && P+=("BedrockModel=${{ vars.BEDROCK_MODEL }}")
           [ -n "$GOOGLE_MAPS_KEY" ] && P+=("GoogleMapsKey=$GOOGLE_MAPS_KEY")
           [ -n "$SEARCH_API_KEY" ] && P+=("SearchApiKey=$SEARCH_API_KEY")
+          # Twilio voice calls ("Call me before my station"); unset: no calls, the in-app alarm still rings
+          [ -n "$TWILIO_ACCOUNT_SID" ] && P+=("TwilioAccountSid=$TWILIO_ACCOUNT_SID")
+          [ -n "$TWILIO_AUTH_TOKEN" ] && P+=("TwilioAuthToken=$TWILIO_AUTH_TOKEN")
+          [ -n "$TWILIO_FROM" ] && P+=("TwilioFrom=$TWILIO_FROM")
+          [ -n "$TWILIO_WA_FROM" ] && P+=("TwilioWaFrom=$TWILIO_WA_FROM")
+          [ -n "$TWILIO_WA_JOIN" ] && P+=("TwilioWaJoin=$TWILIO_WA_JOIN")
+          [ -n "${{ vars.TWILIO_DAILY_CAP }}" ] && P+=("TwilioDailyCap=${{ vars.TWILIO_DAILY_CAP }}")
           [ -n "${{ vars.SEARCH_PROVIDER }}" ] && P+=("SearchProvider=${{ vars.SEARCH_PROVIDER }}")
           # the RailKit plan's monthly calls (the app stops at 90%); set the variable to the plan's real size, e.g. 50
           [ -n "${{ vars.RAILKIT_MONTHLY_LIMIT }}" ] && P+=("RailkitMonthlyLimit=${{ vars.RAILKIT_MONTHLY_LIMIT }}")

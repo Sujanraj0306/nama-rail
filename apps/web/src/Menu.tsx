@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { callText } from './i18n-call';
 import { navigate } from './nav';
 import { acct } from './i18n-account';
 import type { Lang } from './i18n';
@@ -97,6 +98,7 @@ export function AccountMenu({ lang }: { lang: Lang }) {
             {wa ? <button className="item" onClick={() => { close(); openOnboarding(); }}><Icon name="message" size={18} />{t.waSetup}</button> : <ComingSoon lang={lang} id="menu-soon" />}
             {toMove.length > 0 && <button className="item" onClick={() => { close(); openMoveTrips(toMove); }}><Icon name="ticket" size={18} />{t.moveMenu}</button>}
             <button className="item" onClick={() => go('/privacy')}><Icon name="shield" size={18} />{t.privacy}</button>
+            <p className="small muted reminders">{callText(lang).reminders}</p>
             <DeleteAccount lang={lang} onDone={setNote} />
             <button className="item" onClick={async () => { await signOut(); setNote(''); btn.current?.focus(); }}><Icon name="logout" size={18} />{t.signOut}</button>
           </> : <>
@@ -104,6 +106,7 @@ export function AccountMenu({ lang }: { lang: Lang }) {
             <button className="primary wide" onClick={() => go(`/login?next=${encodeURIComponent(location.pathname)}`)}><Icon name="user" size={17} />{t.signIn}</button>
             {!wa && <ComingSoon lang={lang} id="menu-soon" />}
             <button className="item" onClick={() => go('/privacy')}><Icon name="shield" size={18} />{t.privacy}</button>
+            <p className="small muted reminders">{callText(lang).reminders}</p>
           </>}
         </div>
       )}

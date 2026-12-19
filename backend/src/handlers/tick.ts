@@ -4,6 +4,7 @@ import { evaluate, fillHistory, fillPaths, fillReliability, pendingPnrDue, relia
 import { duePairs } from '../road';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
+import { sendCalls } from '../callreminder';
 import { weatherStep } from '../weather';
 import { sendFacts } from '../facts';
 import type { Observation } from '@nama/engine';
@@ -78,6 +79,7 @@ export async function handler() {
       // a page read of a demo trip may raise the same alert from the same copy: notifyOnce sends it once
       for (const al of ev.alerts) { t.alerts.push(al); sent += (await notifyOnce(t, al)).length; }
       sent += (await sendArrivals(t, ev)).sent; // "your station is coming"
+      try { sent += await sendCalls(t, ev); } catch (e) { console.error('tick call', t.token.slice(0, 4), (e as Error)?.message); } // "call me before my station"
       t.alerts = t.alerts.slice(-30);
       if (t.demo && ev.now > t.legs[t.legs.length - 1].schedArr + 3_600_000) { await del(ACTIVE, t.token); }
       // only the fields this run changed, and never over a split, merge or added train that landed while it waited
