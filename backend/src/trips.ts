@@ -73,8 +73,85 @@ async function save(t: TripMeta, isNew = false): Promise<boolean> {
   // demo: the tick handles real trips first (handlers/tick.ts)
   await put({ pk: ACTIVE, sk: t.token, end, ttl: Math.floor(end / 1000) + 86400, ...(t.demo ? { demo: true } : {}) });
   if (t.family) await put({ pk: `FAMILY#${t.family}`, sk: 'META', token: t.token, ttl: (t as TripMeta & { ttl?: number }).ttl });
+  for (const pk of scopeKeys(t)) await put({ pk, sk: t.token, ttl: (t as TripMeta & { ttl?: number }).ttl }); // for duplicates
   for (const l of t.legs.slice(0, -1)) await queueHotels(l.to); // hotels near each change station, fetched by the hotels function
   return true;
+}
+
+/**
+ * Trips by who made them, to find duplicates: TRIPS#U:<phone> / <token> (the owning account) and TRIPS#D:<device> /
+ * <token> (the phone that made it). Written on every save, removed with the trip.
+ */
+const scopeKeys = (x: { owner?: string; device?: string }) => [x.owner ? `TRIPS#U:${x.owner}` : '', validDevice(x.device) ? `TRIPS#D:${x.device}` : ''].filter(Boolean);
+/** One train of a trip, for duplicates: train number, the day it leaves the boarding station (IST), from and to. */
+export const legSig = (l: Leg) => `${l.trainNo}|${istYmd(l.schedDep)}|${l.from}|${l.to}`;
+/** The trains of a trip, in any order. */
+export const tripSig = (legs: Leg[]) => legs.map(legSig).sort().join(',');
+
+/**
+ * The caller's trips (owner account and/or this device) with exactly these trains, oldest first. Only trips the caller
+ * could change (no owner, or the caller's account); never the demo or an ended trip.
+ */
+async function sameTrips(sig: string, owner?: string, device?: string): Promise<TripMeta[]> {
+  const tokens = new Set<string>();
+  for (const pk of scopeKeys({ owner, device })) for (const r of await query<{ sk: string }>(pk)) tokens.add(r.sk);
+  // trips linked to the account before the index existed (accounts.ts USER#<phone> / TRIP#<token>)
+  if (owner) for (const r of await query<{ sk: string }>(`USER#${owner}`, 'TRIP#')) tokens.add(r.sk.slice(5));
+  const out: TripMeta[] = [];
+  for (const tok of [...tokens].slice(0, 60)) {
+    const t = await load(tok);
+    if (t && !t.demo && !t.ended && (!t.owner || t.owner === owner) && t.legs.length && tripSig(t.legs) === sig) out.push(t);
+  }
+  return out.sort((a, b) => a.createdAt - b.createdAt || (a.token < b.token ? -1 : 1));
+}
+
+/**
+ * Every row of a trip: its own rows (META, OBS#, PUSH#, WA#, ...), ACTIVE, CODE#, FAMILY#, the duplicate index, the
+ * WhatsApp number links that point at it and the account links ("My trips") of its owner, its WhatsApp numbers and `also`.
+ */
+async function removeTripRows(t: TripMeta, also?: string) {
+  await del(t.pk, 'META'); // first: a concurrent write (writeTrip needs the item) can no longer bring it back
+  const rows = await query<{ pk: string; sk: string; phone?: string }>(`TRIP#${t.token}`);
+  const phones = new Set([t.owner, also].filter((x): x is string => !!x));
+  for (const r of rows) {
+    if (r.sk.startsWith('WA#') && r.phone) {
+      phones.add(`+${r.phone}`);
+      const link = await get<{ token?: string }>(`PHONE#${r.phone}`, 'META');
+      if (link?.token === t.token) await del(`PHONE#${r.phone}`, 'META');
+    }
+    await del(r.pk, r.sk);
+  }
+  for (const p of phones) await del(`USER#${p}`, `TRIP#${t.token}`);
+  for (const pk of scopeKeys(t)) await del(pk, t.token);
+  await del(ACTIVE, t.token);
+  await del(`CODE#${t.code}`, 'META');
+  if (t.family) await del(`FAMILY#${t.family}`, 'META');
+}
+
+/**
+ * Who may delete a trip: its account (signed in with the number it belongs to); a trip without an account, the phone
+ * that made it (X-Device-Id); a trip with neither (made before device ids), whoever holds its link, as for split and
+ * merge, but never a demo. The family link is another token and can never reach this.
+ */
+export function mayDelete(t: TripMeta, phone?: string, device?: string): boolean {
+  if (t.owner) return t.owner === phone;
+  if (t.device) return t.device === device;
+  return !t.demo;
+}
+
+/**
+ * DELETE /trips/:token. A caller who may not delete it but has it in their account's "My trips" only loses that link
+ * (`unlinked: true`); anyone else gets 403.
+ */
+export async function deleteTrip(token: string, phone?: string, device?: string): Promise<{ deleted: boolean; unlinked?: true }> {
+  const t = await load(token);
+  if (!t) throw new UserError('Trip not found', 404);
+  if (!mayDelete(t, phone, validDevice(device))) {
+    if (phone && (await get(`USER#${phone}`, `TRIP#${token}`))) { await del(`USER#${phone}`, `TRIP#${token}`); return { deleted: false, unlinked: true }; }
+    throw new UserError('Only the phone or account that added this trip can delete it.', 403, 'delete-not-allowed');
+  }
+  await removeTripRows(t, phone);
+  return { deleted: true };
 }
 export const load = (token: string) => get<TripMeta>(`TRIP#${token}`, 'META');
 
@@ -406,20 +483,39 @@ export async function createTrip(input: CreateInput) {
     const r = await roadsOf(legs);
     const c = sortAndCheck(legs, roadLookup(r.roads));
     warnings.push(...c.warnings, ...c.broken.filter((b) => !c.warnings.some((w) => w.startsWith(b.slice(0, -1)))));
-    const t = await newTrip(legs, { lang: input.lang, owner: input.owner, device: input.device, ...r });
+    const { t, duplicate } = await newOrSame(legs, { lang: input.lang, owner: input.owner, device: input.device, ...r });
+    if (duplicate) return { token: t.token, code: t.code, warnings: [] as string[], trips: [{ token: t.token, code: t.code, duplicate }], duplicate };
     return { token: t.token, code: t.code, warnings, trips: [{ token: t.token, code: t.code }] };
   }
   const groups = groupLegs(legs, station) as TripLeg[][];
   if (groups.length > 1) warnings.push(`These tickets do not connect, so they are saved as ${groups.length} separate trips.`);
-  const trips: { token: string; code: string }[] = [];
+  const trips: { token: string; code: string; duplicate?: true }[] = [];
   for (const g of groups) {
     const r: Pick<TripMeta, 'roads' | 'roadTried'> = g.length > 1 ? await roadsOf(g) : {};
     const { legs: sorted, warnings: w } = sortAndCheck(g, roadLookup(r.roads)); // groups connect by construction (groupLegs)
-    const t = await newTrip(renumber(sorted as TripLeg[]), { lang: input.lang, owner: input.owner, device: input.device, ...r });
-    warnings.push(...w);
-    trips.push({ token: t.token, code: t.code });
+    const { t, duplicate } = await newOrSame(renumber(sorted as TripLeg[]), { lang: input.lang, owner: input.owner, device: input.device, ...r });
+    if (!duplicate) warnings.push(...w);
+    trips.push({ token: t.token, code: t.code, ...(duplicate ? { duplicate } : {}) });
   }
-  return { token: trips[0].token, code: trips[0].code, warnings, trips };
+  // every trip was already there: the app opens it and says so ("You already have this trip.")
+  const duplicate = trips.every((x) => x.duplicate);
+  return { token: trips[0].token, code: trips[0].code, warnings: duplicate ? [] : warnings, trips, ...(duplicate ? { duplicate: true as const } : {}) };
+}
+
+/**
+ * A new trip for these trains, or the caller's own trip with the same trains (same account or same phone; `duplicate`).
+ * Two requests at once (a double tap) can both find none: each looks again after saving, and the newer trip goes.
+ * Without an account or a device id there is nothing to compare with, and a new trip is made.
+ */
+async function newOrSame(legs: TripLeg[], opts: Parameters<typeof newTrip>[1]): Promise<{ t: TripMeta; duplicate?: true }> {
+  const keyed = !!opts.owner || !!validDevice(opts.device), sig = tripSig(legs);
+  if (keyed) { const [old] = await sameTrips(sig, opts.owner, opts.device); if (old) return { t: old, duplicate: true }; }
+  const t = await newTrip(legs, opts);
+  if (keyed) {
+    const [first] = await sameTrips(sig, opts.owner, opts.device);
+    if (first && first.token !== t.token) { await removeTripRows(t); return { t: first, duplicate: true }; }
+  }
+  return { t };
 }
 
 /** Start tracking now (otherwise it starts 2 h before the first train). */
@@ -466,8 +562,10 @@ export async function mergeTrips(tokens: unknown, by?: string) {
     if (a.demo || b.demo) throw new UserError('The demo trip cannot be merged.');
     if (a.owner && b.owner && a.owner !== b.owner) throw new UserError('These trips belong to different accounts.', 403);
     assertCanChange(a, by); assertCanChange(b, by);
-    if (a.legs.length + b.legs.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
-    const c = sortAndCheck([...a.legs, ...b.legs]);
+    // a train both trips have is kept once (the same train added twice, e.g. by "Add the next train")
+    const have = new Set(a.legs.map(legSig)), extra = b.legs.filter((l) => !have.has(legSig(l)));
+    if (a.legs.length + extra.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
+    const c = sortAndCheck([...a.legs, ...extra]);
     if (c.broken.length) throw notConnected(c.broken);
     warnings = c.warnings;
     const trackingFrom = Math.min(a.trackingFrom ?? defaultTrackingFrom(a.legs), b.trackingFrom ?? defaultTrackingFrom(b.legs));
@@ -483,12 +581,14 @@ export async function mergeTrips(tokens: unknown, by?: string) {
     if (link?.token === b.token) await put({ ...(link as any), pk: `PHONE#${r.phone}`, sk: 'META', token: a.token });
   }
   for (const r of await query<any>(`TRIP#${b.token}`)) await del(r.pk, r.sk);
+  for (const pk of scopeKeys(b)) await del(pk, b.token);
   await del(ACTIVE, b.token);
   await del(`CODE#${b.code}`, 'META');
   if (b.family) await del(`FAMILY#${b.family}`, 'META');
   return { token: a.token, code: a.code, warnings };
 }
 
+export const ALREADY_IN_TRIP = 'This train is already in this trip.';
 export async function addLegs(token: string, input: { text?: string; pnrs?: string[] }, by?: string) {
   const first = await load(token);
   if (!first) throw new UserError('Trip not found', 404);
@@ -501,8 +601,9 @@ export async function addLegs(token: string, input: { text?: string; pnrs?: stri
   const more = await legsFromInput(input.text, input.pnrs, first.legs.length); // slow (PNR lookups): before the write
   const { r: warnings } = await mutate(token, (t) => {
     check(t);
-    const known = new Set(t.legs.map((l) => l.pnr));
-    const add = more.filter((l) => !known.has(l.pnr));
+    // a PNR or a train the trip already has is not added again
+    const known = new Set(t.legs.map((l) => l.pnr).filter(Boolean)), same = new Set(t.legs.map(legSig));
+    const add = more.filter((l) => !(l.pnr && known.has(l.pnr)) && !same.has(legSig(l)));
     if (t.legs.length + add.length > MAX_LEGS) throw new UserError(`A trip can have up to ${MAX_LEGS} trains.`);
     const c = sortAndCheck([...t.legs, ...add]);
     if (c.broken.length) throw notConnected(c.broken);
@@ -511,7 +612,7 @@ export async function addLegs(token: string, input: { text?: string; pnrs?: stri
     const nextId = () => { while (ids.has(`L${++n}`)); ids.add(`L${n}`); return `L${n}`; };
     t.legs = (c.legs as TripLeg[]).map((l) => (add.includes(l) ? { ...l, id: nextId() } : l));
     t.trackingFrom = Math.min(t.trackingFrom ?? Infinity, defaultTrackingFrom(t.legs)); // an earlier train moves the start
-    return c.warnings;
+    return add.length ? c.warnings : [...c.warnings, ALREADY_IN_TRIP];
   });
   return { warnings };
 }

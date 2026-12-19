@@ -4,7 +4,7 @@ import { put, query, ttl } from '../db';
 import { notifyOnce, pushKey, vapid } from '../notify';
 import { buildRecovery } from '../recovery';
 import { stayFor } from '../stay';
-import { validDevice, addLegs, createTrip, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
+import { validDevice, addLegs, createTrip, deleteTrip, mayDelete, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
 import { parseIncoming } from '../whatsapp';
 import { handleIncoming } from '../bot';
@@ -152,7 +152,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
       const device = validDevice(header(e, 'x-device-id')) ?? validDevice(body?.device);
       const r = await createTrip({ text: body?.text, pnrs: body?.pnrs, demo: body?.demo, lang: body?.lang, trains: body?.trains, image: body?.image, owner: user?.phone, route: body?.route === true, device });
       if (user) await linkTrips(user.phone, [r.token, ...(r.trips ?? []).map((x) => x.token)]);
-      return json(201, r);
+      return json(r.duplicate ? 200 : 201, r); // duplicate: the caller's own trip with these trains, nothing new made
     }
     // family link: read-only, without the trip token or code (those can change the trip and follow it on WhatsApp)
     if (seg[0] === 'f' && seg[1] && seg.length === 2 && method === 'GET') {
@@ -163,12 +163,16 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     if (seg[0] === 'trips' && seg[1]) {
       let t = await load(seg[1]);
       if (!t) return json(404, { error: 'Trip not found' });
-      if (seg.length === 2 && method === 'GET') {
-        if (!t.family) { await familyToken(t); t = (await load(t.token)) ?? t; } // trips made before family links existed
-        return json(200, await liveView(t));
-      }
       // changes: a trip that belongs to an account only for that account (trips.ts assertCanChange)
       const by = async () => (await userFromRequest(e))?.phone;
+      const device = validDevice(header(e, 'x-device-id'));
+      if (seg.length === 2 && method === 'GET') {
+        if (!t.family) { await familyToken(t); t = (await load(t.token)) ?? t; } // trips made before family links existed
+        // canDelete: this caller (account or phone) may delete the trip; the app shows "Delete trip" only then
+        return json(200, { ...(await liveView(t)), canDelete: mayDelete(t, await by(), device) });
+      }
+      // the trip and all its rows; 404 once it is gone. Account, else the phone that made it (trips.ts mayDelete)
+      if (seg.length === 2 && method === 'DELETE') return json(200, await deleteTrip(t.token, await by(), device));
       if (seg[2] === 'legs' && method === 'POST') return json(200, await addLegs(t.token, body, await by()));
       if (seg[2] === 'legs' && seg[3] && method === 'DELETE') { await removeLeg(t.token, seg[3], await by()); return json(200, { ok: true }); }
       if (seg[2] === 'track' && method === 'POST') return json(200, await startTracking(t.token, await by()));
