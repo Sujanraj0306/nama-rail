@@ -73,3 +73,145 @@ describe('offline arrival alerts on the phone', () => {
     expect(localArrivals(v, localEvaluate(v, now, T0 + 300 * M, fixAt(431, now)), fixAt(431, now)).alerts).toEqual([]);
   });
 });
+
+import { freshLocalAlerts, legByClock, localAlertsFrom, offlineMarker, offlineSummary, onlineMarker, seedMonitorState, simStartFor } from './offline';
+
+/** A point `km` to the side of the straight line between Kanpur and Lucknow, at scheduled minute `min`. */
+const sideways = (min: number, km: number, at: number, extra: Partial<{ accuracyM: number; speedKmh: number }> = {}) => {
+  const f = fixAt(min, at);
+  return { ...f, lat: f.lat + km / 111, ...extra };
+};
+
+describe('offline tracking: the marker follows the GPS (root cause of the frozen marker)', () => {
+  // two long stretches with no halt in between: the old rule dropped any fix more than 3 km from the straight line
+  const longRoute = [
+    { code: 'NDLS', name: 'NEW DELHI', lat: 28.643, lon: 77.219, dep: T0 },
+    { code: 'CNB', name: 'KANPUR CENTRAL', lat: 26.454, lon: 80.351, arr: T0 + 330 * M, dep: T0 + 335 * M },
+  ];
+  const v = (): TripView => ({ ...cached(), legs: [{ ...cached().legs[0], to: 'CNB', toName: 'KANPUR CENTRAL', schedArr: T0 + 330 * M, stops: longRoute }] });
+  const along = (f: number, km: number, at: number) => ({ lat: 28.643 + (26.454 - 28.643) * f + km / 111, lon: 77.219 + (80.351 - 77.219) * f, at });
+
+  it('a fix 8 km off the straight line between two halts 400 km apart is used, and two fixes move the marker', () => {
+    const now = T0 + 120 * M;
+    const a = localEvaluate(v(), now, T0, along(0.3, 8, now));
+    expect(a.source).toBe('gps');
+    const b = localEvaluate(v(), now + 60_000, T0, along(0.32, 8, now + 60_000));
+    expect(b.source).toBe('gps');
+    const ma = offlineMarker(a)!, mb = offlineMarker(b)!;
+    expect(ma.kind).toBe('gps');
+    expect(mb.lat).not.toBe(ma.lat);
+    expect(b.progress!).toBeGreaterThan(a.progress!);
+  });
+
+  it('weak accuracy (inside a coach) or no fix for 2 minutes: the timetable with the last known delay', () => {
+    const now = T0 + 430 * M;
+    const weak = localEvaluate(cached(), now, T0 + 300 * M, { ...fixAt(430, now), accuracyM: 900 });
+    expect(weak.source).toBe('estimate');
+    expect(weak.gps).toBe('weak');
+    const stale = localEvaluate(cached(), now, T0 + 300 * M, fixAt(430, now - 3 * M));
+    expect(stale.gps).toBe('stale');
+    expect(stale.source).toBe('estimate');
+    expect(offlineMarker(stale)!.kind).toBe('estimate');
+    const good = localEvaluate(cached(), now, T0 + 300 * M, { ...fixAt(430, now), accuracyM: 40 });
+    expect(good.source).toBe('gps');
+  });
+
+  it('a good fix far from the route says so and falls back to the timetable', () => {
+    const now = T0 + 430 * M;
+    const r = localEvaluate(cached(), now, T0 + 300 * M, { lat: 19.07, lon: 72.87, at: now });
+    expect(r.source).toBe('estimate');
+    expect(r.offRoute).toBe(true);
+  });
+
+  it('a late train past its clock window is still found by GPS', () => {
+    const now = T0 + 450 * M + 2 * 3_600_000; // 2 h after the scheduled arrival, last known delay 0
+    expect(legByClock(cached(), now)?.id).toBe(undefined);
+    const r = localEvaluate(cached(), now, T0 + 300 * M, fixAt(440, now));
+    expect(r.runningLegId).toBe('L1');
+    expect(r.source).toBe('gps');
+    expect(r.delayMin!).toBeGreaterThan(100);
+  });
+
+  it('standing at a station before its departure is waiting, not early', () => {
+    const now = T0 + 320 * M; // Kanpur dep at 335
+    const r = localEvaluate(cached(), now, T0 + 300 * M, { lat: 26.454, lon: 80.351, at: now });
+    expect(r.source).toBe('gps');
+    expect(r.delayMin).toBe(0);
+  });
+});
+
+describe('offline panel summary', () => {
+  it('last station, next stop with distance and ETA, the get-down station, the delay and the change colour', () => {
+    const now = T0 + 380 * M;
+    const fix = sideways(370, 0, now, { speedKmh: 60 }); // the train is 10 min late between Kanpur and Lucknow
+    const view = { ...cached(), connections: [] };
+    const r = localEvaluate(view, now, T0 + 300 * M, fix);
+    const ar = localArrivals(view, r, fix);
+    const s = offlineSummary(view, r, fix, ar.arrivals)!;
+    expect(s.source).toBe('gps');
+    expect(s.last?.code).toBe('CNB');
+    expect(s.next).toBeUndefined(); // the next stop is where they get down: shown once, as the get-down station
+    expect(s.getDown?.code).toBe('LKO');
+    expect(s.getDown!.km).toBeGreaterThan(10);
+    expect(s.getDown!.km).toBeLessThan(60);
+    expect(s.getDown!.etaAt!).toBeGreaterThan(now);
+    expect(Math.abs(s.delayMin! - 10)).toBeLessThanOrEqual(1);
+    expect(s.lastLive).toEqual({ delayMin: 0, at: T0 + 300 * M });
+    expect(s.change?.code).toBe('LKO');
+    expect(['green', 'amber', 'orange', 'red']).toContain(s.change?.level);
+  });
+  it('before the last station: the next stop with its distance', () => {
+    const now = T0 + 200 * M;
+    const r = localEvaluate(cached(), now, T0 + 300 * M, null); // timetable estimate between Delhi and Kanpur
+    const s = offlineSummary(cached(), r, null)!;
+    expect(s.source).toBe('estimate');
+    expect(s.last?.code).toBe('NDLS');
+    expect(s.next?.code).toBe('CNB');
+    expect(s.next!.etaAt).toBe(T0 + 330 * M);
+  });
+});
+
+describe('online marker: never frozen between polls, live position when fresh', () => {
+  it('the estimate moves with the clock', () => {
+    const v = cached();
+    const a = onlineMarker(v, T0 + 100 * M, T0 + 100 * M)!, b = onlineMarker(v, T0 + 140 * M, T0 + 140 * M)!;
+    expect(a.kind).toBe('estimate');
+    expect(b.lat).not.toBe(a.lat);
+  });
+  it('a Live Train Map position under 15 min old is the marker, labelled live; older is ignored', () => {
+    const at = T0 + 200 * M;
+    const v = { ...cached(), position: { trainNo: '12554', legId: 'L1', lat: 27.1, lon: 79.9, stnCode: 'ETW', at, sweepAt: at, source: 'live-map' as const } };
+    expect(onlineMarker(v, at + 5 * M, at + 5 * M)).toMatchObject({ kind: 'live', lat: 27.1, lon: 79.9, at });
+    expect(onlineMarker(v, at + 20 * M, at + 20 * M)!.kind).toBe('estimate');
+  });
+});
+
+describe('no duplicate alerts offline and after reconnecting', () => {
+  it('going offline with the server at orange does not alert orange again', () => {
+    const v = cached();
+    const conn = { index: 0, at: 'LKO', level: 'orange' as const, alertLevel: 'orange' as const, marginMin: 5, expectedArr: T0 + 500 * M, expectedDep: T0 + 600 * M, projectedDelayMin: 50, nextDelayMin: 0, uncertain: false, dataAgeMin: 0, reason: 'late', dependsOnPlanB: false };
+    const view = { ...v, connections: [conn], legs: v.legs.map((l, i) => (i ? l : { ...l, delayMin: 50 })) };
+    expect(seedMonitorState(view)).toEqual({ conn: { 'L1>L2': { level: 'orange' } } });
+    const r = localEvaluate(view, T0 + 310 * M, T0 + 300 * M, null);
+    expect(r.alerts).toEqual([]);
+  });
+  it('an alert the server sent, or the phone showed in the last 3 h, is not shown again', () => {
+    const now = T0 + 400 * M;
+    const cands = localAlertsFrom([{ key: 'L1>L2', at: 'LKO', from: 'amber', to: 'orange', kind: 'worse', reason: 'x', time: now }], [{ key: '12554>LKO', legId: 'L1', code: 'LKO', name: 'Lucknow', final: false, threshold: 20, minutes: 20, etaAt: now, time: now }], now, 'gps');
+    expect(cands.map((a) => a.sig)).toEqual(['L1>L2:orange', 'arrive:12554>LKO:20']);
+    const server = [{ to: 'orange' as const, at: 'LKO', reason: 'x', time: now - M, kind: 'worse', key: 'L1>L2' }];
+    expect(freshLocalAlerts(cands, {}, server, now).map((a) => a.sig)).toEqual(['arrive:12554>LKO:20']);
+    expect(freshLocalAlerts(cands, { 'arrive:12554>LKO:20': now - 60 * M }, server, now)).toEqual([]);
+    expect(freshLocalAlerts(cands, { 'arrive:12554>LKO:20': now - 4 * 60 * M }, server, now).length).toBe(1);
+    expect(freshLocalAlerts([...cands, ...cands], {}, [], now).length).toBe(2);
+  });
+});
+
+describe('GPS replay start (test mode)', () => {
+  it('starts on the running leg at its timetable place; never on the demo', () => {
+    const s = simStartFor(cached(), T0 + 200 * M)!;
+    expect(s.stops[0].code).toBe('NDLS');
+    expect(s.progress).toBeGreaterThan(0);
+    expect(simStartFor({ ...cached(), demo: true }, T0 + 200 * M)).toBeNull();
+  });
+});
