@@ -6,6 +6,7 @@ import { Icon } from './Icon';
 import { DeleteAccount } from './Menu';
 import { useSession } from './session';
 import './account.css';
+import './screens-account.css';
 
 // Where the backend runs. One place to change if the stack is deployed to another region.
 const REGION = { en: 'Sydney, Australia', hi: 'सिडनी, ऑस्ट्रेलिया' };
@@ -106,7 +107,6 @@ export function Privacy({ lang }: { lang: Lang }) {
   const [note, setNote] = useState('');
   return (
     <main className="account privacy">
-      <button className="link" onClick={() => (history.length > 1 ? history.back() : navigate('/'))}><Icon name="back" size={16} />{lang === 'hi' ? 'वापस' : 'Back'}</button>
       <header className="privacy-head">
         <span className="wa-badge blue"><Icon name="lock" size={22} /></span>
         <h1>{p.title}</h1>
