@@ -45,3 +45,15 @@ describe('tiles along the route', () => {
     expect(wantTiles(v, null, env, now + 10 * 3_600_000)).toBe(false); // the trip is over
   });
 });
+
+import { tileBudget } from './tiles';
+describe('tile budget by connection', () => {
+  it('mobile data or a slow network saves fewer tiles and bytes than Wi-Fi; unknown (iPhone) is treated as Wi-Fi', () => {
+    const wifi = tileBudget({ type: 'wifi', effectiveType: '4g' });
+    expect(wifi.cap).toBe(400);
+    expect(wifi.maxBytes).toBe(30 * 1024 * 1024);
+    expect(tileBudget({ type: 'cellular', effectiveType: '4g' })).toEqual({ cap: 150, maxBytes: 8 * 1024 * 1024 });
+    expect(tileBudget({ effectiveType: '3g' }).cap).toBe(150);
+    expect(tileBudget(undefined)).toEqual(wifi);
+  });
+});

@@ -75,6 +75,6 @@ export function OfflineReady({ view, token, t, lang }: { view: TripView; token: 
   }, [token]);
   const stations = new Set(view.legs.flatMap((l) => (l.stops ?? []).map((s) => s.code))).size;
   const d = view.legs.filter((l) => l.delayMin !== undefined && l.dataAt).sort((a, b) => b.dataAt! - a.dataAt!)[0];
-  const parts = [t.savedTrains(view.legs.length, stations), d ? t.savedDelay(delayText(d.delayMin, t, lang), time(d.dataAt!, lang)) : '', tiles?.ok ? t.savedMap(tiles.ok) : t.savedPlain];
+  const parts = [t.savedTrains(view.legs.length, stations), d ? t.savedDelay(delayText(d.delayMin, t, lang), time(d.dataAt!, lang)) : '', tiles?.ok ? t.savedMap(tiles.ok, tiles.bytes ? Math.max(1, Math.round(tiles.bytes / 1048576)) : undefined) : t.savedPlain];
   return <p className="small saved-off"><Icon name="check" size={14} /><span><b>{t.savedOffline}:</b> {parts.filter(Boolean).join(' · ')}</span></p>;
 }

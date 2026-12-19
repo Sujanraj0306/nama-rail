@@ -21,25 +21,32 @@ registerRoute(({ url }) => url.hostname.endsWith('openfreemap.org'), async (o) =
   return saved ?? seenTiles.handle({ request: o.request, event: o.event as ExtendableEvent });
 });
 
-/** Fetch the route's tiles (4 at a time, OpenFreeMap only) into 'route-tiles'; answer { ok, failed } on the port. */
-async function saveTiles(urls: unknown, port?: MessagePort) {
+/**
+ * Fetch the route's tiles (4 at a time, OpenFreeMap only) into 'route-tiles', stopping once `maxBytes` were downloaded
+ * (30 MB at most); answer { ok, failed, bytes } on the port.
+ */
+async function saveTiles(urls: unknown, port?: MessagePort, maxBytes?: unknown) {
   const list = (Array.isArray(urls) ? urls : []).filter((u): u is string => typeof u === 'string' && /^https:\/\/[a-z0-9.-]*openfreemap\.org\//.test(u)).slice(0, 500);
+  const budget = Math.min(30 * 1024 * 1024, typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : 30 * 1024 * 1024);
   const cache = await caches.open(ROUTE_TILES);
-  let ok = 0, failed = 0, i = 0;
+  let ok = 0, failed = 0, i = 0, bytes = 0;
   const worker = async () => {
-    while (i < list.length) {
+    while (i < list.length && bytes < budget) {
       const u = list[i++];
       try {
         if (await cache.match(u, { ignoreVary: true })) { ok++; continue; }
         const r = await fetch(u, { mode: 'cors', credentials: 'omit' });
-        if (r.ok) { await cache.put(u, r); ok++; } else failed++;
+        if (!r.ok) { failed++; continue; }
+        const body = await r.clone().arrayBuffer();
+        bytes += body.byteLength;
+        await cache.put(u, r); ok++;
       } catch { failed++; }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
   const keys = await cache.keys(); // oldest first: keep the cache bounded
   for (const k of keys.slice(0, Math.max(0, keys.length - ROUTE_TILES_MAX))) await cache.delete(k);
-  port?.postMessage({ ok, failed });
+  port?.postMessage({ ok, failed, bytes });
 }
 
 self.addEventListener('push', (e) => {
@@ -57,5 +64,5 @@ self.addEventListener('notificationclick', (e) => {
 });
 self.addEventListener('message', (e) => {
   if (e.data === 'SKIP_WAITING') self.skipWaiting();
-  else if (e.data?.type === 'nama-prefetch-tiles') e.waitUntil(saveTiles(e.data.urls, e.ports?.[0]));
+  else if (e.data?.type === 'nama-prefetch-tiles') e.waitUntil(saveTiles(e.data.urls, e.ports?.[0], e.data.maxBytes));
 });

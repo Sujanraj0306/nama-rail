@@ -94,7 +94,7 @@ const D = {
     pauseNote: 'Tracking pauses if you close the app or lock the phone. Keep this page open on the train.',
     wakeUnsupported: 'This browser cannot keep the screen on. Keep the phone unlocked to keep tracking.',
     savedOffline: 'Saved for offline', savedTrains: (trains: number, stations: number) => `${trains} train${trains === 1 ? '' : 's'}, ${stations} stations with times`,
-    savedDelay: (d: string, at: string) => `last delay ${d} (${at})`, savedMap: (n: number) => `map along the route (${n} tiles)`,
+    savedDelay: (d: string, at: string) => `last delay ${d} (${at})`, savedMap: (n: number, mb?: number) => `map along the route (${n} tiles${mb ? `, ${mb} MB` : ''})`,
     savedPlain: 'plain map with the route and stations', simOn: 'Test mode: replaying GPS along the route',
   },
   hi: {
@@ -188,7 +188,7 @@ const D = {
     pauseNote: 'ऐप बंद करने या फ़ोन लॉक करने पर ट्रैकिंग रुक जाती है। ट्रेन में यह पेज खुला रखें।',
     wakeUnsupported: 'यह ब्राउज़र स्क्रीन चालू नहीं रख सकता। ट्रैकिंग के लिए फ़ोन अनलॉक रखें।',
     savedOffline: 'ऑफ़लाइन के लिए सेव', savedTrains: (trains: number, stations: number) => `${trains} ट्रेन, ${stations} स्टेशन समय के साथ`,
-    savedDelay: (d: string, at: string) => `आख़िरी देरी ${d} (${at})`, savedMap: (n: number) => `रास्ते का नक्शा (${n} टाइल)`,
+    savedDelay: (d: string, at: string) => `आख़िरी देरी ${d} (${at})`, savedMap: (n: number, mb?: number) => `रास्ते का नक्शा (${n} टाइल${mb ? `, ${mb} MB` : ''})`,
     savedPlain: 'सादा नक्शा, रास्ते और स्टेशनों के साथ', simOn: 'टेस्ट मोड: रास्ते पर GPS रीप्ले',
   },
 };
