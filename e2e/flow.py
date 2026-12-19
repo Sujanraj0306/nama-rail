@@ -238,6 +238,8 @@ with sync_playwright() as pw:
     import integration_steps; integration_steps.run(b, BASE, step, OUT, errs, TOMORROW)
     # ---- offline tracking (g1-offline): GPS replay with the network cut moves the marker; back online, no alert twice
     import offline_steps; offline_steps.run(b, BASE, step, OUT, errs)
+    # ---- duplicates and Delete trip (tester report): one trip for the same train, deleted for good
+    import delete_steps; delete_steps.run(b, BASE, step, OUT, errs, TOMORROW)
 
     # ---- laptop layout
     lap = b.new_context(viewport={'width': 1280, 'height': 800}, geolocation={'latitude': 27.3, 'longitude': 79.1}, permissions=['geolocation'])

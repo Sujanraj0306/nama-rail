@@ -194,6 +194,26 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   Response: `{ token, code, warnings, trips?: [{ token, code }] }`: when several tickets do not connect they become
   several trips (`trips` lists all; `token` is the first). If the request carries a valid `Authorization: Bearer <idToken>`
   the trips are linked to the user's account.
+  No duplicates (19 Dec, tester report): when the caller's account (Bearer) or phone (`X-Device-Id`) already has a trip
+  with exactly these trains (same `trainNo`, IST date leaving the boarding station, `from`, `to` for every train; not the
+  demo, not `ended`), that trip is returned instead of a new one: status 200, `duplicate: true`, `warnings: []`, and
+  `trips[i].duplicate: true` for each trip that was already there (top-level `duplicate` only when all were). Applies to
+  PNR, text, picture, trains and route (search) creates. Two requests at once both look again after saving and the newer
+  trip is removed. No account and no device id: a new trip as before. Index rows `TRIPS#U:<phone>` / `TRIPS#D:<device>`
+  (sk: token, the trip's ttl) are written on every save and removed with the trip. The app opens that trip with
+  "You already have this trip." / "यह यात्रा आपके पास पहले से है।" and never sends a second create while one is in flight.
+  `POST /trips/:token/legs` skips a train the trip already has (warning `This train is already in this trip.`) and
+  `POST /trips/merge` keeps a train both trips have once.
+- `DELETE /trips/:token` (19 Dec) → `{ deleted: true }`: the trip and every row of it (META, OBS#, PUSH#, WA#, ...,
+  ACTIVE, CODE#, FAMILY#, the `TRIPS#` index, `PHONE#` links pointing at it, `USER#<phone>` / `TRIP#<token>` links of its
+  owner and its WhatsApp numbers). Who: a trip with an `owner`, only that account (Bearer); without an owner, the phone
+  that made it (`X-Device-Id` equals the stored device); with neither (old trips), whoever holds the trip token, but never
+  a demo. The family token is a different token (404). Not allowed: 403 `code: 'delete-not-allowed'`, except a signed-in
+  caller who has the trip in their "My trips" only (claimed): that link is removed, `{ deleted: false, unlinked: true }`.
+  Already gone: 404 (the app counts it as done). `GET /trips/:token` adds `canDelete: boolean` for the caller (never in
+  `/f/<family>`); the app shows "Delete trip" with an in-page confirm ("Delete this trip? This cannot be undone." /
+  Delete / Cancel, en + hi) in My trips and on the trip page, else "Remove from this phone" (forgets it locally).
+  Deleting an account (`DELETE /me`) also removes its `TRIPS#U:` index.
 - `GET /trips/:token` view: `connections[i].transfer?` (new, Group 4) when train i ends at one station and train i+1
   leaves from another (same city, or a town within 60 km): `TransferInfo = { from, to, fromName, toName, kind:
   'same-city'|'nearby', km, roadMin, source: 'osrm'|'google'|'estimate', transferMin, bufferMin, cabFare: { low, high },
