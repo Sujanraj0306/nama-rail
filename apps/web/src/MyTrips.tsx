@@ -198,7 +198,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
       <div className="trip-actions">
         {onDay
           ? <button className="primary btn-sm" disabled={!!busy} onClick={trackIt}><Icon name="radar" size={16} />{busy === 't' + x.token ? '…' : h.trackTrain}</button>
-          : <a className="btn primary btn-sm" {...linkTo(`/t/${x.token}`)}><Icon name="ticket" size={16} />{h.viewTicket}</a>}
+          : <a className="btn primary btn-sm" {...linkTo(`/t/${x.token}?tab=tickets`)}><Icon name="ticket" size={16} />{h.viewTicket}</a>}
         {onDay
           ? <a className="btn ghost btn-sm" {...linkTo('/alerts')}><Icon name="bell" size={15} />{h.setAlert}</a>
           : <button className="ghost btn-sm" disabled={!v} onClick={() => v && downloadIcs(v)}><Icon name="calendar" size={15} />{h.calendar}</button>}

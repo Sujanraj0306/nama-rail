@@ -48,7 +48,11 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const [warn, setWarn] = useState<string[]>(() => { try { const w = JSON.parse(sessionStorage.getItem(WARN_KEY) ?? 'null'); return w?.token === token ? w.warnings : []; } catch { return []; } });
   const [toast, setToast] = useState('');
   const [deleting, setDeleting] = useState(false);
-  const [tab, setTabState] = useState<TripTab>('overview');
+  const [tab, setTabState] = useState<TripTab>(() => {
+    // `?tab=tickets` (Home's Edit / View ticket) opens that tab; the family view has only Overview and Map
+    const q = new URLSearchParams(location.search).get('tab');
+    return q === 'map' || (!family && (q === 'tickets' || q === 'more')) ? q : 'overview';
+  });
   const timelineRef = useRef<HTMLDivElement>(null);
   const device = deviceId(); // the phone's random id (device.ts); crowd positions keep only its first 12 characters
 
