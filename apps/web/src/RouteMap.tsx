@@ -45,6 +45,8 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
   const label = train?.label ?? '';
   // what the route layers and markers depend on (not the train: it moves on its own, without redrawing or refitting)
   const sig = JSON.stringify([legs.map((l) => l.stops?.map((s) => s.code)), junctions, pins?.map((p) => [p.lat, p.lon, p.label])]);
+  // what the framing depends on: the stops and pins only (a change of colour at a junction never undoes the passenger's zoom)
+  const frameSig = JSON.stringify([legs.map((l) => l.stops?.map((s) => s.code)), pins?.map((p) => [p.lat, p.lon])]);
 
   useEffect(() => {
     if (fallback || !el.current || map.current) return;
@@ -89,7 +91,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions, pins, e
     m.resize(); // the container is taller on laptops; without this the route is framed for the old size
     // frame the route once (and when it changes), not on every GPS fix: the passenger may have zoomed in
     const all = pins?.length ? pins.map((p) => [p.lon, p.lat] as [number, number]) : coords;
-    if (all.length && fitted.current !== sig) { fitted.current = sig; const b = all.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(all[0], all[0])); m.fitBounds(b, { padding: 36, maxZoom: 14, duration: 0 }); }
+    if (all.length && fitted.current !== frameSig) { fitted.current = frameSig; const b = all.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(all[0], all[0])); m.fitBounds(b, { padding: 36, maxZoom: 14, duration: 0 }); }
   }
   /** The train marker is made once and moved: each new place (a GPS fix, a poll, the clock) moves it at once. */
   function moveTrain() {

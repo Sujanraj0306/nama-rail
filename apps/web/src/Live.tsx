@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ConnectionResult, type Level } from '@nama/engine';
-import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
+import { api, forgetTrip, LegView, newestOnly, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
 import { checkedText, countdown, impossibleChange, istYmd, pretty, riskLine, short } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
 import { serverSig, simStartFor } from './offline';
@@ -32,12 +32,17 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const [toast, setToast] = useState('');
   const device = useDevice();
 
+  // polls overlap (the 30 s timer, the network coming back, a new train): an answer older than one already used is
+  // dropped, so a slow poll that times out after a newer one succeeded never puts the page back into offline mode
+  const polls = useRef(newestOnly()).current;
   async function load() {
+    const n = polls.start();
     try {
       const r = family ? await api.family(token) : await api.trip(token); // family: `token` is the read-only family token
+      if (!polls.use(n)) return;
       setView(r.view); setOffline(r.offline ? { savedAt: r.savedAt } : null); setErr(''); if (!r.offline) setFetchedAt(r.savedAt);
       if (!family) { const s = tripSummary(r.view, pretty); rememberTrip(token, s.title, { firstDep: s.firstDep, lastArr: s.lastArr, demo: s.demo }); }
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { if (polls.isNewest(n)) setErr(e.message); }
   }
   useEffect(() => { load(); const i = setInterval(load, view?.demo ? 5000 : 30000); return () => clearInterval(i); }, [token, view?.demo]);
   useEffect(() => { if (warn.length) sessionStorage.removeItem(WARN_KEY); }, []);
@@ -107,7 +112,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
           <TripStatus view={view} now={now} t={t} lang={lang} family={family} onTrack={async () => { try { await api.track(token); await load(); } catch (e: any) { setToast(e.message); } }} />
           {view.dataNote && <div className="banner note"><Icon name="info" size={18} /><span>{lang === 'hi' && view.dataNotes?.length ? view.dataNotes.map((c) => noteText(c === 'timetable2016' ? 'tripTimetable2016' : c, '', lang)).join('। ') : view.dataNote}</span></div>}
           {conns.length ? <RiskLines conns={conns} legs={view.legs} token={token} t={t} lang={lang} family={family} /> : (
-            <section className="level" style={lv(view.level)}><h1>{running?.delayMin ? mins(running.delayMin, lang) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1><p>{view.legs[0]?.trainName}</p></section>
+            <HeadDelay delayMin={offline ? tr.summary?.delayMin : running?.delayMin} estimate={!!offline} name={view.legs[0]?.trainName} level={view.level} t={t} lang={lang} />
           )}
           {next && next.minutesAway <= 90 && !bannerShown && <p className="card slim arrive"><Icon name="pin" size={18} /><span><small className="over">{t.gettingDown}</small><br />{arrivalText({ name: next.name, minutes: next.minutesAway, final: next.final }, lang)}</span></p>}
           {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
@@ -152,6 +157,16 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
       </div>
       {toast && <div className="toast" onAnimationEnd={() => setToast('')}>{toast}</div>}
     </main>
+  );
+}
+
+/** One train, no change: the delay as the headline (offline: the phone's estimate, labelled so). */
+function HeadDelay({ delayMin, estimate, name, level, t, lang }: { delayMin?: number; estimate: boolean; name?: string; level: Level; t: Dict; lang: Lang }) {
+  return (
+    <section className="level" style={lv(level)}>
+      <h1>{delayMin && delayMin > 0 ? mins(delayMin, lang) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1>
+      <p>{name}{estimate ? ` · ${t.posEstimate}` : ''}</p>
+    </section>
   );
 }
 

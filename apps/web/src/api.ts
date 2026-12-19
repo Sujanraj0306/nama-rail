@@ -108,6 +108,11 @@ async function req<T>(method: string, path: string, body?: unknown, retried = fa
  * gives up after 12 s, and then (like with no network at all) the saved copy is used and the phone estimates.
  */
 export const TRIP_TIMEOUT_MS = 12_000;
+/** Overlapping polls: start() numbers each one; use(n) is false for an answer older than one already used. */
+export function newestOnly() {
+  let started = 0, used = 0;
+  return { start: () => ++started, use: (n: number) => (n < used ? false : ((used = n), true)), isNewest: (n: number) => n >= used };
+}
 export function unreachable(e: unknown): boolean {
   const name = (e as { name?: string } | null)?.name;
   return e instanceof TypeError || name === 'AbortError' || name === 'TimeoutError' || (e instanceof ApiError && (e.status === 0 || e.status >= 500));

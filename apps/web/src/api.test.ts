@@ -51,3 +51,15 @@ describe('trip poll falls back to the saved copy (the frozen-marker root cause)'
     expect(unreachable(new Error('x'))).toBe(false);
   });
 });
+
+import { newestOnly } from './api';
+describe('overlapping polls', () => {
+  it('a slow poll that answers after a newer one was used is dropped', () => {
+    const p = newestOnly();
+    const a = p.start(), b = p.start();
+    expect(p.use(b)).toBe(true); // the newer one (back online) answers first
+    expect(p.use(a)).toBe(false); // the hung one times out later: ignored
+    const c = p.start();
+    expect(p.use(c)).toBe(true);
+  });
+});
