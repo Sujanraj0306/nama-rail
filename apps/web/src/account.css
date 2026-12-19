@@ -58,7 +58,7 @@ dialog.sheet::backdrop{background:var(--c-scrim)}
 .sheet-in{position:relative;background:var(--c-card);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:10px 20px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-sheet);animation:up .2s ease-out;touch-action:pan-y}
 .sheet-grab{align-self:center;width:44px;height:5px;border-radius:999px;background:#D3DCE3;margin:0 0 6px;cursor:grab;touch-action:none;padding:0;min-height:0;flex:none}
 .sheet-grab::before{content:'';position:absolute;left:0;right:0;top:0;height:28px} /* a bigger target to drag */
-@keyframes up{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
+@keyframes up{from{transform:translateY(40px)}to{transform:none}}
 .sheet-in h2{font-size:var(--fs-xl);font-weight:var(--fw-bold);padding-right:36px;display:flex;align-items:center;gap:10px}
 .sheet-in h2 .ic{color:var(--c-primary)}
 .sheet-x{position:absolute;top:12px;right:12px;width:40px;min-width:40px;height:40px;min-height:40px;padding:0;border-radius:999px;background:var(--c-chip);color:var(--ink2)}
