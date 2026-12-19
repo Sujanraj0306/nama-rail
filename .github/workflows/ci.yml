@@ -65,11 +65,14 @@ jobs:
           RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           WA_TOKEN: ${{ secrets.WA_TOKEN }}
           WA_APP_SECRET: ${{ secrets.WA_APP_SECRET }}
+          WA_TRIAL_NUMBER: ${{ secrets.WA_TRIAL_NUMBER }}
           GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
           SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
           TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
-          WA_TRIAL_NUMBER: ${{ secrets.WA_TRIAL_NUMBER }}
+          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
+          TWILIO_WA_FROM: ${{ secrets.TWILIO_WA_FROM }}
+          TWILIO_WA_JOIN: ${{ secrets.TWILIO_WA_JOIN }}
         run: |
           P=("LlmProvider=${{ vars.LLM_PROVIDER || 'off' }}")
           [ -n "$ANTHROPIC_API_KEY" ] && P=("AnthropicKey=$ANTHROPIC_API_KEY" "LlmProvider=${{ vars.LLM_PROVIDER || 'anthropic' }}")
@@ -79,20 +82,23 @@ jobs:
           # missing WhatsApp secrets do not fail the deploy, but they are said out loud
           [ -z "$WA_TOKEN" ] && echo '::warning::WA_TOKEN not set: no WhatsApp replies or alerts' && echo '- WA_TOKEN not set: no WhatsApp replies or alerts' >> $GITHUB_STEP_SUMMARY
           [ -z "$WA_APP_SECRET" ] && echo '::warning::WA_APP_SECRET not set: the WhatsApp webhook stays shut (no WhatsApp sign-in, no chat)' && echo '- WA_APP_SECRET not set: the WhatsApp webhook stays shut' >> $GITHUB_STEP_SUMMARY
+          # Twilio WhatsApp updates (limited testing): the tester's number is a secret; provider and template are variables
+          [ -n "$WA_TRIAL_NUMBER" ] && P+=("WaTrialNumber=$WA_TRIAL_NUMBER")
+          [ -n "${{ vars.WA_PROVIDER }}" ] && P+=("WaProvider=${{ vars.WA_PROVIDER }}")
+          [ -n "${{ vars.TWILIO_WA_CONTENT_SID }}" ] && P+=("TwilioWaContentSid=${{ vars.TWILIO_WA_CONTENT_SID }}")
           # approved WhatsApp templates are not secrets: repository variables
           [ -n "${{ vars.WA_TEMPLATE }}" ] && P+=("WaTemplate=${{ vars.WA_TEMPLATE }}")
           [ -n "${{ vars.WA_OTP_TEMPLATE }}" ] && P+=("WaOtpTemplate=${{ vars.WA_OTP_TEMPLATE }}")
           [ -n "${{ vars.BEDROCK_MODEL }}" ] && P+=("BedrockModel=${{ vars.BEDROCK_MODEL }}")
           [ -n "$GOOGLE_MAPS_KEY" ] && P+=("GoogleMapsKey=$GOOGLE_MAPS_KEY")
           [ -n "$SEARCH_API_KEY" ] && P+=("SearchApiKey=$SEARCH_API_KEY")
-          # Twilio WhatsApp updates (limited testing): secrets; provider and join words are repository variables
+          # Twilio voice calls ("Call me before my station"); unset: no calls, the in-app alarm still rings
           [ -n "$TWILIO_ACCOUNT_SID" ] && P+=("TwilioAccountSid=$TWILIO_ACCOUNT_SID")
           [ -n "$TWILIO_AUTH_TOKEN" ] && P+=("TwilioAuthToken=$TWILIO_AUTH_TOKEN")
-          [ -n "$WA_TRIAL_NUMBER" ] && P+=("WaTrialNumber=$WA_TRIAL_NUMBER")
-          [ -n "${{ vars.WA_PROVIDER }}" ] && P+=("WaProvider=${{ vars.WA_PROVIDER }}")
-          [ -n "${{ vars.TWILIO_WA_FROM }}" ] && P+=("TwilioWaFrom=${{ vars.TWILIO_WA_FROM }}")
-          [ -n "${{ vars.TWILIO_WA_JOIN }}" ] && P+=("TwilioWaJoin=${{ vars.TWILIO_WA_JOIN }}")
-          [ -n "${{ vars.TWILIO_WA_CONTENT_SID }}" ] && P+=("TwilioWaContentSid=${{ vars.TWILIO_WA_CONTENT_SID }}")
+          [ -n "$TWILIO_FROM" ] && P+=("TwilioFrom=$TWILIO_FROM")
+          [ -n "$TWILIO_WA_FROM" ] && P+=("TwilioWaFrom=$TWILIO_WA_FROM")
+          [ -n "$TWILIO_WA_JOIN" ] && P+=("TwilioWaJoin=$TWILIO_WA_JOIN")
+          [ -n "${{ vars.TWILIO_DAILY_CAP }}" ] && P+=("TwilioDailyCap=${{ vars.TWILIO_DAILY_CAP }}")
           [ -n "${{ vars.SEARCH_PROVIDER }}" ] && P+=("SearchProvider=${{ vars.SEARCH_PROVIDER }}")
           # the RailKit plan's monthly calls (the app stops at 90%); set the variable to the plan's real size, e.g. 50
           [ -n "${{ vars.RAILKIT_MONTHLY_LIMIT }}" ] && P+=("RailkitMonthlyLimit=${{ vars.RAILKIT_MONTHLY_LIMIT }}")

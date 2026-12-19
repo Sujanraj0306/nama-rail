@@ -399,9 +399,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   Free-form only within 24 h of the number's last message; outside it the Content template `TWILIO_WA_CONTENT_SID`
   (`ContentVariables { 1: title, 2: link }`) when set, else skipped with a log line. At most `TWILIO_WA_DAILY_CAP` (60)
   messages per IST day in total (`TWACAP / D#<day>`). PNR and berth scrubbed; logs hold the message SID and masked numbers.
-- Template parameters: `TwilioAccountSid`, `TwilioAuthToken` (NoEcho, ApiFn + TickFn), `TwilioWaFrom`, `TwilioWaJoin`,
-  `TwilioWaContentSid`, `WaProvider`, `WaTrialNumber` (NoEcho). CI: secrets `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
-  `WA_TRIAL_NUMBER`; variables `WA_PROVIDER`, `TWILIO_WA_FROM`, `TWILIO_WA_JOIN`, `TWILIO_WA_CONTENT_SID`.
+- Template parameters: shares the call reminder's Twilio parameters (`TwilioAccountSid`, `TwilioAuthToken`, `TwilioWaFrom`,
+  `TwilioWaJoin`; empty WaFrom/WaJoin fall back to `whatsapp:+17372508034` / `join twilio-trial`) and adds `WaProvider`,
+  `WaTrialNumber` (NoEcho), `TwilioWaContentSid`. CI: secret `WA_TRIAL_NUMBER`; variables `WA_PROVIDER`, `TWILIO_WA_CONTENT_SID`.
 - Trip screen: card "WhatsApp updates" (en + hi) under the tiles: a switch, default off; signed out "Sign in to get WhatsApp
   updates."; not allowed: disabled, "WhatsApp updates are in limited testing."; allowed: "Send  join twilio-trial  to
   +1 737 250 8034 on WhatsApp" and an "Open WhatsApp" button (`https://wa.me/17372508034?text=join%20twilio-trial`).
