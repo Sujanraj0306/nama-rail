@@ -24,6 +24,8 @@ import { DeleteTrip } from './MyTrips';
 import { mapPoints, showRefund, worstChange } from './trip';
 import { deviceId } from './device';
 import { loadConfig, useWaEnabled } from './flags';
+import { trainOnTrack } from './track';
+import { NextStation } from './NextStation';
 import { WhatsAppUpdates } from './WhatsAppUpdates';
 
 const M = 60_000;
@@ -113,6 +115,14 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const planBLabel = view.legs.length === 1 ? t.tripOptions : t.planBBtn;
   const toPlanB = () => navigate(`/t/${token}/recovery${hot && worst ? `?i=${conns.indexOf(worst)}` : ''}`);
   const bannerShown = !family && !!dueStation(arrivals); // within 20 min the banner says it; the card covers 20 to 90 min
+  // the train on its track (the line through every station it passes, else straight between stops), pointing the way it goes
+  const onTrack = trainOnTrack(view.legs, tr.marker, family ? null : fix);
+  const trainAt = tr.marker && { ...tr.marker, label: markerLabel(tr.marker, t, lang), ...(onTrack ? { lat: onTrack.lat, lon: onTrack.lon, km: onTrack.km, bearing: onTrack.bearing, track: onTrack.track } : {}) };
+  const onLeg = onTrack && view.legs.find((l) => l.id === onTrack.legId);
+  // "Live" only when the train itself is placed from a fresh live position (the same as the map's label); the
+  // timetable (even with the feed's delay), GPS and offline are estimates
+  const nextLive = !offline && !view.demo && !!onLeg && tr.marker?.kind === 'live';
+  const offEta = offline && tr.summary ? { ...(tr.summary.next ? { [tr.summary.next.code]: tr.summary.next.etaAt } : {}), ...(tr.summary.getDown ? { [tr.summary.getDown.code]: tr.summary.getDown.etaAt } : {}) } : undefined;
 
   return (
     <main className="live">
@@ -142,7 +152,8 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
         </div>
 
         <div className="mapwrap">
-          <RouteMap legs={view.legs} now={now} runningLegId={runningLegId} points={points} train={tr.marker && { ...tr.marker, label: markerLabel(tr.marker, t, lang) }} />
+          <RouteMap legs={view.legs} now={now} runningLegId={runningLegId} points={points} train={trainAt} follow lang={lang} />
+          {onTrack && onLeg && <NextStation leg={onLeg} on={onTrack} delayMin={offline ? tr.summary?.delayMin ?? onLeg.delayMin : onLeg.delayMin} live={nextLive} eta={offEta} lang={lang} />}
           {offline && running && <StopList leg={running} now={now} delayMin={tr.summary?.delayMin} />}
         </div>
 

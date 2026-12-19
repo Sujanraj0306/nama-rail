@@ -1,6 +1,6 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notifyOnce } from '../notify';
-import { evaluate, fillHistory, fillReliability, pendingPnrDue, reliabilityDue, load, refreshFeed, retryPendingPnrs, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
+import { evaluate, fillHistory, fillPaths, fillReliability, pendingPnrDue, reliabilityDue, load, refreshFeed, retryPendingPnrs, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
 import { duePairs } from '../road';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
@@ -57,6 +57,8 @@ export async function handler() {
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
       // the train's 3-month delay record, once per leg (shown before departure too)
       const filled = Date.now() - started < FEED_BUDGET_MS && (await fillHistory(t));
+      // the route line saved from an earlier live reading of the same train (DynamoDB only, no RailKit call)
+      const pathed = await fillPaths(t).catch(() => false);
       // a PNR still to check (pnrRetryGap), before tracking starts too: asked after the loop, like reliability
       if (pnrDue.length < PNR_RETRIES_PER_RUN && pendingPnrDue(t)) pnrDue.push(t.token);
       // its on-time share over the last completed runs (getTrainHistory, up to 10 dates): asked after the loop, so live
@@ -65,7 +67,7 @@ export async function handler() {
       // a change by road still on the estimate (asked at most hourly per station pair), also before tracking starts
       if (!t.demo && roadDue.length < ROAD_TRIPS_PER_RUN && duePairs(t.legs, t.roads, t.roadTried).length) roadDue.push(t.token);
       if (!trackingStarted(t)) { // before tracking starts: no live calls, no level alerts
-        if (!filled || (await saveEvaluated(t))) { if (!t.demo) wx.push({ t, obs: [] }); }
+        if (!(filled || pathed) || (await saveEvaluated(t))) { if (!t.demo) wx.push({ t, obs: [] }); }
         continue;
       }
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);

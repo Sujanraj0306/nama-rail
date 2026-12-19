@@ -7,7 +7,9 @@ import { simAllowed } from './gps';
 export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
 export interface LegView {
   id: string; pnr?: string; trainNo: string; trainName?: string; from: string; to: string; fromName?: string; toName?: string;
-  schedDep: number; schedArr: number; stops?: { code: string; name: string; lat: number; lon: number; arr?: number; dep?: number }[];
+  schedDep: number; schedArr: number; stops?: { code: string; name: string; lat: number; lon: number; arr?: number; dep?: number; platform?: string }[];
+  /** the track: the route line through every station passed ([lat, lon], from the live status), and those stations (i: index in path) */
+  path?: [number, number][]; pathStns?: { code: string; name: string; i: number; halt: boolean }[];
   delayMin?: number; source?: string; dataAt?: number; cancelled?: boolean;
   /** where the stop times came from, and when live data last answered for this train */
   scheduleSource?: ScheduleSource; checkedAt?: number;

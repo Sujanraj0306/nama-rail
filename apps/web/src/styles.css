@@ -439,3 +439,20 @@ button.danger{background:#b42318;border-color:#b42318;color:#fff}
 .planb-hot .primary{background:var(--lv);box-shadow:0 8px 18px -10px var(--lv);animation:planb-pulse 1.4s ease-out 1}
 .planb-hot .primary:hover{background:var(--lv-ink)}
 @keyframes planb-pulse{0%{box-shadow:0 0 0 0 var(--lv)}70%{box-shadow:0 0 0 12px transparent}100%{box-shadow:0 8px 18px -10px var(--lv)}}
+/* part 3 map: the train's direction, follow button, "Next station" card */
+.mk-train{position:relative}
+.mk-dir{display:none;position:absolute;inset:-12px;transform:rotate(var(--brg,0deg));pointer-events:none}
+.mk-train.dir .mk-dir{display:block}
+.mk-dir::before{content:'';position:absolute;left:50%;top:0;transform:translateX(-50%);border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:9px solid var(--blue)}
+.map-follow{position:absolute;top:10px;right:10px;z-index:2;min-height:34px;padding:6px 12px;border-radius:999px;background:var(--blue);color:#fff;border:1px solid var(--blue);box-shadow:0 2px 8px rgba(10,26,51,.14);font-size:13px;font-weight:700;gap:6px}
+.map-follow.on{background:rgba(255,255,255,.95);color:var(--ink);border-color:var(--line)}
+.map-box:has(.map-follow) .map-label:not(.low){max-width:calc(100% - 190px)}
+.next-stn{gap:4px}
+.next-stn .ns-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.next-stn .ns-src{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--mute)}
+.next-stn .ns-src .dot{width:8px;height:8px;border-radius:50%;background:#64748B}
+.next-stn .ns-src.live{color:#15803D}.next-stn .ns-src.live .dot{background:#16A34A;box-shadow:0 0 0 3px #DDF3E5}
+.next-stn .ns-main{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.next-stn .ns-main b{font-size:18px;letter-spacing:-.01em;overflow-wrap:anywhere}
+.next-stn .ns-km{font-weight:700;color:var(--blue);white-space:nowrap}
+.next-stn p{margin:0}

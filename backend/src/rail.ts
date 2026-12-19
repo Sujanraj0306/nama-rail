@@ -9,6 +9,7 @@ import { currentCode, Leg, maskPnr, Observation, Stop } from '@nama/engine';
 import { call, RkFail } from './railkit';
 import { takeStationLookup } from './budget';
 import { get, put } from './db';
+import { routeFromTrack, RoutePt, RouteStn, TrainRoute } from './route';
 
 const IST = 5.5 * 3_600_000, DAY = 86_400_000, M = 60_000;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -100,7 +101,9 @@ export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: S
   pendingPnr?: string; pendingAt?: number; fromTicket?: boolean; pnrMismatch?: boolean; bookingStatus?: string;
   /** pendingSince: when the first try was made; pendingTries: lookups counted against the cap; notFoundSince: start of an
    *  unbroken run of definite not-found answers; pnrStopped: retries ended (not found for over a day, or the cap) */
-  pendingSince?: number; pendingTries?: number; notFoundSince?: number; pnrStopped?: 'not-found' | 'tries' };
+  pendingSince?: number; pendingTries?: number; notFoundSince?: number; pnrStopped?: 'not-found' | 'tries';
+  /** the passenger's part of the train's route line through every station passed (route.ts), and when the saved line was last looked for */
+  path?: RoutePt[]; pathStns?: RouteStn[]; pathAt?: number };
 export type TrainFactKind = 'cancelled' | 'diverted' | 'rescheduled';
 /** A fact about the train from the live status (trackTrainV2 status/statusText), never inferred from weather or delays. */
 export interface TrainFact { kind: TrainFactKind; at: number; source: 'live'; /** the feed's own words, as given (max 140 chars) */ feedText?: string }
@@ -285,7 +288,9 @@ function trackTime(s: unknown, startYmd: string): number | undefined {
 const trimTrack = (d: any) => ({
   status: d?.status, statusText: d?.statusText, isLive: d?.isLive, delayMinutes: d?.delayMinutes, lastUpdatedAt: d?.lastUpdatedAt,
   currentLocation: d?.currentLocation ? { stnCode: d.currentLocation.stnCode, status: d.currentLocation.status, delayMinutes: d.currentLocation.delayMinutes } : undefined,
-  // intermediate (non-halt) points carry scheduled times only, so they add nothing
+  // every station passed (non-halts too) as a compact line for the map (route.ts); the rows below keep halts only
+  line: routeFromTrack(d) ?? undefined,
+  // intermediate (non-halt) points carry scheduled times only, so they add nothing to the delay
   route: (Array.isArray(d?.route) ? d.route : []).filter((r: any) => r?.isHalt !== false)
     .map((r: any) => ({ stnCode: r?.stnCode, status: r?.status, arrival: r?.arrival, departure: r?.departure, ...(platformOf(r?.platform) ? { platform: platformOf(r.platform) } : {}) })),
 });
@@ -353,7 +358,8 @@ export function parseTrack(trainNo: string, startYmd: string, d: any, at: number
 }
 
 /** Live reading plus whether the source failed (as opposed to "run not started yet"); 'stale': it answered, but not live. */
-export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: string; to: string }, now = Date.now()): Promise<{ obs: Observation | null; failed: boolean; reason?: RkFail | 'no-key' | 'stale'; fact?: TrainFact }> {
+/** `line`: the train's whole route line (every station passed) whenever the feed answered, live or not (route.ts). */
+export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: string; to: string }, now = Date.now()): Promise<{ obs: Observation | null; failed: boolean; reason?: RkFail | 'no-key' | 'stale'; fact?: TrainFact; line?: TrainRoute }> {
   // RailKit tracks runs that started today or up to five days ago; other dates are not worth a call
   if (startYmd > istYmd(now) || startYmd < istYmd(now - 5 * DAY)) return { obs: null, failed: false };
   const r = await call('trackTrainV2', [trainNo, ymdToDmy(startYmd)], 300, { trim: trimTrack });
@@ -362,8 +368,9 @@ export async function liveFeed(trainNo: string, startYmd: string, leg?: { from: 
   const cancelled = /cancel/i.test(`${r.data?.status ?? ''} ${r.data?.statusText ?? ''}`);
   // a diverted or rescheduled train is news even when the reading is not live (a rescheduled run has not started)
   const fact = trainFactOf(r.data, r.at);
-  if (!cancelled && staleTrack(r.data, r.at)) return fact ? { obs: null, failed: false, fact } : { obs: null, failed: true, reason: 'stale' };
-  return { obs: parseTrack(trainNo, startYmd, r.data, r.at, leg), failed: false, ...(fact ? { fact } : {}) };
+  const ln = routeFromTrack(r.data), line = ln ? { line: ln } : {};
+  if (!cancelled && staleTrack(r.data, r.at)) return fact ? { obs: null, failed: false, fact, ...line } : { obs: null, failed: true, reason: 'stale', ...line };
+  return { obs: parseTrack(trainNo, startYmd, r.data, r.at, leg), failed: false, ...(fact ? { fact } : {}), ...line };
 }
 
 export async function liveStatus(trainNo: string, startDateYmd: string, leg?: { from: string; to: string }): Promise<Observation | null> {

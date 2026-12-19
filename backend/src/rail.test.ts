@@ -87,7 +87,7 @@ describe('live status (trackTrainV2)', () => {
     expect(parseTrack('12554', '2026-12-17', { ...d, isLive: undefined }, asked)).toBeNull(); // last update 23.5 h old
     expect(parseTrack('12554', '2026-12-17', { ...d, isLive: true, lastUpdatedAt: 'Dec 18, 2026, 19:50' }, asked)).toMatchObject({ delayMin: 0 });
     sdk.trackTrainV2.mockResolvedValue(fx('track-v2-12554.json'));
-    expect(await liveFeed('12554', '2026-12-17', undefined, asked)).toEqual({ obs: null, failed: true, reason: 'stale' });
+    expect(await liveFeed('12554', '2026-12-17', undefined, asked)).toMatchObject({ obs: null, failed: true, reason: 'stale' });
   });
   it('synthetic running train: delay at the last reached stop, plus the passenger’s actual departure and arrival', () => {
     const o = parseTrack('12554', '2026-12-17', { route }, 5, { from: 'NDLS', to: 'ALJN' })!;
