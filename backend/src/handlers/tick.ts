@@ -3,6 +3,7 @@ import { notifyOnce } from '../notify';
 import { evaluate, load, refreshFeed, saveEvaluated, trackingStarted } from '../trips';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
+import { weatherStep } from '../weather';
 
 // Live-status calls stop for this run after this long; the trips left get theirs next minute (Lambda timeout 55 s).
 const FEED_BUDGET_MS = 35_000;
@@ -17,7 +18,8 @@ export const tickOrder = <T extends { demo?: boolean }>(rows: T[]): T[] => [...r
  * Runs every minute and evaluates every active trip that is being tracked: the demo always, a real trip from its
  * trackingFrom (else 2 h before the first train). Real trips ask RailKit for live status at most every 5 minutes
  * (refreshFeed decides); demo trips never call it. Level alerts and "your station is coming" alerts (arrivals.ts) go
- * out here, so both have minute precision. Hotels are fetched by their own function (handlers/hotels.ts).
+ * out here, so both have minute precision. Hotels are fetched by their own function (handlers/hotels.ts). The weather
+ * watch (weather.ts) is checked here too, from 24 h before the first train: never for the demo, never in a request.
  */
 export async function handler() {
   const started = Date.now();
@@ -32,7 +34,12 @@ export async function handler() {
       const t = await load(a.sk);
       if (!t) { await del(ACTIVE, a.sk); continue; }
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
-      if (!trackingStarted(t)) continue; // before tracking starts: no live calls, no alerts
+      // weather watch (weather.ts): from 24 h before the first train; real trips only, Open-Meteo only from here
+      const wxOk = !t.demo && Date.now() - started < FEED_BUDGET_MS;
+      if (!trackingStarted(t)) { // before tracking starts: no live calls, no level alerts
+        if (wxOk) { const w = await weatherStep(t); sent += w.sent.length; if (w.changed) await saveEvaluated(t); }
+        continue;
+      }
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
       const ev = await evaluate(t);
       t.state = ev.state;
@@ -40,6 +47,7 @@ export async function handler() {
       // a page read of a demo trip may raise the same alert from the same copy: notifyOnce sends it once
       for (const al of ev.alerts) { t.alerts.push(al); sent += (await notifyOnce(t, al)).length; }
       sent += (await sendArrivals(t, ev)).sent; // "your station is coming"
+      if (wxOk) sent += (await weatherStep(t, ev.obs)).sent.length; // delays from this run's readings
       t.alerts = t.alerts.slice(-30);
       if (t.demo && ev.now > t.legs[t.legs.length - 1].schedArr + 3_600_000) { await del(ACTIVE, t.token); }
       // only the fields this run changed, and never over a split, merge or added train that landed while it waited
