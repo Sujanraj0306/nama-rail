@@ -33,6 +33,10 @@ export interface WeatherState {
   legs?: string;
   /** last level sent by push/WhatsApp, and how many level changes were sent (claim key, never twice) */
   sentLevel?: WxLevel; seq?: number;
+  /** the places (`<legId>|<code>`) behind the level last sent: a lower level is news only while one is still ahead */
+  sentPlaces?: string[];
+  /** a lower forecast level seen at this check, waiting for the next check to confirm it (no flip-flop alerts) */
+  downAt?: number;
 }
 /** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md). */
 export interface WeatherView {
@@ -139,7 +143,8 @@ export function latestDelays(obs: Observation[]): Record<string, number> {
 
 /** Cache key of a place (0.1 degree, about 11 km: trains on the same stretch share it) and the hour nearest a time. */
 export const placeKey = (lat: number, lon: number) => `${(Math.round(lat * 10) / 10).toFixed(1)},${(Math.round(lon * 10) / 10).toFixed(1)}`;
-export const nearestHour = (t: number) => Math.round(t / H) * H;
+/** Whole hours in IST (India is UTC+5:30, so a whole UTC hour falls at hh:30 IST); Open-Meteo answers on whole IST hours. */
+export const nearestHour = (t: number) => Math.round((t + IST) / H) * H - IST;
 const hourKey = (h: number) => `H#${new Date(h).toISOString().slice(0, 13)}`;
 /** 'YYYY-MM-DDTHH:00' in IST (Open-Meteo's start_hour/end_hour with timezone=Asia/Kolkata). */
 const istHourIso = (h: number) => new Date(h + IST).toISOString().slice(0, 13) + ':00';
@@ -290,7 +295,7 @@ export const legsSig = (legs: Leg[]) => legs.map((l) => `${l.trainNo}|${l.from}|
  * within 24 h, again within the hour before departure, then every hour while running; a failed try waits 10 min.
  */
 export function weatherDue(w: Pick<WeatherState, 'checkedAt' | 'triedAt' | 'legs'> | undefined, legs: Leg[], now: number): boolean {
-  if (!legs.length) return false;
+  if (!legs.length || legs.every((l) => (l as Leg & { arrivedAt?: number }).arrivedAt)) return false; // none, or all arrived
   const first = Math.min(...legs.map((l) => l.schedDep)), last = Math.max(...legs.map((l) => l.schedArr));
   if (!Number.isFinite(first) || !Number.isFinite(last) || first <= 0) return false; // times unknown
   if (now < first - FIRST_CHECK_MS || now > last + 6 * H) return false;
@@ -304,6 +309,28 @@ export function weatherDue(w: Pick<WeatherState, 'checkedAt' | 'triedAt' | 'legs
 /** Push/WhatsApp only when the forecast level changed since the last one sent (a first 'none' is no news). */
 export const weatherAlertDue = (sent: WxLevel | undefined, level: WxLevel) => level !== (sent ?? 'none');
 
+const placeOf = (x: { legId: string; code: string }) => `${x.legId}|${x.code}`;
+/** The places behind a level: every sampled place whose forecast reaches it (not only the one named in the item). */
+export const levelPlaces = (points: WxPoint[], got: (WxReading | null)[], level: WxLevel) => level === 'none' ? [] :
+  points.filter((_, i) => classify(got[i]).some((h) => rank(h.level) >= rank(level))).map(placeOf);
+
+/**
+ * What to do with the level of a fresh check, given the last one sent:
+ * - 'none': same level as sent (or a first 'none'), nothing to say;
+ * - 'send': a higher level, sent at once; or a lower level seen on two checks in a row while the places behind the
+ *   level sent are still ahead (the forecast there really changed);
+ * - 'wait': a lower level seen once: confirmed by the next check, so a reading near a threshold never flip-flops;
+ * - 'quiet': a lower level only because those places are behind the train now (or the trip is over): no forecast
+ *   changed, so the level is updated with no message.
+ */
+export function weatherDecision(w: Pick<WeatherState, 'sentLevel' | 'sentPlaces' | 'downAt'>, level: WxLevel, points: { legId: string; code: string }[]): 'none' | 'send' | 'wait' | 'quiet' {
+  if (!weatherAlertDue(w.sentLevel, level)) return 'none';
+  if (rank(level) > rank(w.sentLevel ?? 'none')) return 'send';
+  const ahead = new Set(points.map(placeOf));
+  if (!(w.sentPlaces ?? []).some((k) => ahead.has(k))) return 'quiet';
+  return w.downAt !== undefined ? 'send' : 'wait';
+}
+
 /** How late each train has run lately: legs[].history (RailKit getTrainDelays) when the leg has it, else RECORD# rows. */
 async function lateRecords(legs: Leg[], now: number): Promise<Record<string, LateRecord | undefined>> {
   const out: Record<string, LateRecord | undefined> = {};
@@ -313,39 +340,57 @@ async function lateRecords(legs: Leg[], now: number): Promise<Record<string, Lat
     const avg = h?.avgArrDelayMin ?? h?.avgDelayMin;
     if (h && typeof avg === 'number' && typeof h.runs === 'number') { out[l.trainNo] = { avgMin: avg, runs: h.runs, ...(h.stations ? { stations: h.stations } : {}) }; continue; }
     const since = new Date(now - 30 * DAY).toISOString().slice(0, 10);
-    const rows = (await query<{ sk: string; delayMin: number }>(`RECORD#${l.trainNo}`, undefined, { desc: true, limit: 10 }).catch(() => []))
+    const rows = (await query<{ sk: string; delayMin: number }>(`RECORD#${l.trainNo}`, undefined, { desc: true, limit: 40 }).catch(() => []))
       .filter((r) => r.sk >= since && typeof r.delayMin === 'number');
-    out[l.trainNo] = rows.length ? { avgMin: rows.reduce((s, r) => s + Math.max(0, r.delayMin), 0) / rows.length, runs: rows.length } : undefined;
+    out[l.trainNo] = recordRuns(rows);
   }
   return out;
+}
+
+/**
+ * RECORD# rows are `<date>#<to>`: passengers to different stations on one day are the same run. One run per date (its
+ * largest delay, the latest point any of them saw), so the run count is never inflated.
+ */
+export function recordRuns(rows: { sk: string; delayMin: number }[]): LateRecord | undefined {
+  const byDate = new Map<string, number>();
+  for (const r of rows) { const d = r.sk.slice(0, 10); byDate.set(d, Math.max(byDate.get(d) ?? 0, Math.max(0, r.delayMin))); }
+  const runs = [...byDate.values()];
+  return runs.length ? { avgMin: runs.reduce((s, x) => s + x, 0) / runs.length, runs: runs.length } : undefined;
 }
 
 /**
  * The tick's weather step for one real trip: check when due (see weatherDue), keep the forecast on t.weather, and send one
  * push/WhatsApp alert when the forecast level changed. `changed`: t.weather was updated (the caller saves t).
  */
-export async function weatherStep(t: TripMeta, obs: Observation[] = [], now = Date.now()): Promise<{ changed: boolean; sent: string[] }> {
+export interface WxStep { changed: boolean; sent: string[]; /** Open-Meteo failed or today's cap is used up */ failed?: true }
+export async function weatherStep(t: TripMeta, obs: Observation[] = [], now = Date.now()): Promise<WxStep> {
   if (t.demo || process.env.WEATHER === 'off' || !weatherDue(t.weather, t.legs, now)) return { changed: false, sent: [] };
   // the weather must never stop the tick evaluating and saving the trip
   try { return await check(t, obs, now); } catch (e) { console.error('weather', t.token.slice(0, 4), (e as Error)?.message); return { changed: false, sent: [] }; }
 }
 
-async function check(t: TripMeta, obs: Observation[], now: number): Promise<{ changed: boolean; sent: string[] }> {
+async function check(t: TripMeta, obs: Observation[], now: number): Promise<WxStep> {
   const sig = legsSig(t.legs);
+  // other trains (split, merge, added train): the old places mean nothing now, so a lower level is never news for them
   const prev: WeatherState = t.weather && t.weather.legs === sig ? t.weather : { level: 'none', items: [], sentLevel: t.weather?.sentLevel, seq: t.weather?.seq };
   t.weather = { ...prev, triedAt: now, legs: sig };
   const points = samplePoints(t.legs, latestDelays(obs), now);
   const got = points.length ? await readings(points, now) : [];
-  if (!got) { t.weather.failed = true; return { changed: true, sent: [] }; } // keep the last forecast; retried in 10 min
+  if (!got) { t.weather.failed = true; return { changed: true, sent: [], failed: true }; } // keep the last forecast; retried in 10 min
   const items = buildItems(points, got, await lateRecords(t.legs, now));
   t.weather = { ...t.weather, level: maxLevel(items), items, checkedAt: now, failed: undefined };
-  return { changed: true, sent: await alertOnChange(t) };
+  return { changed: true, sent: await alertOnChange(t, levelPlaces(points, got, t.weather.level), points, now) };
 }
 
 /** One alert per change of forecast level: claimed under SENT#<token> so two runs never send the same change twice. */
-async function alertOnChange(t: TripMeta): Promise<string[]> {
+async function alertOnChange(t: TripMeta, places: string[], points: WxPoint[], now: number): Promise<string[]> {
   const w = t.weather!;
-  if (!weatherAlertDue(w.sentLevel, w.level)) return [];
+  const d = weatherDecision(w, w.level, points);
+  if (d === 'wait') { w.downAt ??= now; return []; }
+  w.downAt = undefined;
+  if (d === 'none') { if (w.level !== 'none') w.sentPlaces = places; return []; } // same level: follow where it is now
+  w.sentPlaces = places;
+  if (d === 'quiet') { w.sentLevel = w.level; return []; }
   const seq = (w.seq ?? 0) + 1, from = w.sentLevel ?? 'none';
   const claim = await incr(`SENT#${t.token}`, `WX#${seq}#${from}>${w.level}`, { below: 1, ttl: Math.floor(Date.now() / 1000) + 3 * 86400 });
   w.sentLevel = w.level; w.seq = seq;
