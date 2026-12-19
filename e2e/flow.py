@@ -127,11 +127,11 @@ with sync_playwright() as pw:
         p.get_by_role('tab', name='Overview').click(); shot('07-offline'); ctx.set_offline(False)
     step('offline keeps estimating', offline)
     def trip_tabs():
-        # Overview order: status, train cards, map, weather (labelled sample on the demo), then the actions
+        # Overview order (owner, 19 Dec): map first under the tabs, then status, train cards, weather, then the actions
+        above(p.locator('.trip-map'), p.locator('.level').first, 'map above status')
         above(p.locator('.level').first, p.locator('.trains').first, 'status above trains')
-        above(p.locator('.trains').first, p.locator('.trip-map'), 'trains above map')
         p.locator('.route-wx').wait_for(timeout=15000)
-        above(p.locator('.trip-map'), p.locator('.route-wx'), 'map above weather')
+        above(p.locator('.trains').first, p.locator('.route-wx'), 'trains above weather')
         above(p.locator('.route-wx'), p.locator('.actions'), 'weather above the rest')
         if not re.search(r'(unlikely to affect your timing|could slow)', p.locator('.route-wx .wx-line').inner_text()): raise Exception('weather line has no prediction')
         p.locator('.route-wx .src-tag', has_text='Sample').wait_for()

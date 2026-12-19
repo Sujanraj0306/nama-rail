@@ -183,3 +183,24 @@ describe('search across India', () => {
     expect(hi.diffCitiesWhy('मदुरै', 'बेंगलुरु')).toContain('अलग शहरों');
   });
 });
+
+import { priceLevelText, seatTone } from './stay';
+describe('travel options: approx. prices and seat colours', () => {
+  it('price level -> approx. rupee range per night, never exact; unknown -> null', () => {
+    expect(priceLevelText(1)).toBe('approx. ₹800–1,500 / night');
+    expect(priceLevelText(4)).toBe('approx. ₹6,000+ / night');
+    expect(priceLevelText(2, 'hi')).toMatch(/^लगभग ₹1,500–3,000 \/ रात$/);
+    expect(priceLevelText(undefined)).toBeNull();
+    expect(priceLevelText(0)).toBeNull();
+  });
+  it('seats: available green, RAC/waitlist amber, regret/none red, else grey', () => {
+    expect(seatTone('AVAILABLE-0045')).toBe('ok');
+    expect(seatTone('Few left')).toBe('ok');
+    expect(seatTone('RAC 12')).toBe('wait');
+    expect(seatTone('GNWL 34/WL 20')).toBe('wait');
+    expect(seatTone('Regret')).toBe('none');
+    expect(seatTone('NOT AVAILABLE')).toBe('none');
+    expect(seatTone(undefined)).toBe('unknown');
+    expect(seatTone('Chart prepared')).toBe('unknown');
+  });
+});

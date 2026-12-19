@@ -203,7 +203,14 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
 
       <Tabs items={tabs} value={tab} onChange={(k) => setTab(k)} label={s.tripTabs} idBase="trip" />
 
-      {/* Overview, in order: (1) the status card, (2) the train cards, (3) the map (below), (4) the weather, then the rest */}
+      {/* first under the tabs: one map for Overview (preview, "Open map") and the Map tab (large, with its buttons): it keeps the train's place */}
+      <div className={`trip-map ${tab === 'map' ? 'full' : 'preview'}`} hidden={!showMap}>
+        <RouteMap legs={view.legs} now={now} runningLegId={runningLegId} points={points} train={trainAt} follow lang={lang}
+          height={tab === 'map' ? 340 : 196} mode={tab === 'map' ? 'full' : 'preview'} onOpenMap={() => setTab('map')}
+          labels={{ openMap: x.openMap, recentre: x.recentre, allStops: x.allStops, offlineTimes: x.offlineTimes }} />
+      </div>
+
+      {/* Overview, in order: (1) the map (above), (2) the status card, (3) the train cards, (4) the weather, then the rest */}
       <div className="ov-top" hidden={tab !== 'overview'}>
         <TrainFacts legs={view.legs} t={t} lang={lang} />{/* cancelled / diverted / rescheduled from the live status: first */}
         {offline && <p className="card slim off-line" role="status"><Icon name="wifiOff" size={16} /><span>{x.offlineLine}</span></p>}
@@ -220,13 +227,6 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
         <TrainCards legs={view.legs} conns={conns} token={token} t={t} lang={lang} family={family} est={offline ? tr.summary : null} />
         {onTrack && onLeg && <NextStation leg={onLeg} on={onTrack} delayMin={offline ? tr.summary?.delayMin ?? onLeg.delayMin : onLeg.delayMin} live={nextLive} eta={offEta} lang={lang} />}
         {offline && tr.summary && <OfflinePanel s={tr.summary} t={t} lang={lang} gpsError={gps.error} simulated={gps.simulated} />}
-      </div>
-
-      {/* one map for Overview (preview, "Open map") and the Map tab (large, with its buttons): it keeps the train's place */}
-      <div className={`trip-map ${tab === 'map' ? 'full' : 'preview'}`} hidden={!showMap}>
-        <RouteMap legs={view.legs} now={now} runningLegId={runningLegId} points={points} train={trainAt} follow lang={lang}
-          height={tab === 'map' ? 340 : 196} mode={tab === 'map' ? 'full' : 'preview'} onOpenMap={() => setTab('map')}
-          labels={{ openMap: x.openMap, recentre: x.recentre, allStops: x.allStops, offlineTimes: x.offlineTimes }} />
       </div>
 
       <TabPanel idBase="trip" id="overview" active={tab === 'overview'}>
