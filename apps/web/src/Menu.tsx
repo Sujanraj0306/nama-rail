@@ -2,16 +2,17 @@ import { useEffect, useState } from 'react';
 import { callText } from './i18n-call';
 import { navigate } from './nav';
 import { acct } from './i18n-account';
-import type { Lang } from './i18n';
+import { dict, type Lang } from './i18n';
 import { Icon } from './Icon';
 import { resumePendingLogin } from './Login';
 import { openOnboarding } from './Onboarding';
 import { openMoveTrips } from './MoveTrips';
 import { tripsToMove } from './accountBridge';
-import { myTrips } from './api';
+import { api, myTrips } from './api';
+import { deviceId } from './device';
 import { ApiError, session, signOut, useSession } from './session';
 import { ComingSoon } from './ComingSoon';
-import { useWaEnabled } from './flags';
+import { loadConfig, useWaEnabled } from './flags';
 import { ConfirmSheet } from './BottomSheet';
 import { shellText } from './i18n-shell';
 import { alertsText } from './i18n-alerts';
@@ -53,21 +54,76 @@ export function useAccountStart() {
   }, []);
 }
 
-/** Settings on the Account tab: keep the screen on while tracking (the same choice as the trip screen), offline save status. */
-function Settings({ lang }: { lang: Lang }) {
+/** Notification permission on this phone: status, and a Turn on button (also registers this phone for trip alerts). */
+function NotifRow({ lang }: { lang: Lang }) {
   const a = alertsText(lang);
-  const [wake, setWake] = useState(wakePref);
-  const saved = myTrips().filter((x) => (tilesSaved(x.token)?.ok ?? 0) > 0).length;
+  const has = typeof Notification !== 'undefined';
+  const [perm, setPerm] = useState<string>(has ? Notification.permission : 'none');
+  const [busy, setBusy] = useState(false);
+  async function enable() {
+    setBusy(true);
+    try {
+      const p = await Notification.requestPermission(); setPerm(p);
+      if (p !== 'granted' || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+      const { vapidPublic } = await loadConfig();
+      if (!vapidPublic) return;
+      const reg = await navigator.serviceWorker.ready;
+      const key = Uint8Array.from(atob(vapidPublic.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((vapidPublic.length + 3) % 4)), (c) => c.charCodeAt(0));
+      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+      await api.devicePush(deviceId(), sub.toJSON()).then(() => localStorage.setItem('nama:devpush', String(Date.now()))).catch(() => {});
+    } catch { /* the status line shows the permission */ } finally { setBusy(false); }
+  }
+  const sub = perm === 'granted' ? a.notifOn : perm === 'denied' ? a.notifDenied : perm === 'none' ? a.notifNone : a.notifOff;
   return (
+    <div className="acct-row"><Icon name="bell" size={20} /><span><b>{a.notifTitle}</b><small className="muted">{sub}</small></span>
+      {perm === 'default' && <button className="secondary" disabled={busy} onClick={enable}>{a.enable}</button>}
+      {perm === 'granted' && <Icon name="checkCircle" size={20} />}
+    </div>
+  );
+}
+
+/**
+ * Settings on the Account tab: a copy of settings that also live in their own places (same storage keys), so they can be
+ * changed from here too. Language (the header button), keep the screen on (trip screen), offline maps status, phone
+ * notifications, help others on this train ('nama:share', trip screen), the per-trip reminders (Alerts tab), WhatsApp status.
+ */
+function Settings({ lang, onLang }: { lang: Lang; onLang?: (l: Lang) => void }) {
+  const a = alertsText(lang), t = dict(lang);
+  const wa = useWaEnabled();
+  const [wake, setWake] = useState(wakePref);
+  const [share, setShare] = useState(() => localStorage.getItem('nama:share') === '1');
+  const saved = myTrips().filter((x) => (tilesSaved(x.token)?.ok ?? 0) > 0).length;
+  return <>
     <section className="acct-sec" aria-labelledby="acct-settings">
-      <h2 id="acct-settings" className="sec-h">{a.settings}</h2>
+      <h2 id="acct-settings" className="sec-h">{a.appSec}</h2>
       <div className="card acct-list">
+        <div className="acct-row"><Icon name="translate" size={20} /><span><b>{a.language}</b><small className="muted">{a.languageSub}</small></span>
+          <div className="acct-lang" role="group" aria-label={a.language}>
+            <button className={lang === 'en' ? 'on' : ''} aria-pressed={lang === 'en'} onClick={() => onLang?.('en')}>English</button>
+            <button className={lang === 'hi' ? 'on' : ''} aria-pressed={lang === 'hi'} onClick={() => onLang?.('hi')} lang="hi">हिन्दी</button>
+          </div></div>
         <label className="toggle acct-row"><Icon name="settings" size={20} /><span><b>{a.keepOn}</b><small className="muted">{a.keepOnSub}</small></span>
           <input type="checkbox" role="switch" checked={wake} onChange={(e) => { setWake(e.target.checked); setWakePref(e.target.checked); }} /></label>
-        <div className="acct-row"><Icon name="wifiOff" size={20} /><span><b>{a.offlineTitle}</b><small className="muted">{a.offlineSub} {saved ? a.offlineCount(saved) : a.offlineNone}</small></span></div>
+        <div className="acct-row"><Icon name="wifiOff" size={20} /><span><b>{a.offlineMaps}</b><small className="muted">{a.offlineSub} {saved ? a.offlineCount(saved) : a.offlineNone}</small></span></div>
       </div>
     </section>
-  );
+    <section className="acct-sec" aria-labelledby="acct-notif">
+      <h2 id="acct-notif" className="sec-h">{a.notifSec}</h2>
+      <div className="card acct-list">
+        <NotifRow lang={lang} />
+        <div className="acct-row"><Icon name="phone" size={20} /><span><b>{a.remindersTitle}</b><small className="muted">{callText(lang).reminders}</small></span>
+          <button className="secondary" onClick={() => navigate('/alerts')}>{a.openAlerts}</button></div>
+        {wa && <div className="acct-row"><Icon name="whatsapp" size={20} /><span><b>{a.waSec}</b><small className="muted">{a.waTrial}</small></span></div>}
+      </div>
+    </section>
+    <section className="acct-sec" aria-labelledby="acct-train">
+      <h2 id="acct-train" className="sec-h">{a.trainSec}</h2>
+      <div className="card acct-list">
+        <label className="toggle acct-row"><Icon name="users" size={20} /><span><b>{t.help}</b><small className="muted">{t.helpSub}</small></span>
+          <input type="checkbox" role="switch" checked={share} onChange={(e) => { setShare(e.target.checked); localStorage.setItem('nama:share', e.target.checked ? '1' : '0'); }} /></label>
+      </div>
+    </section>
+  </>;
 }
 
 /**
@@ -75,7 +131,7 @@ function Settings({ lang }: { lang: Lang }) {
  * WhatsApp setup, move this phone's trips, settings, Privacy, Delete my data, Sign out. While WhatsApp is off
  * (waEnabled false) the WhatsApp parts are replaced by the "Coming soon" card. (Was the header menu before the redesign.)
  */
-export function AccountPanel({ lang }: { lang: Lang }) {
+export function AccountPanel({ lang, onLang }: { lang: Lang; onLang?: (l: Lang) => void }) {
   const t = acct(lang);
   const a = alertsText(lang);
   const s0 = shellText(lang);
@@ -111,12 +167,11 @@ export function AccountPanel({ lang }: { lang: Lang }) {
           {!wa && <ComingSoon lang={lang} id="menu-soon" />}
         </div>
       </>}
-      <Settings lang={lang} />
+      <Settings lang={lang} onLang={onLang} />
       <section className="acct-sec" aria-labelledby="acct-privacy">
         <h2 id="acct-privacy" className="sec-h">{a.privacyData}</h2>
         <div className="tool-row"><Icon name="shield" size={22} /><div className="tool-txt"><b>{t.privacy}</b><span>{a.privacySub}</span></div>
           <button className="secondary" onClick={() => navigate('/privacy')}>{a.open}</button></div>
-        <p className="small muted reminders">{callText(lang).reminders}</p>
         {s && <div className="card acct-list">
           <DeleteAccount lang={lang} onDone={setNote} />
           <button className="item" onClick={async () => { await signOut(); setNote(''); }}><Icon name="logout" size={18} />{t.signOut}</button>
