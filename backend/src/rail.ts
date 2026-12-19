@@ -413,18 +413,20 @@ export function pastRunDates(now: number, arrOffsetMin: number, runningDays?: st
 /**
  * The train's last up-to-10 completed runs (getTrainHistory, one call per date) -> reliability at `at` (the passenger's
  * get-down station, else the destination). A completed run is cached 30 days, a run still under way 6 h, "no run on this
- * date" 12 h. `transient`: some date failed for a reason worth retrying later (budget, timeout, no key).
+ * date" 12 h. `transient`: a date failed for a reason worth retrying later (budget, quota, rate limit, 5xx, timeout, no key); only a
+ * real not-found answer counts as "no run".
  * Tick only: never call this inside a user request.
  */
 export async function trainRuns(trainNo: string, o: { at?: string; arrOffsetMin: number; runningDays?: string; now?: number }): Promise<{ reliability: Reliability | null; transient: boolean; asked: number }> {
   const dates = pastRunDates(o.now ?? Date.now(), o.arrOffsetMin, o.runningDays);
   const ttlFor = (d: any) => (!d?.stations?.length ? RUN_NONE_TTL : runDelay(d) ? RUN_DONE_TTL : RUN_OPEN_TTL);
-  const answers = await Promise.all(dates.map((ymd) => call('getTrainHistory', [trainNo, ymdToDmy(ymd)], RUN_DONE_TTL, { trim: trimHistory, ttlFor, failTtl: RUN_NONE_TTL })));
   let transient = false, at = o.at ?? '';
   const delays: number[] = [];
-  for (const r of answers) {
-    if (!r || (!r.ok && r.reason !== 'api')) { transient = true; continue; }
-    if (!r.ok) continue; // no run that day
+  // One date after another: a quota, rate-limit or server answer stops the rest (nothing more spent, retried later).
+  for (const ymd of dates) {
+    const r = await call('getTrainHistory', [trainNo, ymdToDmy(ymd)], RUN_DONE_TTL, { trim: trimHistory, ttlFor, failTtl: RUN_NONE_TTL });
+    if (!r || (!r.ok && !r.notFound)) { transient = true; break; }
+    if (!r.ok) continue; // a real "no run that day"
     const d = runDelay(r.data, o.at);
     if (d) { delays.push(d.delayMin); at = d.at; }
   }

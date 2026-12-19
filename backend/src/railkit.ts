@@ -13,7 +13,7 @@ export type RkFn = 'checkPNRStatus' | 'getTrainInfo' | 'trackTrainV2' | 'searchT
 export type RkFail = 'budget' | 'timeout' | 'error' | 'api';
 export type RkResult =
   | { ok: true; data: any; at: number; cached: boolean }
-  | { ok: false; reason: RkFail; error?: string; at: number };
+  | { ok: false; reason: RkFail; error?: string; at: number; notFound?: boolean };
 
 const TIMEOUT_MS: Partial<Record<RkFn, number>> = { checkPNRStatus: 25_000 };
 const DEFAULT_TIMEOUT_MS = 12_000;
@@ -22,6 +22,8 @@ let configuredWith = '';
 /** PNR digits never go into cache keys or logs. */
 const keyArgs = (fn: RkFn, args: string[]) => (fn === 'checkPNRStatus' ? args.map((a) => createHash('sha256').update(a).digest('hex').slice(0, 16)) : args);
 // Definite answers ("no fare for this date", "PNR flushed") are cached briefly; auth, rate-limit and server errors are not.
+/** A definite "no such thing" answer (404, or the text says not found), as against quota, rate limit or server trouble. */
+export const isNotFound = (status: number | undefined, error: string) => status === 404 || (cacheableFailure(status) && /not\s*found|no\s+(data|record|history)/i.test(error));
 const cacheableFailure = (status?: number) => status === undefined || (status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status));
 const log = (fn: RkFn, ms: number, ok: boolean, month: number, reason?: RkFail) =>
   console.log(`railkit ${fn} ${ms} ${ok ? 'ok' : 'fail'} month=${month}${reason ? ' ' + reason : ''}`);
@@ -68,7 +70,7 @@ export const callsSoFar = () => counter.getStore()?.n ?? 0;
 /**
  * `cache: false`: no cache row (the Live Train Map is ~800 KB; the caller keeps what it needs). `ttlFor`: the cache time of
  * an answer from its (trimmed) data, e.g. a finished run 30 days, one still running a few hours. `failTtl`: how long a
- * definite failure ("no run on this date") is cached, 10 min at most by default.
+ * definite not-found answer ("no run on this date") is cached; any other failure 10 min at most.
  */
 export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: { trim?: (data: any) => any; timeoutMs?: number; cache?: boolean; ttlFor?: (data: any) => number; failTtl?: number } = {}): Promise<RkResult | null> {
   const key = process.env.RAPIDAPI_KEY;
@@ -78,7 +80,7 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
   let month = 0;
   try {
     const hit = opts.cache === false ? undefined : await get<{ ok: boolean; data?: any; error?: string; at: number; exp: number }>(pk, 'V');
-    if (hit && hit.exp > now) return hit.ok ? { ok: true, data: hit.data, at: hit.at, cached: true } : { ok: false, reason: 'api', error: hit.error, at: hit.at };
+    if (hit && hit.exp > now) return hit.ok ? { ok: true, data: hit.data, at: hit.at, cached: true } : { ok: false, reason: 'api', error: hit.error, at: hit.at, notFound: isNotFound(undefined, hit.error ?? '') };
 
     if (await paused(now)) return { ok: false, reason: 'budget', at: now }; // quota gone or rate-limited: no call, nothing counted
     const taken = await takeCall(now);
@@ -106,11 +108,12 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
     log(fn, ms, false, month, 'api');
     const p = pauseFor(res?.statusCode, error);
     if (p) await pause(now, p);
+    const notFound = isNotFound(res?.statusCode, error);
     if (opts.cache !== false && cacheableFailure(res?.statusCode)) {
-      const s = opts.failTtl ?? Math.min(ttlSeconds, 600);
+      const s = notFound && opts.failTtl ? opts.failTtl : Math.min(ttlSeconds, 600);
       await put({ pk, sk: 'V', ok: false, error, at: now, exp: now + s * 1000, ttl: Math.floor(now / 1000) + s + 3600 }).catch(() => {});
     }
-    return { ok: false, reason: 'api', error, at: now };
+    return { ok: false, reason: 'api', error, at: now, notFound };
   } catch (e) {
     const reason: RkFail = e instanceof Timeout ? 'timeout' : 'error';
     log(fn, Date.now() - now, false, month, reason);

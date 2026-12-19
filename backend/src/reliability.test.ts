@@ -72,6 +72,24 @@ describe('trainRuns through the RailKit door', () => {
     await trainRuns('12345', { at: 'LKO', arrOffsetMin: 600, now: now + H });
     expect(sdk.getTrainHistory).toHaveBeenCalledTimes(10);
   });
+  it('quota, rate-limit, server or unknown failures are transient, stop the rest and are not cached as "no run"', async () => {
+    const now = IST('2026-12-19T20:00:00');
+    for (const bad of [
+      { success: false, error: 'You have exceeded the MONTHLY quota for Requests on your current plan', statusCode: 429 },
+      { success: false, error: 'Internal server error', statusCode: 500 },
+      { success: false, error: 'socket hang up' },
+    ]) {
+      store.clear(); sdk.getTrainHistory.mockReset(); (await import('./railkit')).resetPause();
+      sdk.getTrainHistory.mockResolvedValue(bad);
+      const r = await trainRuns('12345', { at: 'LKO', arrOffsetMin: 600, now });
+      expect(r).toMatchObject({ reliability: null, transient: true });
+      expect(sdk.getTrainHistory).toHaveBeenCalledTimes(1); // one date after another: the first failure stops the rest
+      // not cached as "no run" (12 h): at most the 10-minute cache of any failure
+      const rows = [...store.values()].filter((x) => String(x.pk).startsWith('RKCACHE#getTrainHistory'));
+      for (const x of rows) expect(x.exp - x.at).toBeLessThanOrEqual(600_000);
+    }
+    store.delete('RAILKIT|OFF'); (await import('./railkit')).resetPause();
+  });
   it('no key: nothing asked, transient (tried again later)', async () => {
     delete process.env.RAPIDAPI_KEY;
     const r = await trainRuns('12345', { at: 'LKO', arrOffsetMin: 600, now: IST('2026-12-19T20:00:00') });

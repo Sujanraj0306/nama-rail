@@ -23,6 +23,9 @@ const conn = (level: ConnectionResult['level'], extra: Partial<ConnectionResult>
 
 describe('status line per train', () => {
   it('on time, late by, cancelled, and honest when there is no reading', () => {
+    // offline with no estimate yet: the server's old 25 min is not shown as current
+    expect(trainStatus({ delayMin: 25 }, 'en', null)).toEqual({ text: 'No live reading yet', kind: 'unknown', estimate: false });
+    expect(legTimes({ schedDep: 0, schedArr: 3_600_000, delayMin: 25, from: 'A', to: 'B' } as any, 'en', null).expectedArr).toBeUndefined();
     expect(trainStatus({ delayMin: 0 }, 'en')).toEqual({ text: 'On time', kind: 'ok', estimate: false });
     expect(trainStatus({ delayMin: -4 }, 'en').text).toBe('On time');
     expect(trainStatus({ delayMin: 25 }, 'en')).toEqual({ text: 'Late by 25 min', kind: 'late', estimate: false });

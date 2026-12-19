@@ -15,12 +15,13 @@ export const ON_TIME_MIN = 15;
 /** Fewer runs than this: no on-time percentage. */
 export const MIN_RUNS = 3;
 
-/** 'On time' / 'Late by 25 min' / 'Cancelled' / 'No live reading yet'. `estDelay`: the phone's offline estimate for this train. */
-export function trainStatus(l: Pick<LegView, 'cancelled' | 'delayMin'>, lang: Lang, estDelay?: number): { text: string; kind: StatusKind; estimate: boolean } {
+/** 'On time' / 'Late by 25 min' / 'Cancelled' / 'No live reading yet'. `estDelay`: the phone's offline estimate for this train;
+ *  null: offline with no estimate yet, so the server's old reading is not shown as current. */
+export function trainStatus(l: Pick<LegView, 'cancelled' | 'delayMin'>, lang: Lang, estDelay?: number | null): { text: string; kind: StatusKind; estimate: boolean } {
   const x = tripText(lang);
   if (l.cancelled) return { text: x.cancelled, kind: 'bad', estimate: false };
-  const estimate = estDelay !== undefined;
-  const d = estimate ? estDelay : l.delayMin;
+  const estimate = estDelay !== undefined && estDelay !== null;
+  const d = estDelay === null ? undefined : estimate ? estDelay : l.delayMin;
   if (d === undefined) return { text: x.noReading, kind: 'unknown', estimate: false };
   if (Math.round(d) <= 0) return { text: x.onTime, kind: 'ok', estimate };
   return { text: x.lateBy(dur(d, lang)), kind: d > ON_TIME_MIN ? 'late' : 'ok', estimate };
@@ -114,8 +115,8 @@ export function mapPoints(legs: LegView[], conns: ConnectionResult[], lang: Lang
 }
 
 /** Times as the card shows them: the departure, and the arrival with the expected time when the train is late. */
-export function legTimes(l: Pick<LegView, 'schedDep' | 'schedArr' | 'delayMin' | 'fromName' | 'from' | 'toName' | 'to'>, lang: Lang, estDelay?: number) {
-  const d = estDelay ?? l.delayMin;
+export function legTimes(l: Pick<LegView, 'schedDep' | 'schedArr' | 'delayMin' | 'fromName' | 'from' | 'toName' | 'to'>, lang: Lang, estDelay?: number | null) {
+  const d = estDelay === null ? undefined : estDelay ?? l.delayMin;
   return {
     from: pretty(l.fromName, l.from), to: pretty(l.toName, l.to),
     dep: time(l.schedDep, lang), arr: time(l.schedArr, lang),

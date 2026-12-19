@@ -43,8 +43,9 @@ export function TrainCards({ legs, conns, token, t, lang, family, est }: {
 
 function TrainCard({ l, n, t, lang, est, refund }: { l: LegView; n: number; t: Dict; lang: Lang; est?: Pick<OfflineSummary, 'delayMin' | 'last'>; refund?: string }) {
   const x = tripText(lang);
-  const s = trainStatus(l, lang, est?.delayMin);
-  const tm = legTimes(l, lang, est?.delayMin);
+  const estD = est ? (est.delayMin ?? null) : undefined; // offline with no estimate yet: no old reading shown as current
+  const s = trainStatus(l, lang, estD);
+  const tm = legTimes(l, lang, estD);
   const last = lastStationText(l, lang, est?.last);
   const pf = platformItems(l, lang);
   return (
@@ -67,7 +68,7 @@ function TrainCard({ l, n, t, lang, est, refund }: { l: LegView; n: number; t: D
           {pf.map((p) => <li key={p.label} className={p.live ? '' : 'tt'}><Icon name="hash" size={14} /><span>{p.label}: <b>{p.text}</b></span></li>)}
         </ul>
       )}
-      <Reliability l={l} lang={lang} />
+      <Reliability l={l} lang={lang} labelled={l.scheduleSource === 'demo'} />
       {(l.scheduleSource || l.checkedAt) && (
         <div className="leg-src small">
           {l.scheduleSource && <span className={`src-tag ${l.scheduleSource}`}>{t.schedSrc[l.scheduleSource] ?? l.scheduleSource}</span>}
@@ -80,7 +81,7 @@ function TrainCard({ l, n, t, lang, est, refund }: { l: LegView; n: number; t: D
 }
 
 /** 'On time 80%' with a small bar and the average delay; else the 3-month average; else our record (sample on the demo). */
-function Reliability({ l, lang }: { l: LegView; lang: Lang }) {
+function Reliability({ l, lang, labelled }: { l: LegView; lang: Lang; labelled?: boolean }) {
   const x = tripText(lang);
   const [rec, setRec] = useState<TrainRecord | null>(null);
   const need = !(l.reliability && l.reliability.runs >= MIN_RUNS) && !l.history?.runs;
@@ -92,7 +93,7 @@ function Reliability({ l, lang }: { l: LegView; lang: Lang }) {
     <div className="rel">
       <div className="rel-top">
         <small className="over">{x.reliability}</small>
-        {r.sample && <span className="pill">{x.sample}</span>}
+        {r.sample && !labelled && <span className="pill">{x.sample}</span>}{/* the demo card already says Sample data once */}
         {r.rating && <span className="rel-rate"><Icon name="star" size={12} fill />{x.rating(r.rating)}</span>}
       </div>
       {r.pct !== undefined ? (

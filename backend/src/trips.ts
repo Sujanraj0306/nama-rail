@@ -594,9 +594,11 @@ export async function fillHistory(t: TripMeta, now = Date.now()): Promise<boolea
  * train with fewer than 3 runs found is not asked again. Completed runs are cached 30 days, so another trip on the same
  * train costs only the newer dates. True when asked.
  */
+const reliabilityLegs = (t: TripMeta, now: number) => (t.demo ? [] : t.legs.filter((l) => !l.reliability && !l.reliabilityDone && (!l.reliabilityAt || now - l.reliabilityAt > 12 * H) && l.schedArr > now && l.schedDep < now + 7 * DAY));
+/** A leg of this trip still waits for its reliability (no call made). */
+export const reliabilityDue = (t: TripMeta, now = Date.now()) => reliabilityLegs(t, now).length > 0;
 export async function fillReliability(t: TripMeta, now = Date.now()): Promise<boolean> {
-  if (t.demo) return false;
-  const due = t.legs.filter((l) => !l.reliability && !l.reliabilityDone && (!l.reliabilityAt || now - l.reliabilityAt > 12 * H) && l.schedArr > now && l.schedDep < now + 7 * DAY);
+  const due = reliabilityLegs(t, now);
   for (const l of due) {
     l.reliabilityAt = now;
     const runDate = l.runDate ?? istYmd(l.schedDep);

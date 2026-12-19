@@ -1,6 +1,6 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notifyOnce } from '../notify';
-import { evaluate, fillHistory, fillReliability, load, refreshFeed, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
+import { evaluate, fillHistory, fillReliability, reliabilityDue, load, refreshFeed, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
 import { duePairs } from '../road';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
@@ -15,6 +15,7 @@ const RUN_BUDGET_MS = 45_000;
 // Road times for changes between two different stations (road.ts, up to 4 s each): a few trips per run, asked after
 // every trip has been evaluated and alerted, so a slow routing server never delays an alert or a live-status refresh.
 export const ROAD_TRIPS_PER_RUN = 3;
+export const RELIABILITY_TRIPS_PER_RUN = 1;
 // The weather pass runs after every trip's live status and alerts; a check starts only before this (fetch timeout 6 s).
 const WEATHER_BUDGET_MS = 42_000;
 
@@ -37,6 +38,7 @@ export async function handler() {
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
   const active = tickOrder(await query<{ sk: string; end: number; demo?: boolean }>(ACTIVE));
   let sent = 0, done = 0;
+  const reliableDue: string[] = []; // trips with a leg still waiting for its reliability, asked after the loop
   const roadDue: string[] = []; // trips with a change by road still on the estimate, asked after the loop
   const runs = new Set<string>(); // trains running on tracked trips: one Live Train Map call after the loop
   const wx: { t: TripMeta; obs: Observation[] }[] = []; // real trips for the weather pass at the end
@@ -48,14 +50,14 @@ export async function handler() {
       if (!t) { await del(ACTIVE, a.sk); continue; }
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
       // the train's 3-month delay record, once per leg (shown before departure too)
-      // and its on-time share over the last completed runs (getTrainHistory, once per leg, at most 10 dates)
-      const inTime = Date.now() - started < FEED_BUDGET_MS;
-      const filled = inTime && (await fillHistory(t));
-      const reliable = inTime && Date.now() - started < FEED_BUDGET_MS && (await fillReliability(t));
+      const filled = Date.now() - started < FEED_BUDGET_MS && (await fillHistory(t));
+      // its on-time share over the last completed runs (getTrainHistory, up to 10 dates): asked after the loop, so live
+      // status for tracked trips always gets the budget first
+      if (reliableDue.length < RELIABILITY_TRIPS_PER_RUN && reliabilityDue(t)) reliableDue.push(t.token);
       // a change by road still on the estimate (asked at most hourly per station pair), also before tracking starts
       if (!t.demo && roadDue.length < ROAD_TRIPS_PER_RUN && duePairs(t.legs, t.roads, t.roadTried).length) roadDue.push(t.token);
       if (!trackingStarted(t)) { // before tracking starts: no live calls, no level alerts
-        if (!(filled || reliable) || (await saveEvaluated(t))) { if (!t.demo) wx.push({ t, obs: [] }); }
+        if (!filled || (await saveEvaluated(t))) { if (!t.demo) wx.push({ t, obs: [] }); }
         continue;
       }
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
@@ -93,6 +95,14 @@ export async function handler() {
       const t = await load(token);
       if (t && (await refreshRoads(t))) await saveEvaluated(t);
     } catch (e) { console.error('tick roads', token.slice(0, 4), e); }
+  }
+  // reliability last of all (one trip per run, at most ~10 RailKit calls, cached 30 days per completed run)
+  for (const token of reliableDue) {
+    if (Date.now() - started > FEED_BUDGET_MS) break;
+    try {
+      const t = await load(token);
+      if (t && (await fillReliability(t))) await saveEvaluated(t);
+    } catch (e) { console.error('tick reliability', token.slice(0, 4), e); }
   }
   return { trips: active.length, sent };
 }

@@ -50,16 +50,15 @@ with sync_playwright() as pw:
         p.locator('.tcard').first.get_by_text(re.compile(r'Late by \d')).wait_for()
         p.locator('.tcard').first.get_by_text(re.compile('^Last station: ')).wait_for()
         p.locator('.tcard .rel').first.get_by_text(re.compile(r'On time \d+%')).wait_for()
-        p.locator('.tcard .rel .pill', has_text='Sample').first.wait_for()  # the demo's record is labelled sample
+        # the demo's card says Sample data once (no second Sample pill in the reliability block)
+        p.locator('.tcard').first.locator('.src-tag', has_text='Sample data').wait_for()
+        if p.locator('.tcard').first.locator('.rel .pill', has_text='Sample').count(): raise Exception('sample said twice on the demo card')
         # Missed: the refund button on the top card and on train 1's card
         if p.locator('.level .refund-btn').count() != 1 or p.locator('.tcard .refund-btn').count() != 1: raise Exception('refund (TDR) button missing on the top card or the train card')
-        try:
-            p.locator('.mk-change').first.wait_for(timeout=15000); p.locator('.mk-start').first.wait_for()
-            if int(p.locator('.map-box').get_attribute('data-stations') or 0) < 5: raise Exception('station dots not drawn')
-            if 'Lucknow' not in (p.locator('.mk-change .mk-tag').first.inner_text()): raise Exception('change marker has no label')
-        except Exception as e:
-            if 'not drawn' in str(e) or 'no label' in str(e): raise
-            print('  (map markers not drawn yet:', str(e).split(chr(10))[0], ')')
+        # the map always draws (plain background with no tiles): markers and dots are hard checks
+        p.locator('.mk-change').first.wait_for(timeout=15000); p.locator('.mk-start').first.wait_for()
+        if int(p.locator('.map-box').get_attribute('data-stations') or 0) < 5: raise Exception('station dots not drawn')
+        if 'Lucknow' not in (p.locator('.mk-change .mk-tag').first.inner_text()): raise Exception('change marker has no label')
         no_sideways('trip cards'); shot('03b-trip-cards-missed')
         p.locator('.tcard .refund-btn').click()
         p.wait_for_url(re.compile(r'/recovery\?i=0&tab=refund')); p.locator('.countdown').wait_for()
