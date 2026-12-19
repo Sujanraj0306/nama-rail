@@ -49,6 +49,12 @@ const P: Record<string, string> = {
   warn: 'M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
   // a change between two stations by road (transfer card)
   car: 'M5 17H3a1 1 0 0 1-1-1v-3.5l2.1-4.6A2 2 0 0 1 5.9 6.7h8.6a2 2 0 0 1 1.6.8l2.6 3.4 2.4.8a1 1 0 0 1 .7 1V16a1 1 0 0 1-1 1h-2M9 17h6M2 12h18M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  // weather watch (WeatherWatch.tsx)
+  fog: 'M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.24M16 17H7M17 21H9',
+  rain: 'M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.24M16 14v6M8 14v6M12 16v6',
+  storm: 'M6 16.33A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 .5 8.97M13 12l-3 5h4l-3 5',
+  heat: 'M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0zM12 18h.01',
+  snow: 'M2 12h20M12 2v20M20 16l-4-4 4-4M4 8l4 4-4 4M16 4l-4 4-4-4M8 20l4-4 4 4',
 };
 
 export function Icon({ name, size = 18, fill }: { name: keyof typeof P | string; size?: number; fill?: boolean }) {

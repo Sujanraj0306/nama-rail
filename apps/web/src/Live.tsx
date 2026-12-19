@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ArrivalState, type ConnectionResult, type Level, type MonitorState } from '@nama/engine';
 import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
-import { checkedText, countdown, impossibleChange, istYmd, pretty, riskLine, short } from './flow';
+import { checkedText, countdown, COUNTDOWN_TICK_MS, impossibleChange, istYmd, pretty, riskLine, short, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
 import { localArrivals, localEvaluate } from './offline';
 import { RouteMap, StopList } from './RouteMap';
@@ -11,6 +11,7 @@ import { TrainForm, WARN_KEY } from './Tickets';
 import { StationBanner } from './StationBanner';
 import { dueStation } from './arrivalBanner';
 import { TransferCard } from './TransferCard';
+import { WeatherWatch } from './WeatherWatch';
 import { waLink } from './contact';
 
 const M = 60_000;
@@ -106,6 +107,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
           {conns.length ? <RiskLines conns={conns} legs={view.legs} token={token} t={t} lang={lang} family={family} /> : (
             <section className="level" style={lv(view.level)}><h1>{running?.delayMin ? mins(running.delayMin, lang) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1><p>{view.legs[0]?.trainName}</p></section>
           )}
+          <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} />{/* weather watch: its own line, never part of the level */}
           {next && next.minutesAway <= 90 && !bannerShown && <p className="card slim arrive"><Icon name="pin" size={18} /><span><small className="over">{t.gettingDown}</small><br />{arrivalText({ name: next.name, minutes: next.minutesAway, final: next.final }, lang)}</span></p>}
           {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
         </div>
@@ -148,9 +150,14 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
 /** Before the trip: countdown to the first train and whether live checks have started (with a button to start them now). */
 function TripStatus({ view, now, t, lang, family, onTrack }: { view: TripView; now: number; t: Dict; lang: Lang; family?: boolean; onTrack: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
+  // the countdown moves on its own between data refreshes, and when one fails (the phone's clock; the demo keeps its own)
+  const [, tick] = useState(0);
+  useEffect(() => { const i = setInterval(() => tick((x) => x + 1), COUNTDOWN_TICK_MS); return () => clearInterval(i); }, []);
   const a = view.legs[0], z = view.legs[view.legs.length - 1];
   if (!a || !z) return null;
-  const cd = countdown(a.schedDep, z.schedArr + (z.delayMin ?? 0) * M, now, lang);
+  // the same expected times as My trips: train 1's reported delay, the last train's delay (0 when unknown: no countdown)
+  const tt = tripTimes(view), at = view.demo ? now : Math.max(now, Date.now());
+  const cd = tt.firstDep && tt.lastArr ? countdown(tt.firstDep, tt.lastArr, at, lang) : { phase: 'done' as const, text: '' };
   const tr = view.tracking;
   if (cd.phase !== 'before' && (!tr || tr.started)) return null;
   return (

@@ -9,6 +9,7 @@ import { queueHotels } from './recovery';
 import { addDays, istDate, validYmd } from './search';
 import { oldSchedule, oldTrainName } from './timetable';
 import { duePairs, KnownRoad, ROAD_TIMEOUT_MS, roadLookup, roadsFor } from './road';
+import { demoWeather, WeatherState, weatherView } from './weather';
 
 export { UserError };
 /** A leg as stored on a trip (rail.ts): ticket class, run date, where its stop times came from, and when. */
@@ -34,6 +35,8 @@ export interface TripMeta {
    * one uses the engine's estimate. roadTried: when each pair was last asked (the tick asks again at most hourly).
    */
   roads?: Record<string, KnownRoad>; roadTried?: Record<string, number>;
+  /** weather watch along the route (weather.ts): set by the tick only, never inside a request */
+  weather?: WeatherState;
 }
 
 const B62 = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -91,7 +94,7 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   if (await writeTrip(t)) return true;
   const fresh = await load(t.token);
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
-  Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
+  Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, weather: t.weather, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
   fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt }); });
   return writeTrip(fresh);
 }
@@ -686,6 +689,8 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
     alerts: t.alerts.slice(-10),
     /** stations still ahead where the passenger gets down (none after a missed change) */
     arrivals: upcomingArrivals(arr.targets, arr.etas, ev.now),
+    /** weather watch along the route: a separate line, never part of the level above (demo: a labelled sample) */
+    weather: t.demo ? demoWeather(t.legs, t.demo.t0, ev.now) : weatherView(t, ev.now),
   };
 }
 
