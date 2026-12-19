@@ -193,12 +193,22 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   Recovery takes `?lang=en|hi` for the plan B text.
   Part 2 (19 Dec): `GET /trips/:token/recovery` on a one-train trip (no connection) no longer answers `{ none: true }`: it
   answers the same Recovery shape plus `single: true` (recovery.ts `buildTrainRecovery`). Before the train leaves
-  (timetable + latest delay): `at` = the boarding station, `onward` = other trains from it to the destination today and
-  tomorrow leaving after now (never the same train; fares for the top 3), `stay` near the boarding station, `refund` =
+  (timetable + latest delay): `at` = the boarding station, `onward` = other trains from it to the destination
+  leaving after now (see the review fixes below for the days and fares), `stay` near the boarding station, `refund` =
   `{ deadline: expected departure, linkedNeeded: false, trainNo, steps }` (TDR "train late more than three hours and
   passenger not travelled", filed before the train leaves). Once it has left: `at` = the destination, `onward: []`,
   `noteCode: 'onBoard'`, `stay` near the destination (night = expected arrival). `back` is always `[]`; no plan B text.
   `{ none: true }` stays only for a trip with no legs left to plan for.
+  Part 2 review fixes: the train list is for the trip's own day and the next (from 12 h before the booked departure, never
+  before now; the booked run itself left out, the same train on the next day kept), `stay.night` = the expected departure
+  (not tonight) before it leaves. A cancelled train (latest observation `cancelled`, or the leg's fact `cancelled`) never
+  counts as left: `at` stays the boarding station with the train list, and `refund` = `{ cancelled: true, linkedNeeded:
+  false, trainNo, steps }` with no `deadline` (refunded on its own; the app shows no countdown and no TDR button).
+  Budget: fares and seats are looked up only when the train is cancelled or 60+ min late (one train) or the change is not
+  green (several trains); the plan B text only off green. `GET /trips/:token/recovery` on a real trip: 30 per client
+  address an hour (`RECOVERY`), then 429. Trip screen: the highlighted Plan B button follows the worst change that does
+  not depend on plan B (`worstChange`, web trip.ts) and opens it (`?i=`); the clear / pending Weather watch card ends when
+  the last train is due.
   PNR fallback (pnr-fallback, 19 Dec): a failed PNR lookup never dead-ends. rail.ts `pnrLookup` tells apart `ok`,
   `not-found` (RailKit answered "Flushed Pnr Or Pnr Not Yet Generated", "PNR not found", "invalid PNR") and `unavailable`
   (no key, budget or quota pause, timeout, transient "Unable to Process the request", or an answer parsePnr cannot read:

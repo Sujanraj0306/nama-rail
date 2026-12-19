@@ -25,6 +25,8 @@ const WEB = process.env.WEB_DIR ?? join(process.env.LAMBDA_TASK_ROOT ?? process.
 
 /** Per-address shares of what every user shares: RailKit calls by searches, live Google hotel lists. */
 const RK_HOUR = 150, RK_DAY = 300, PLACES_HOUR = 5, PLACES_DAY = 20;
+// Plan B screens opened per network per hour (real trips: each may search RailKit)
+const RECOVERY_HOUR = 30;
 /** Demo trips per address an hour (judges need a few; each one is in the tick's list for about 40 minutes). */
 const DEMO_HOUR = 20;
 
@@ -184,11 +186,19 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
         return json(200, r);
       }
       if (seg[2] === 'recovery') {
+        // live train lists cost RailKit calls inside this request (the button is on screen at every level): a share per network
+        if (!t.demo && !(await allows(ip, 'RECOVERY', RECOVERY_HOUR, H))) throw new UserError('Too many requests from this network. Try again in an hour.', 429);
         const ev = await evaluate(t);
         const i = Number(e.queryStringParameters?.i ?? ev.result.connections.findIndex((c) => c.level !== 'green'));
         const c = ev.result.connections[Math.max(0, i)];
         // one train, no change: options for the train itself (other trains, a room, the refund)
-        if (!c && t.legs.length === 1) return json(200, { ...(await buildTrainRecovery({ id: t.token, legs: t.legs }, latestDelays(ev.obs)[t.legs[0].trainNo] ?? 0, ev.now, { mayGoogle })), now: ev.now, speed: t.demo ? DEMO_SPEED : 1 });
+        if (!c && t.legs.length === 1) {
+          const l0 = t.legs[0], delay = latestDelays(ev.obs)[l0.trainNo] ?? 0;
+          const last = ev.obs.filter((o) => o.trainNo === l0.trainNo).sort((a, b) => b.at - a.at)[0];
+          const cancelled = !!last?.cancelled || l0.fact?.kind === 'cancelled';
+          // fares and seats only when the train is in trouble (cancelled, or an hour late or more)
+          return json(200, { ...(await buildTrainRecovery({ id: t.token, legs: t.legs }, delay, ev.now, { mayGoogle }, { cancelled, prices: cancelled || delay >= 60 })), now: ev.now, speed: t.demo ? DEMO_SPEED : 1 });
+        }
         if (!c) return json(200, { none: true });
         // the plan B text in the language the app shows (?lang=hi), else the trip's
         const ql = e.queryStringParameters?.lang, lang = ql === 'hi' || ql === 'en' ? ql : t.lang;

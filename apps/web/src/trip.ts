@@ -126,3 +126,10 @@ export function legTimes(l: Pick<LegView, 'schedDep' | 'schedArr' | 'delayMin' |
 
 /** 'Sat 19 Dec' (IST): the day under a time, so an overnight train reads right. */
 export const dayOf = (t: number, lang: Lang) => new Date(t).toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+
+const RANK: Record<Level, number> = { green: 0, amber: 1, orange: 2, red: 3 };
+/** The change Plan B is about: the worst one that does not depend on plan B (the first of equals); undefined with no change. */
+export function worstChange<C extends Pick<ConnectionResult, 'level' | 'dependsOnPlanB'>>(conns: C[]): C | undefined {
+  const own = conns.filter((c) => !c.dependsOnPlanB);
+  return (own.length ? own : conns).reduce<C | undefined>((w, c) => (!w || RANK[c.level] > RANK[w.level] ? c : w), undefined);
+}

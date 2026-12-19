@@ -20,7 +20,7 @@ export interface Recovery {
    *  web: "rooms near the station" search results as cards (websearch.ts) */
   stay: { retiringRoomUrl: string; hotels: Hotel[]; hotelsPending: boolean; night: number; note: string; attribution: HotelSource; googleMapsUrl: string; bookingUrl: string; mmtUrl: string; web: StayWeb; lookupFailed?: boolean };
   /** trainNo: the train the refund is for (the steps name it; the app words them in Hindi from it) */
-  refund: { deadline?: number; linkedNeeded: boolean; steps: string[]; url: string; trainNo?: string };
+  refund: { deadline?: number; linkedNeeded: boolean; steps: string[]; url: string; trainNo?: string; /** one-train trip, train cancelled: refunded on its own, no TDR, no deadline */ cancelled?: true };
   summary?: string;
 }
 
@@ -75,7 +75,8 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
   const cls = legs[c.index + 1]?.cls ?? legs[c.index]?.cls;
   const classes = cls ? [cls] : ['SL', '3A'];
   const onward = usable(on).slice(0, 6), back = usable(bk).slice(0, 4);
-  await within(Promise.all([withPrices(onward, classes, 3), withPrices(back, classes, 2)]), Math.max(1_500, started + PRICES_BY_MS - Date.now()));
+  // fares and seats (up to 10 RailKit calls) only when the change is in trouble: at green the list is enough
+  if (c.level !== 'green') await within(Promise.all([withPrices(onward, classes, 3), withPrices(back, classes, 2)]), Math.max(1_500, started + PRICES_BY_MS - Date.now()));
   return { onward, back, ...searchNote([...on, ...bk], onward.length, c.at, finalTo) };
 }
 
@@ -90,38 +91,51 @@ function searchNote(all: Awaited<ReturnType<typeof trainsBetweenResult>>[], foun
   return { note, noteCode, checkedAt: ats.length ? Math.min(...ats) : Date.now() };
 }
 
+/** Options for buildTrainRecovery. `cancelled`: the live feed says the train is cancelled (latest observation or the
+ *  leg's fact). `prices`: look up fares and seats (RailKit calls); api.ts passes it only when the train is in trouble. */
+export interface TrainRecoveryOpts { cancelled?: boolean; prices?: boolean }
+
 /**
  * Plan B for a one-train trip (no change, so no connection to save). Before the train leaves (timetable + `delayMin`):
- * other trains from the boarding station to the destination, today and tomorrow, leaving after `now` (never the same
- * train); a room near the boarding station; the refund (TDR: file before the train actually leaves when it runs more
- * than 3 hours late and you do not travel). Once it has left: a room near the destination for a late arrival, no train
- * list (noteCode 'onBoard'). Never a sample: the demo trip has a change.
+ * other trains from the boarding station to the destination on the trip's own day and the next (from 12 h before the
+ * booked departure, never before `now`; never the booked run itself); a room near the boarding station for the trip's
+ * night; the refund (TDR: file before the train actually leaves when it runs more than 3 hours late and you do not
+ * travel). Once it has left: a room near the destination for a late arrival, no train list (noteCode 'onBoard').
+ * A cancelled train never "leaves": the passenger is still at the boarding station, with the trains and an automatic
+ * refund (no TDR, no deadline). Never a sample: the demo trip has a change.
  */
-export async function buildTrainRecovery(trip: Trip, delayMin: number, now = Date.now(), stayOpts: StayOpts = {}): Promise<Recovery> {
+export async function buildTrainRecovery(trip: Trip, delayMin: number, now = Date.now(), stayOpts: StayOpts = {}, opts: TrainRecoveryOpts = {}): Promise<Recovery> {
   const leg = trip.legs[0] as TripLeg;
+  const cancelled = !!opts.cancelled;
   const leaves = leg.schedDep + Math.max(0, delayMin) * M, arrives = leg.schedArr + Math.max(0, delayMin) * M;
-  const left = now >= leaves;
+  const left = !cancelled && now >= leaves;
   const at = left ? leg.to : leg.from;
   const st = await stationAsync(at);
+  // the trip's own day, not today: a trip booked for next week gets that week's trains and room
+  const anchor = Math.max(now, leg.schedDep - 12 * 60 * M);
+  const night = left ? arrives : Math.max(now, cancelled ? leg.schedDep : leaves);
   const trains = async () => {
     if (left) return { onward: [], back: [], note: `Your train has left ${prettyStation(station(leg.from)?.name ?? leg.from)}. A room near ${prettyStation(st?.name ?? at)} is below, for a late arrival.`, noteCode: 'onBoard' as const, checkedAt: now };
     const started = Date.now();
-    const rs = await Promise.all([istYmd(now), istYmd(now + DAY)].map((d) => trainsBetweenResult(leg.from, leg.to, d)));
+    const rs = await Promise.all([istYmd(anchor), istYmd(anchor + DAY)].map((d) => trainsBetweenResult(leg.from, leg.to, d)));
+    const booked = (o: TrainOption) => o.trainNo === leg.trainNo && Math.abs(o.dep - leg.schedDep) < 6 * 60 * M;
     const onward = rs.flatMap((r) => r.list)
-      .filter((o) => { const g = changeGap(leg.from, o.from); return o.trainNo !== leg.trainNo && o.runsOnDate && g !== null && o.dep > now + g * M; })
+      .filter((o) => { const g = changeGap(leg.from, o.from); return !booked(o) && o.runsOnDate && g !== null && o.dep > now + g * M; })
       .sort((a, b) => a.dep - b.dep).slice(0, 6);
-    await within(withPrices(onward, leg.cls ? [leg.cls] : ['SL', '3A'], 3), Math.max(1_500, started + PRICES_BY_MS - Date.now()));
+    if (opts.prices !== false) await within(withPrices(onward, leg.cls ? [leg.cls] : ['SL', '3A'], 3), Math.max(1_500, started + PRICES_BY_MS - Date.now()));
     return { onward, back: [], ...searchNote(rs, onward.length, leg.from, leg.to) };
   };
-  const [live, hotels] = await Promise.all([trains(), stayFor(at, left ? arrives : now, stayOpts)]);
+  const [live, hotels] = await Promise.all([trains(), stayFor(at, night, stayOpts)]);
   const { hotels: list, pending, attribution, lookupFailed, ...links } = hotels;
   return {
     at, atName: st?.name ?? at, sample: false, single: true,
     ...live,
     todayRule: 'Same-day seats are sold as Current Booking after the chart is prepared, until about 30 minutes before departure.',
     tatkal: 'Tatkal opens one day before the journey date (AC 10:00 AM, non-AC 11:00 AM). Set a reminder for tomorrow’s trains.',
-    stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: list, hotelsPending: pending, night: left ? arrives : now, attribution, ...links, ...(lookupFailed ? { lookupFailed } : {}), note: `Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel data from ${attribution === 'google' ? 'Google Maps' : 'OpenStreetMap'}; prices on the booking site.` },
-    refund: { deadline: leaves, linkedNeeded: false, url: 'https://www.irctc.co.in/nget/txn/tdr', trainNo: leg.trainNo, steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${leg.trainNo}`, 'Reason: “Train late more than three hours and passenger not travelled” (file before the train leaves)'] },
+    stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: list, hotelsPending: pending, night, attribution, ...links, ...(lookupFailed ? { lookupFailed } : {}), note: `Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel data from ${attribution === 'google' ? 'Google Maps' : 'OpenStreetMap'}; prices on the booking site.` },
+    refund: cancelled
+      ? { linkedNeeded: false, cancelled: true, url: 'https://www.irctc.co.in/nget/txn/tdr', trainNo: leg.trainNo, steps: [`Train ${leg.trainNo} is cancelled: an e-ticket is refunded in full on its own, nothing to file`, 'The money goes back to the account you paid from, usually within a few days', 'A counter ticket: take it to a reservation counter within 3 days of the journey date'] }
+      : { deadline: leaves, linkedNeeded: false, url: 'https://www.irctc.co.in/nget/txn/tdr', trainNo: leg.trainNo, steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${leg.trainNo}`, 'Reason: “Train late more than three hours and passenger not travelled” (file before the train leaves)'] },
   };
 }
 
@@ -150,6 +164,6 @@ export async function buildRecovery(trip: Trip, c: ConnectionResult, sample: boo
   const left = deadline - Date.now();
   // the facts name both trains and the station as the status card does; the text comes in the app's language
   const plan = { from: legs[c.index], next: legs[c.index + 1], stationName: prettyStation(rec.atName), lang };
-  if (left > 3_000) rec.summary = await within(summarise(c, rec, plan), left - 500);
+  if (left > 3_000 && c.level !== 'green') rec.summary = await within(summarise(c, rec, plan), left - 500);
   return rec;
 }

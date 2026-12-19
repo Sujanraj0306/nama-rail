@@ -87,15 +87,16 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
         <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener noreferrer">{t.book}<Icon name="external" size={15} /></a></>}
       {tab === 'stay' && <StayTab stay={r.stay} at={r.at} atName={pretty(r.atName, r.at)} slow={slow} t={t} lang={lang} />}
       {tab === 'refund' && <>
-        {single ? <section className="card center"><small className="over">{t.fileBeforeDep}</small>
+        {single && r.refund.cancelled ? <section className="card center"><small className="over">{t.trainCancelledOver}</small><div className="countdown later">{t.refundAuto}</div></section>
+        : single ? <section className="card center"><small className="over">{t.fileBeforeDep}</small>
           {left > 0 ? <div className="countdown">{hmsLong(left)}</div> : <div className="countdown later">{t.refundClosed}</div>}
           <small className="muted">{t.refundFromTrain}</small></section>
         : <section className="card center"><small className="over">{t.fileWithin}</small>
           {notYet ? <div className="countdown later">{t.refundStarts(pretty(r.atName, r.at), tm(r.refund.deadline - 3 * 3.6e6))}</div> : <div className="countdown">{hms(left)}</div>}
           <small className="muted">{t.refundFrom}</small></section>}
-        <ol className="card">{(lang === 'hi' && r.refund.trainNo ? (single ? t.refundStepsTrain : t.refundSteps)(r.refund.trainNo) : r.refund.steps).map((s: string) => <li key={s}>{s}</li>)}</ol>
-        <p className="small card slim">{single ? t.refundTrainNote : t.refundLinkNote}</p>
-        <a className="primary btn" href={r.refund.url} target="_blank" rel="noopener noreferrer">{t.tdrBtn}<Icon name="external" size={15} /></a>
+        <ol className="card">{(lang === 'hi' && r.refund.trainNo ? (single ? (r.refund.cancelled ? t.refundStepsCancelled : t.refundStepsTrain) : t.refundSteps)(r.refund.trainNo) : r.refund.steps).map((s: string) => <li key={s}>{s}</li>)}</ol>
+        <p className="small card slim">{r.refund.cancelled ? t.refundAutoNote : single ? t.refundTrainNote : t.refundLinkNote}</p>
+        {!r.refund.cancelled && <a className="primary btn" href={r.refund.url} target="_blank" rel="noopener noreferrer">{t.tdrBtn}<Icon name="external" size={15} /></a>}
       </>}
     </main>
   );

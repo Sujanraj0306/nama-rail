@@ -20,7 +20,7 @@ import { TrainFacts } from './TrainFacts';
 import { waLink } from './contact';
 import { RefundButton, TrainCards } from './TripCards';
 import { DeleteTrip } from './MyTrips';
-import { mapPoints, showRefund } from './trip';
+import { mapPoints, showRefund, worstChange } from './trip';
 import { deviceId } from './device';
 import { loadConfig, useWaEnabled } from './flags';
 
@@ -104,10 +104,12 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const title = tripSummary(view, pretty).title.replace(/^Demo: /, '');
   const next = arrivals?.[0];
   // Plan B (recovery) is always one tap away; at At risk / Missed it moves under the status, filled in the level's colour
-  const hotLevel: Level | undefined = conns.length ? focus?.level : view.level;
+  // the worst change that does not depend on plan B (a Missed change 2 wins over a Tight change 1); it opens that change
+  const worst = worstChange(conns);
+  const hotLevel: Level | undefined = conns.length ? worst?.level : view.level;
   const hot = !family && (hotLevel === 'orange' || hotLevel === 'red');
   const planBLabel = view.legs.length === 1 ? t.tripOptions : t.planBBtn;
-  const toPlanB = () => navigate(`/t/${token}/recovery${hot && focus && conns.length ? `?i=${conns.indexOf(focus)}` : ''}`);
+  const toPlanB = () => navigate(`/t/${token}/recovery${hot && worst ? `?i=${conns.indexOf(worst)}` : ''}`);
   const bannerShown = !family && !!dueStation(arrivals); // within 20 min the banner says it; the card covers 20 to 90 min
 
   return (

@@ -91,6 +91,8 @@ describe('weather watch card on every real trip', () => {
   });
   it('nothing on a finished trip before any check, on the demo outside its sample, or for an unknown shape', () => {
     expect(weatherCard(undefined, now, { lastArr: now - H })).toBeNull();
+    // a clear check on a finished trip: no card (the server may still send the last check)
+    expect(weatherCard(view({ level: 'none', items: [], checkedAt: now - 5 * H }), now, { lastArr: now - H })).toBeNull();
     expect(weatherCard(undefined, now, { demo: true })).toBeNull();
     expect(weatherCard(view({ level: 'none', items: [], sample: true }), now, {})).toBeNull();
     expect(weatherCard({ level: 'odd' } as any, now, {})).toBeNull();

@@ -154,8 +154,11 @@ describe('real trips on RailKit data', () => {
     const rec = (await api('GET', `/trips/${token}/recovery`)).body;
     expect(rec.none).toBeUndefined();
     expect(rec).toMatchObject({ single: true, at: 'NDLS', back: [], sample: false });
-    // after now (12:00 + 20 min), never the trip's own train: 22:05 today, then 06:10 and 22:05 tomorrow
-    expect(rec.onward.map((o: any) => `${o.trainNo}@${new Date(o.dep + 330 * 60_000).toISOString().slice(5, 16)}`)).toEqual(['12230@12-19T22:05', '12004@12-20T06:10', '12230@12-20T22:05']);
+    // after now (12:00 + 20 min), never the booked run itself (tomorrow's 12554 is an option): 22:05 today, then tomorrow's
+    expect(rec.onward.map((o: any) => `${o.trainNo}@${new Date(o.dep + 330 * 60_000).toISOString().slice(5, 16)}`)).toEqual(['12230@12-19T22:05', '12004@12-20T06:10', '12554@12-20T20:40', '12230@12-20T22:05']);
+    // on time: no fare or seat calls (budget); the list is enough
+    expect(sdk.getAvailability).not.toHaveBeenCalled();
+    expect(rec.onward[0].fares).toBeUndefined();
     expect(rec.refund).toMatchObject({ deadline: IST('2026-12-19T20:40:00'), trainNo: '12554', linkedNeeded: false });
     expect(rec.refund.steps.join(' ')).toMatch(/more than three hours/);
     expect(rec.stay.retiringRoomUrl).toBeTruthy();
@@ -163,5 +166,49 @@ describe('real trips on RailKit data', () => {
     vi.setSystemTime(IST('2026-12-19T22:00:00'));
     const on = (await api('GET', `/trips/${token}/recovery`)).body;
     expect(on).toMatchObject({ single: true, at: 'LKO', onward: [], noteCode: 'onBoard' });
+  });
+
+  const oneTrain = () => {
+    const row = (no: string, dep: string, arr: string) => ({ train_no: no, train_name: `TRAIN ${no}`, classes_of_travel: '3A,SL', from_stn_code: 'NDLS', from_stn_name: 'NEW DELHI', to_stn_code: 'LKO', to_stn_name: 'LUCKNOW NR', from_time: dep, to_time: arr, travel_time: '08:00 hrs', running_days: '1111111', distance: '511', halts: 5 });
+    sdk.searchTrainBetweenStations.mockImplementation(async (f: string, to: string) => (f === 'NDLS' && to === 'LKO' ? { success: true, data: [row('12004', '06:10', '12:40'), row('12554', '20:40', '05:00'), row('12230', '22:05', '06:10')] } : { success: true, data: [] }));
+  };
+
+  it('a one-train trip whose train is cancelled, opened after its departure time: still at the boarding station, other trains with fares, an automatic refund', async () => {
+    oneTrain();
+    const token = (await api('POST', '/trips', { text: 'PNR 1111111111' })).body.token as string;
+    vi.setSystemTime(IST('2026-12-19T21:30:00'));
+    const at = Date.now();
+    store.set(`TRIP#${token}|OBS#${new Date(at).toISOString()}#L1`, { pk: `TRIP#${token}`, sk: `OBS#${new Date(at).toISOString()}#L1`, obs: { trainNo: '12554', at, delayMin: 0, source: 'feed', cancelled: true } });
+    const rec = (await api('GET', `/trips/${token}/recovery`)).body;
+    expect(rec).toMatchObject({ single: true, at: 'NDLS' });
+    expect(rec.noteCode).not.toBe('onBoard');
+    expect(rec.onward.map((o: any) => o.trainNo)).toEqual(['12230', '12004', '12554', '12230']);
+    expect(rec.refund).toMatchObject({ cancelled: true, trainNo: '12554' });
+    expect(rec.refund.deadline).toBeUndefined();
+    expect(rec.refund.steps[0]).toMatch(/cancelled.*refunded in full on its own/);
+    expect(sdk.getAvailability).toHaveBeenCalled(); // in trouble: fares and seats for the top 3
+    expect(rec.onward[0].fares).toEqual({ SL: 380 });
+  });
+
+  it('a one-train trip a week ahead: trains on the trip\'s own day and the next, a room for that night', async () => {
+    vi.setSystemTime(IST('2026-12-12T10:00:00'));
+    oneTrain();
+    const token = (await api('POST', '/trips', { text: 'PNR 1111111111' })).body.token as string;
+    const rec = (await api('GET', `/trips/${token}/recovery`)).body;
+    expect(sdk.searchTrainBetweenStations.mock.calls.map((c: any[]) => c[2])).toEqual(['19-12-2026', '20-12-2026']);
+    // 19 Dec 06:10 (before the booked train, same day) first; nothing on 12 or 13 Dec
+    expect(rec.onward[0].dep).toBe(IST('2026-12-19T06:10:00'));
+    expect(rec.stay.night).toBe(IST('2026-12-19T20:40:00'));
+    expect(rec.refund.deadline).toBe(IST('2026-12-19T20:40:00'));
+  });
+
+  it('Plan B screens are shared per network: past the hourly share a 429, never more RailKit calls', async () => {
+    oneTrain();
+    const token = (await api('POST', '/trips', { text: 'PNR 1111111111' })).body.token as string;
+    const codes: number[] = [];
+    const fromIp = async () => (await handler({ requestContext: { http: { method: 'GET', sourceIp: '203.0.113.7' } }, rawPath: `/api/trips/${token}/recovery`, queryStringParameters: {} } as any) as any).statusCode;
+    for (let i = 0; i < 31; i++) codes.push(await fromIp());
+    expect(codes.slice(0, 30).every((c) => c === 200)).toBe(true);
+    expect(codes[30]).toBe(429);
   });
 });

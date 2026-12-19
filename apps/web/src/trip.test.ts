@@ -6,7 +6,7 @@ import type { ConnectionResult } from '@nama/engine';
 vi.mock('./api', () => ({ api: { record: vi.fn(async () => ({ runs: 0 })) } }));
 import type { LegView } from './api';
 import { dict } from './i18n';
-import { changeLine, lastStationText, legTimes, mapPoints, platformItems, refundUrl, reliabilityLine, showRefund, trainStatus } from './trip';
+import { changeLine, lastStationText, legTimes, mapPoints, platformItems, refundUrl, reliabilityLine, showRefund, trainStatus, worstChange } from './trip';
 import { TrainCards } from './TripCards';
 
 const M = 60_000, H = 3_600_000;
@@ -103,5 +103,16 @@ describe('map markers', () => {
     expect(mapPoints([L1, M2], [conn('green')], 'hi').filter((x) => x.kind === 'change').map((x) => x.label)).toEqual(['बदलें · Lucknow NR', 'बदलें · Lucknow Jn']);
     // a train with no stops (the demo's second train): no end marker rather than a wrong place
     expect(mapPoints([L1, { ...L2, stops: undefined }], [conn('red')], 'en').map((x) => x.kind)).toEqual(['change', 'start']);
+  });
+});
+
+describe('worstChange (the Plan B button)', () => {
+  it('a Missed change 2 wins over a Tight change 1; a change that depends on plan B is skipped', () => {
+    const c = (level: any, dependsOnPlanB = false) => ({ level, dependsOnPlanB });
+    const conns = [c('amber'), c('red'), c('red', true)];
+    expect(worstChange(conns)).toBe(conns[1]);
+    expect(worstChange([c('green'), c('green')])).toEqual(c('green'));
+    expect(worstChange([c('green'), c('orange', true)])?.level).toBe('green');
+    expect(worstChange([])).toBeUndefined();
   });
 });
