@@ -10,6 +10,7 @@ import { navigate } from './nav';
 import { TrainForm, WARN_KEY } from './Tickets';
 import { StationBanner } from './StationBanner';
 import { dueStation } from './arrivalBanner';
+import { waLink } from './contact';
 
 const M = 60_000;
 function useDevice() { const k = 'nama:device'; let d = localStorage.getItem(k); if (!d) { d = Math.random().toString(36).slice(2, 12); localStorage.setItem(k, d); } return d; }
@@ -310,7 +311,7 @@ function WhatsAppButton({ code, t }: { code: string; t: Dict }) {
   const [num, setNum] = useState('');
   useEffect(() => { api.config().then((c) => setNum(c.whatsapp)).catch(() => {}); }, []);
   if (!num) return null;
-  return <a className="btn tile wa" href={`https://wa.me/${num.replace(/\D/g, '')}?text=${encodeURIComponent(code)}`} target="_blank" rel="noopener noreferrer"><span className="ib"><Icon name="message" /></span>{t.whatsapp}</a>;
+  return <a className="btn tile wa" href={waLink(num, code)} target="_blank" rel="noopener noreferrer"><span className="ib"><Icon name="message" /></span>{t.whatsapp}</a>;
 }
 
 function Review({ view, t }: { view: TripView; t: Dict }) {
