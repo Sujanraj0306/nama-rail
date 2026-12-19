@@ -4,8 +4,8 @@ import { checkedText, istYmd, pretty, seatText } from './flow';
 import { dayTime, Dict, Lang, noteText, time } from './i18n';
 import { Icon } from './Icon';
 import { navigate } from './nav';
-import { StayTab } from './StayTab';
-import { mergeHotels, stayPending } from './stay';
+import { RetiringCard, StayTab } from './StayTab';
+import { mergeHotels, seatTone, stayPending } from './stay';
 import { tripScreenText } from './i18n-tripscreen';
 
 const POLL_MS = 5000, POLL_MAX = 36; // ask about the hotels and rooms for up to 3 minutes
@@ -69,7 +69,10 @@ export function RecoveryContent({ token, t, lang, index, initialTab = 'on', embe
     <div className="card slim">
       <div className="row"><b>{tm(o.dep)} · {o.trainName}</b>{o.trainNo === 'SAMPLE' ? <span className="pill">{t.sample}</span> : <span className="muted small">{o.trainNo}</span>}</div>
       <div className="small muted">{pretty(o.fromName, o.from)} → {pretty(o.toName, o.to)} · {t.arrives} {dayTime(o.arr, lang)}</div>
-      {o.fares && <div className="fares">{Object.entries(o.fares).map(([k, v]) => <span key={k} className="fare">{k} ₹{String(v)}{o.seats?.[k] ? ` · ${seatText(o.seats[k], lang)}` : ''}</span>)}</div>}
+      {(o.fares || o.seats) && <div className="fares">{[...new Set([...Object.keys(o.fares ?? {}), ...Object.keys(o.seats ?? {})])].map((k) => {
+        const st = o.seats?.[k], tone = seatTone(st);
+        return <span key={k} className={`fare seat-${tone}`}><b>{k}</b>{o.fares?.[k] ? ` ₹${String(o.fares[k])}` : ''}<span className="seat-s"> · {st ? seatText(st, lang) : x.checkSeats}</span></span>;
+      })}</div>}
     </div>
   );
   // honest source line: any note (nothing found, source down), and when the listed trains were checked (not shown with no trains)
@@ -95,9 +98,12 @@ export function RecoveryContent({ token, t, lang, index, initialTab = 'on', embe
       <h2>{single && r.refund.trainNo ? t.optionsTrain(r.refund.trainNo) : lang === 'hi' ? `${pretty(r.atName, r.at)} पर आपके विकल्प` : `Your options at ${pretty(r.atName, r.at)}`}</h2>
       {r.sample && !embedded && <div className="badge">{t.demoBadge}</div>}{/* the trip screen already shows it */}
       {r.summary && <p className="card slim planb">{r.summary}</p>}
-      <div className="tabs">
-        {([['on', 'train', t.continue], ['back', 'undo', t.goBack], ['stay', 'bed', t.stay], ['refund', 'rupee', t.refund]] as const).filter(([k]) => !(single && k === 'back')).map(([k, ic, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={ic} size={16} />{l}</button>)}
+      <div className="tabs rec-tabs">
+        {([['on', 'train', t.continue], ['back', 'undo', t.goBack], ['stay', 'bed', t.stay], ['refund', 'rupee', t.refund]] as const).filter(([k]) => !(single && k === 'back')).map(([k, ic, l]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}><Icon name={ic} size={16} />{l}</button>)}
       </div>
+      {/* the station retiring room, always under the tab row (the Stay tab opens with the same card) */}
+      {tab !== 'stay' && <RetiringCard stay={r.stay} atName={pretty(r.atName, r.at)} t={t} lang={lang} />}
+      {(tab === 'on' || tab === 'back') && <p className="small muted seat-legend"><span className="sdot ok" /><span className="sdot wait" /><span className="sdot none" />{x.seatsLegend}</p>}
       {tab === 'on' && <>
         <p className="small card slim"><b>{t.leaveToday}:</b> {t.todayRule || r.todayRule}<br /><b>{t.leaveTomorrow}:</b> {t.tatkal || r.tatkal}</p>
         {source}

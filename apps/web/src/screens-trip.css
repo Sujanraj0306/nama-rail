@@ -123,3 +123,32 @@
 /* r2: four trip tabs fit a 360 px phone (two-word labels wrap rather than overflow) */
 .trip-screen .seg-tabs{gap:4px}
 .trip-screen .seg-tab{padding-left:4px;padding-right:4px;font-size:var(--fs-sm);white-space:normal;line-height:1.15;min-width:0;overflow-wrap:anywhere}
+/* r3: Travel options blends with the Overview: one gap between every block, segmented tabs, seat colours, room card */
+.recovery{display:flex;flex-direction:column;gap:var(--sp-3)}
+.recovery>h2{margin:0;font-size:var(--fs-lg);color:var(--c-ink)}
+.recovery .rec-day{margin:var(--sp-1) 0 var(--sp-2)}
+.recovery .rec-tabs{gap:var(--sp-2)}
+.recovery .rec-tabs button{min-height:48px;border:0;border-radius:var(--r-btn);background:var(--c-card);color:var(--c-mute);font-weight:var(--fw-semibold);box-shadow:var(--shadow-card);gap:6px}
+.recovery .rec-tabs button.on{background:var(--c-tab-on);color:var(--c-ink);box-shadow:none}
+.recovery .rec-tabs button .ic{color:var(--c-accent)}
+.recovery .card.slim .row{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-2)}
+.recovery .planb{background:var(--c-inner);border-color:var(--c-chip-line)}
+.recovery .btn.primary,.recovery a.primary.btn{min-height:48px;border-radius:var(--r-btn)}
+.recovery .secondary.wide{width:100%;min-height:46px;border-radius:var(--r-btn)}
+.recovery .fares{gap:var(--sp-2);margin-top:var(--sp-1)}
+.recovery .fare{border:1px solid transparent;border-radius:var(--r-chip);padding:5px 10px;font-weight:var(--fw-medium)}
+.recovery .fare b{font-weight:var(--fw-bold)}
+.fare.seat-ok{background:var(--risk-green-tint);color:var(--risk-green-ink);border-color:#CDEBD8}
+.fare.seat-wait{background:var(--risk-amber-tint);color:var(--risk-amber-ink);border-color:#F3DDAA}
+.fare.seat-none{background:var(--risk-red-tint);color:var(--risk-red-ink);border-color:#F6C9C9}
+.fare.seat-unknown{background:#F1F3F5;color:var(--c-mute);border-color:var(--c-line)}
+.seat-legend{display:flex;align-items:center;gap:4px;margin:0;padding:0 4px}
+.sdot{width:9px;height:9px;border-radius:50%;flex:none}.sdot.ok{background:var(--risk-green)}.sdot.wait{background:var(--risk-amber)}.sdot.none{background:var(--risk-red);margin-right:4px}
+.retiring-card{gap:var(--sp-2)}
+.retiring-card .btn-card{display:flex;flex-direction:column;gap:4px;color:inherit;text-decoration:none}
+.retiring-card .row{display:flex;justify-content:space-between;align-items:center}
+.retiring-card .rr-price{margin:0}
+.retiring-card .rr-actions{display:grid;grid-template-columns:1.3fr 1fr;gap:var(--sp-2)}
+.retiring-card .rr-actions .btn{min-height:44px;font-size:var(--fs-sm);padding:8px 10px;border-radius:var(--r-btn)}
+.hotel-price{margin:0;font-weight:var(--fw-semibold);color:var(--c-ink)}
+.recovery .stay{gap:var(--sp-3)}

@@ -4,7 +4,8 @@ import { checkedText } from './flow';
 import { Dict, Lang, time } from './i18n';
 import { Icon } from './Icon';
 import { RouteMap } from './RouteMap';
-import { attributionOf, distText, hotelLinks, letterAvatar, mapPins, priceLine, stationLinks, webResults } from './stay';
+import { attributionOf, distText, hotelLinks, letterAvatar, mapPins, priceLevelText, priceLine, stationLinks, webResults } from './stay';
+import { tripScreenText } from './i18n-tripscreen';
 
 const NEW_TAB = { target: '_blank', rel: 'noopener noreferrer' } as const;
 const ROOMS_FIRST = 3;
@@ -32,9 +33,7 @@ export function StayTab({ stay, at, atName, slow, t, lang }: { stay: Stay | unde
 
   return (
     <div className="stay">
-      <a className="card slim accent btn-card" href={s.retiringRoomUrl ?? 'https://www.irctctourism.com/retiringroom'} {...NEW_TAB}>
-        <span className="row"><b>{t.retiring}</b><Icon name="external" size={16} /></span><span className="small muted">{t.retiringSub}</span>
-      </a>
+      <RetiringCard stay={s} atName={atName || at} t={t} lang={lang} />
 
       <nav className="stay-links" aria-label={t.searchNear}>
         <a className="btn secondary gmaps" href={links.googleMapsUrl} {...NEW_TAB}><Icon name="map" size={17} />{t.gmapsHotels}<Icon name="external" size={14} /></a>
@@ -89,7 +88,7 @@ function WebCard({ r, t, lang }: { r: WebResult; t: Dict; lang: Lang }) {
         <div className="webr-t"><b>{r.title}</b><span className="small muted">{r.domain}</span></div>
       </div>
       {price
-        ? <p className="webr-price"><b>{price}</b><small className="muted">{t.priceAsShown}</small></p>
+        ? <p className="webr-price"><b>{tripScreenText(lang).approx} {price}</b><small className="muted">{t.priceAsShown}</small></p>
         : <p className="webr-price none small">{t.seePrice}</p>}
       {r.snippet && <p className="webr-snip small">{r.snippet}</p>}
       <a className="btn secondary webr-go" href={r.url} {...NEW_TAB}>{t.openBook}<Icon name="external" size={15} /></a>
@@ -117,6 +116,7 @@ function HotelCard({ h, n, t, lang }: { h: Hotel; n?: number; t: Dict; lang: Lan
           </div>
         </div>
       </div>
+      <p className="hotel-price small">{priceLevelText(h.priceLevel, lang) ?? <span className="muted">{tripScreenText(lang).seeSitePrice}</span>}</p>
       <div className="hotel-actions">
         {l.call && <a className="btn secondary" href={l.call}><Icon name="phone" size={15} />{t.call}</a>}
         {l.directions && <a className="btn secondary" href={l.directions} {...NEW_TAB}><Icon name="navigation" size={15} />{t.directions}</a>}
@@ -125,5 +125,26 @@ function HotelCard({ h, n, t, lang }: { h: Hotel; n?: number; t: Dict; lang: Lan
       {/* the same hotel tonight on MakeMyTrip, small under the row so three buttons still fit a 360 px phone */}
       {l.mmt && l.mmt !== l.book && <a className="alt-book small" href={l.mmt} {...NEW_TAB}>{t.orMmt}<Icon name="external" size={12} /></a>}
     </article>
+  );
+}
+
+/**
+ * The station retiring room card (inside the station, booked with a PNR) with "Book a room": the Stay tab's first card,
+ * and a copy under the Travel options tab row. Retiring rooms have no price feed: the price shows when booking.
+ */
+export function RetiringCard({ stay, atName, t, lang, night }: { stay: Stay | undefined; atName?: string; t: Dict; lang: Lang; night?: number }) {
+  const x = tripScreenText(lang);
+  const links = stationLinks(stay, atName || '', night ?? stay?.night ?? Date.now());
+  return (
+    <section className="card slim accent retiring-card">
+      <a className="btn-card" href={stay?.retiringRoomUrl ?? 'https://www.irctctourism.com/retiringroom'} {...NEW_TAB}>
+        <span className="row"><b>{t.retiring}</b><Icon name="external" size={16} /></span><span className="small muted">{t.retiringSub}</span>
+      </a>
+      <p className="small muted rr-price">{x.priceOnBooking}</p>
+      <div className="rr-actions">
+        <a className="btn primary" href={links.bookingUrl} {...NEW_TAB}><Icon name="bed" size={15} />{x.bookRoom}<Icon name="external" size={14} /></a>
+        <a className="btn secondary" href={links.mmtUrl} {...NEW_TAB}>MakeMyTrip<Icon name="external" size={14} /></a>
+      </div>
+    </section>
   );
 }

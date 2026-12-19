@@ -37,6 +37,9 @@ const en = {
   sky: { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', fog: 'Fog', storm: 'Storm', heat: 'Very hot', snow: 'Snow' } as Record<string, string>,
   noMoreOn: 'No more trains today to continue.', noMoreBack: 'No more trains today to go back. You can book a stay.',
   tomorrowTrains: 'Trains tomorrow', bookStay: 'Book a stay', fromNow: 'Trains leaving 30 min from now or later.',
+  checkSeats: 'Check availability', seatsLegend: 'Seats: green available, amber RAC or waitlist, red none left',
+  bookRoom: 'Book a room', roomsHere: 'Rooms at the railway station', approx: 'approx.', perNight: '/ night',
+  seeSitePrice: 'See price on site', priceOnBooking: 'Price when you book with your PNR',
 };
 export type TripScreenDict = typeof en;
 const hi: TripScreenDict = {
@@ -75,5 +78,8 @@ const hi: TripScreenDict = {
   sky: { clear: 'साफ़', cloudy: 'बादल', rain: 'बारिश', fog: 'कोहरा', storm: 'तूफ़ान', heat: 'बहुत गर्म', snow: 'बर्फ़' },
   noMoreOn: 'आज आगे जाने के लिए और कोई ट्रेन नहीं है।', noMoreBack: 'आज वापस जाने के लिए और कोई ट्रेन नहीं है। आप रुकने की जगह बुक कर सकते हैं।',
   tomorrowTrains: 'कल की ट्रेनें', bookStay: 'रुकने की जगह बुक करें', fromNow: 'अभी से 30 मिनट या बाद में जाने वाली ट्रेनें।',
+  checkSeats: 'सीट उपलब्धता देखें', seatsLegend: 'सीटें: हरा उपलब्ध, पीला RAC या वेटिंग, लाल कोई सीट नहीं',
+  bookRoom: 'कमरा बुक करें', roomsHere: 'रेलवे स्टेशन पर कमरे', approx: 'लगभग', perNight: '/ रात',
+  seeSitePrice: 'कीमत साइट पर देखें', priceOnBooking: 'PNR से बुक करते समय कीमत',
 };
 export const tripScreenText = (lang: Lang): TripScreenDict => (lang === 'hi' ? hi : en);

@@ -146,3 +146,22 @@ export function pickerLabel(s: Station): { name: string; city?: string } {
   const city = s.city?.trim();
   return city && !name.toLowerCase().includes(city.toLowerCase()) ? { name, city } : { name };
 }
+
+/** Google's price level (1 cheap .. 4 very expensive) as an approximate rupee range per night; never shown as exact. */
+const LEVEL_RANGE: Record<number, [number, number?]> = { 1: [800, 1500], 2: [1500, 3000], 3: [3000, 6000], 4: [6000] };
+export function priceLevelText(level: number | undefined, lang: Lang = 'en'): string | null {
+  const r = typeof level === 'number' ? LEVEL_RANGE[Math.round(level)] : undefined;
+  if (!r) return null;
+  const range = r[1] ? `${rupees(r[0])}–${rupees(r[1]).slice(1)}` : `${rupees(r[0])}+`;
+  return lang === 'hi' ? `लगभग ${range} / रात` : `approx. ${range} / night`;
+}
+
+/** Seat status colour: available green, RAC / waitlist amber, regret / not available red, anything else grey. */
+export function seatTone(s: string | undefined): 'ok' | 'wait' | 'none' | 'unknown' {
+  if (!s) return 'unknown';
+  const x = s.toUpperCase();
+  if (/REGRET|NOT\s*AVAILABLE|NO\s*SEAT|DEPARTED|CANCEL|TRAIN\s*CANCELLED|NOSEAT/.test(x)) return 'none';
+  if (/RAC|WL\b|WL\s*\d|WAIT|RLWL|PQWL|GNWL|TQWL/.test(x)) return 'wait';
+  if (/AVAILABLE|AVL|FEW\s*LEFT|CURR_AVBL|^\d+$/.test(x)) return 'ok';
+  return 'unknown';
+}
