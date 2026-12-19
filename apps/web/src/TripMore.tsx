@@ -24,7 +24,7 @@ export function TripMore({ view, conns, token, t, lang, tracking, onAlerts, onTr
   const tr = conns.find((c) => c.transfer)?.transfer;
   const trAt = conns.find((c) => c.transfer);
   const row = (icon: string, [title, sub, btn]: string[], onClick: () => void, extra?: string, disabled?: boolean) => (
-    <div className="tool-row card">
+    <div className="tool-row">
       <Icon name={icon} size={22} />
       <div className="tool-txt"><b>{title}</b><span>{extra ?? sub}</span></div>
       <button className="secondary btn-sm" disabled={disabled} onClick={onClick}>{btn}</button>
