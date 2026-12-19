@@ -64,7 +64,14 @@ with sync_playwright() as pw:
         p.wait_for_url(re.compile(r'/recovery\?i=0&tab=refund')); p.locator('.countdown').wait_for()
         p.go_back(); p.locator('.level h1').wait_for()
     step('trip screen: train cards in order, one change line, map markers, refund (TDR) on Missed', trip_layout)
-    step('recovery: trains with fares', lambda: (p.get_by_role('button', name=re.compile('See my options')).click(), p.locator('.fare').first.wait_for(), p.get_by_text('sample', exact=True).first.wait_for(), shot('04-recovery-trains')))
+    def planb_hot():
+        # Missed: Plan B moved under the status, filled in the level's colour, with its line
+        p.locator('.planb-hot').get_by_text('Your plan B is ready').wait_for()
+        if p.locator('.actions .planb-btn').count(): raise Exception('Plan B shown twice')
+        if not p.evaluate("() => document.querySelector('.planb-hot').previousElementSibling.classList.contains('level')"): raise Exception('Plan B is not directly under the status')
+        shot('03c-planb-hot')
+    step('Missed: Plan B under the status, highlighted', planb_hot)
+    step('recovery: trains with fares', lambda: (p.get_by_role('button', name=re.compile('Plan B: next trains, stay, refund')).click(), p.locator('.fare').first.wait_for(), p.get_by_text('sample', exact=True).first.wait_for(), shot('04-recovery-trains')))
     step('recovery: stay tab', lambda: (p.get_by_role('button', name=re.compile('Stay the night')).click(), p.get_by_text('Station retiring room').wait_for(), shot('05-recovery-stay')))
     SEEN = {}
     def stay_sections():
@@ -104,7 +111,7 @@ with sync_playwright() as pw:
         fam = p.evaluate("tok => fetch('/api/trips/' + tok).then(r => r.json()).then(j => j.family)", tok)  # the read-only token
         if not fam or fam == tok: raise Exception('no separate family token')
         p.goto(f'{BASE}/f/{fam}'); p.get_by_text(re.compile('view only')).wait_for()
-        if p.get_by_role('button', name=re.compile('See my options|Start tracking')).count(): raise Exception('actions shown')
+        if p.get_by_role('button', name=re.compile('Plan B|Trip options|Start tracking')).count(): raise Exception('actions shown')
         if tok in p.content(): raise Exception('family page shows the trip token')
         shot('08-family')
     step('family view is read-only', family)
@@ -166,6 +173,20 @@ with sync_playwright() as pw:
         p.get_by_text(re.compile('Sabarmati', re.I)).first.wait_for()
         p.get_by_role('button', name='That is my whole trip').click()
     step('add a train by number and date', add_by_number)
+    def one_train_options():
+        # a real one-train trip: Trip options always there, the Weather watch card (pending, clear or a hazard)
+        p.locator('.wx').wait_for(timeout=15000)
+        if not p.locator('.wx').get_by_text(re.compile('from 24 h before the train|No weather risk on your route · checked|Watch|Warning')).count(): raise Exception('weather card says nothing')
+        shot('11b-one-train-trip')
+        p.locator('.actions').get_by_role('button', name=re.compile('Trip options')).click()
+        p.get_by_role('heading', name=re.compile('Options for train 19165')).wait_for(timeout=30000)
+        if p.get_by_text('All connections are on track.').count(): raise Exception('one-train options say all on track')
+        if p.get_by_role('button', name='Go back').count(): raise Exception('Go back tab on a one-train trip')
+        shot('11c-one-train-options')
+        p.get_by_role('button', name=re.compile('Stay the night')).click(); p.get_by_text('Station retiring room').wait_for()
+        p.get_by_role('button', name=re.compile('money back')).click(); p.get_by_text('File your refund before the train leaves').wait_for()
+        p.locator('.countdown').wait_for(); shot('11d-one-train-refund')
+    step('one-train trip: Trip options and Weather watch; its options make sense', one_train_options)
     def screenshot_ticket():
         img = p.screenshot()  # any picture will do: local mode has the AI reader switched off, so this must fail clearly
         p.goto(BASE); p.get_by_role('tab', name=re.compile('Screenshot')).click()
@@ -261,6 +282,7 @@ with sync_playwright() as pw:
         q.locator('.departs').first.wait_for()
         try: q.locator('.mk-stop').first.wait_for(timeout=15000)  # map tiles come from the internet; the page works without them
         except Exception: print('  (map markers not drawn yet)')
+        q.locator('.wx').wait_for(timeout=15000); q.get_by_role('button', name=re.compile('Trip options')).wait_for()
         q.wait_for_timeout(1500); q.screenshot(path=f'{OUT}/22-laptop-trip.png')
         q.get_by_role('link', name='My trips').click(); q.locator('.trip').first.wait_for(); q.wait_for_timeout(800)
         q.screenshot(path=f'{OUT}/23-laptop-mytrips.png', full_page=True)

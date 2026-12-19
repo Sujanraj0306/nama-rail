@@ -19,6 +19,23 @@ export function weatherShown(w: WeatherView | undefined | null, now?: number): W
   return { ...w, items, level, official };
 }
 
+/**
+ * What the Weather watch card says (WeatherWatch.tsx):
+ * - 'hazard': a watch, a warning or an official warning (weatherShown);
+ * - 'clear': a real trip whose route was checked with nothing found: "No weather risk on your route · checked HH:MM";
+ * - 'pending': a real trip not checked yet (the first check is 24 h before the first train), until its last train is due;
+ * - null: nothing to show (the demo outside its sample, a finished trip, an unknown shape).
+ */
+export type WeatherCard = { mode: 'hazard'; w: WeatherView } | { mode: 'clear'; checkedAt: number } | { mode: 'pending' };
+export function weatherCard(w: WeatherView | undefined | null, now: number | undefined, trip: { demo?: boolean; lastArr?: number }): WeatherCard | null {
+  const shown = weatherShown(w, now);
+  if (shown) return { mode: 'hazard', w: shown };
+  if (trip.demo || w?.sample) return null;
+  if (w && Array.isArray(w.items) && typeof w.checkedAt === 'number') return { mode: 'clear', checkedAt: w.checkedAt };
+  if (w == null && (now === undefined || trip.lastArr === undefined || now <= trip.lastArr)) return { mode: 'pending' };
+  return null;
+}
+
 /** Official warnings still valid by the trip's clock (shown as published, with their source); [] for an older server. */
 export function officialShown(w: WeatherView | undefined | null, now?: number): OfficialView[] {
   if (!w || !Array.isArray(w.official)) return [];

@@ -43,9 +43,12 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
   if (!r) return <main className="recovery"><div className="skeleton" /></main>;
   if (r.none) return <main className="recovery">{back}<p className="card slim">{t.allOnTrack}</p></main>;
   const tripNow = (r.now ?? Date.now()) + (Date.now() - r.fetchedAt) * (r.speed ?? 1);
-  const left = r.refund.deadline ? Math.max(0, Math.min(3 * 3.6e6, r.refund.deadline - tripNow)) : 0;
+  // one train (r.single): the TDR is filed before the train actually leaves (deadline = its expected departure)
+  const single = !!r.single;
+  const left = r.refund.deadline ? Math.max(0, single ? r.refund.deadline - tripNow : Math.min(3 * 3.6e6, r.refund.deadline - tripNow)) : 0;
   // the 3 hours start when the first train arrives: until then say when, instead of a clock stuck at 3:00:00
-  const notYet = !!r.refund.deadline && r.refund.deadline - tripNow > 3 * 3.6e6;
+  const notYet = !single && !!r.refund.deadline && r.refund.deadline - tripNow > 3 * 3.6e6;
+  const hmsLong = (ms: number) => ms >= 24 * 3.6e6 ? dayTime(r.refund.deadline, lang) : hms(ms);
   const tm = (x: number) => time(x, lang);
   const hms = (ms: number) => `${Math.floor(ms / 3.6e6)}:${String(Math.floor((ms % 3.6e6) / 6e4)).padStart(2, '0')}:${String(Math.floor((ms % 6e4) / 1000)).padStart(2, '0')}`;
   const Train = ({ o }: { o: any }) => (
@@ -65,16 +68,17 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
   return (
     <main className="recovery">
       {back}
-      <h2>{lang === 'hi' ? `${pretty(r.atName, r.at)} पर आपके विकल्प` : `Your options at ${pretty(r.atName, r.at)}`}</h2>
+      <h2>{single && r.refund.trainNo ? t.optionsTrain(r.refund.trainNo) : lang === 'hi' ? `${pretty(r.atName, r.at)} पर आपके विकल्प` : `Your options at ${pretty(r.atName, r.at)}`}</h2>
       {r.sample && <div className="badge">{t.demoBadge}</div>}
       {r.summary && <p className="card slim planb">{r.summary}</p>}
       <div className="tabs">
-        {([['on', 'train', t.continue], ['back', 'undo', t.goBack], ['stay', 'bed', t.stay], ['refund', 'rupee', t.refund]] as const).map(([k, ic, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={ic} size={16} />{l}</button>)}
+        {([['on', 'train', t.continue], ['back', 'undo', t.goBack], ['stay', 'bed', t.stay], ['refund', 'rupee', t.refund]] as const).filter(([k]) => !(single && k === 'back')).map(([k, ic, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={ic} size={16} />{l}</button>)}
       </div>
       {tab === 'on' && <>
         <p className="small card slim"><b>{t.leaveToday}:</b> {t.todayRule || r.todayRule}<br /><b>{t.leaveTomorrow}:</b> {t.tatkal || r.tatkal}</p>
         {source}
         {r.onward.length ? r.onward.map((o: any, i: number) => <Train key={i} o={o} />) : !r.note && <p className="muted">{t.noOnward}</p>}
+        {single && r.noteCode === 'onBoard' && <button className="secondary wide" onClick={() => setTab('stay')}><Icon name="bed" size={16} />{t.stay}</button>}
         <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener noreferrer">{t.book}<Icon name="external" size={15} /></a>
       </>}
       {tab === 'back' && <>
@@ -83,11 +87,14 @@ export function Recovery({ token, t, lang }: { token: string; t: Dict; lang: Lan
         <a className="primary btn" href="https://www.irctc.co.in/nget/train-search" target="_blank" rel="noopener noreferrer">{t.book}<Icon name="external" size={15} /></a></>}
       {tab === 'stay' && <StayTab stay={r.stay} at={r.at} atName={pretty(r.atName, r.at)} slow={slow} t={t} lang={lang} />}
       {tab === 'refund' && <>
-        <section className="card center"><small className="over">{t.fileWithin}</small>
+        {single ? <section className="card center"><small className="over">{t.fileBeforeDep}</small>
+          {left > 0 ? <div className="countdown">{hmsLong(left)}</div> : <div className="countdown later">{t.refundClosed}</div>}
+          <small className="muted">{t.refundFromTrain}</small></section>
+        : <section className="card center"><small className="over">{t.fileWithin}</small>
           {notYet ? <div className="countdown later">{t.refundStarts(pretty(r.atName, r.at), tm(r.refund.deadline - 3 * 3.6e6))}</div> : <div className="countdown">{hms(left)}</div>}
-          <small className="muted">{t.refundFrom}</small></section>
-        <ol className="card">{(lang === 'hi' && r.refund.trainNo ? t.refundSteps(r.refund.trainNo) : r.refund.steps).map((s: string) => <li key={s}>{s}</li>)}</ol>
-        <p className="small card slim">{t.refundLinkNote}</p>
+          <small className="muted">{t.refundFrom}</small></section>}
+        <ol className="card">{(lang === 'hi' && r.refund.trainNo ? (single ? t.refundStepsTrain : t.refundSteps)(r.refund.trainNo) : r.refund.steps).map((s: string) => <li key={s}>{s}</li>)}</ol>
+        <p className="small card slim">{single ? t.refundTrainNote : t.refundLinkNote}</p>
         <a className="primary btn" href={r.refund.url} target="_blank" rel="noopener noreferrer">{t.tdrBtn}<Icon name="external" size={15} /></a>
       </>}
     </main>

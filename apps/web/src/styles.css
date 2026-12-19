@@ -365,6 +365,9 @@ ol.card{padding-left:36px;gap:8px}
 .wx-items li{display:flex;gap:8px;align-items:flex-start;font-weight:600;color:var(--ink);font-size:14.5px}
 .wx-items .ic{color:var(--blue-d);margin-top:3px}
 .wx-risk{color:var(--ink2)}
+.wx.none{background:#fff}
+.wx.none .wx-ic{color:#0E7A3C}
+.wx-clear{margin:0;font-weight:600;color:var(--ink);font-size:14.5px}
 .wx-foot{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
 .wx-foot a{color:var(--blue-d);font-weight:600}
 
@@ -427,3 +430,12 @@ ol.card{padding-left:36px;gap:8px}
 .banner.confirm-delete{margin-top:10px}
 .banner.confirm-delete p{margin:0 0 8px}
 button.danger{background:#b42318;border-color:#b42318;color:#fff}
+
+/* Plan B: always on the trip screen; at At risk / Missed filled in the level's colour under the status, one gentle pulse */
+.planb-btn{justify-content:center}
+.planb-btn .ic:last-child{margin-left:auto}
+.planb-hot{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:14px;background:var(--lv-tint);border:1px solid var(--lv)}
+.planb-hot p{margin:0;color:var(--lv-ink)}
+.planb-hot .primary{background:var(--lv);box-shadow:0 8px 18px -10px var(--lv);animation:planb-pulse 1.4s ease-out 1}
+.planb-hot .primary:hover{background:var(--lv-ink)}
+@keyframes planb-pulse{0%{box-shadow:0 0 0 0 var(--lv)}70%{box-shadow:0 0 0 12px transparent}100%{box-shadow:0 8px 18px -10px var(--lv)}}

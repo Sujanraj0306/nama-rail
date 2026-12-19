@@ -103,6 +103,11 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const familyUrl = view.family ? `${location.origin}/f/${view.family}` : ''; // read-only token, never the trip token
   const title = tripSummary(view, pretty).title.replace(/^Demo: /, '');
   const next = arrivals?.[0];
+  // Plan B (recovery) is always one tap away; at At risk / Missed it moves under the status, filled in the level's colour
+  const hotLevel: Level | undefined = conns.length ? focus?.level : view.level;
+  const hot = !family && (hotLevel === 'orange' || hotLevel === 'red');
+  const planBLabel = view.legs.length === 1 ? t.tripOptions : t.planBBtn;
+  const toPlanB = () => navigate(`/t/${token}/recovery${hot && focus && conns.length ? `?i=${conns.indexOf(focus)}` : ''}`);
   const bannerShown = !family && !!dueStation(arrivals); // within 20 min the banner says it; the card covers 20 to 90 min
 
   return (
@@ -123,7 +128,8 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
           {conns.length ? <RiskLines conns={conns} legs={view.legs} token={token} t={t} lang={lang} family={family} /> : (
             <HeadDelay delayMin={offline ? tr.summary?.delayMin : running?.delayMin} estimate={!!offline} name={view.legs[0]?.trainName} level={view.level} t={t} lang={lang} />
           )}
-          <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} />{/* weather watch: its own line, never part of the level */}
+          {hot && <div className="planb-hot" style={lv(hotLevel!)}><p className="strong">{t.planBReady}</p><button className="primary wide planb-btn" onClick={toPlanB}><Icon name="swap" size={17} />{planBLabel}<Icon name="arrow" size={17} /></button></div>}
+          <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} demo={view.demo} lastArr={last ? last.schedArr + (last.delayMin ?? 0) * M : undefined} />{/* weather watch: its own line, never part of the level */}
           {next && next.minutesAway <= 90 && !bannerShown && <p className="card slim arrive"><Icon name="pin" size={18} /><span><small className="over">{t.gettingDown}</small><br />{arrivalText({ name: next.name, minutes: next.minutesAway, final: next.final }, lang)}</span></p>}
           {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
           {offline && tr.summary && <OfflinePanel s={tr.summary} t={t} lang={lang} gpsError={gps.error} simulated={gps.simulated} />}
@@ -139,7 +145,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
           <TrainCards legs={view.legs} conns={conns} token={token} t={t} lang={lang} family={family} est={offline ? tr.summary : null} />
           {!family && (
             <div className="actions">
-              {focus && focus.level !== 'green' && <button className="primary wide" onClick={() => navigate(`/t/${token}/recovery`)}>{t.options}<Icon name="arrow" size={17} /></button>}
+              {!hot && <button className="secondary wide planb-btn" onClick={toPlanB}><Icon name="swap" size={17} />{planBLabel}<Icon name="arrow" size={17} /></button>}
               <div className="tiles">
                 <PushButton token={token} t={t} />
                 {familyUrl && <button className="tile" onClick={async () => { try { await (navigator.share ? navigator.share({ title: 'Nama Rail', url: familyUrl }) : navigator.clipboard.writeText(familyUrl)); setToast(t.copied); } catch {} }}><span className="ib"><Icon name="users" /></span>{t.share}</button>}

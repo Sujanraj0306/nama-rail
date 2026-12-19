@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LegView, WeatherView } from './api';
 import { dict } from './i18n';
-import { officialShown, trainFacts, weatherShown, wxIcon, wxText } from './weather';
+import { officialShown, trainFacts, weatherCard, weatherShown, wxIcon, wxText } from './weather';
 
 const item = (p: Partial<WeatherView['items'][number]> = {}): WeatherView['items'][number] => ({ legId: 'L1', kind: 'fog', level: 'warning', place: 'Kanpur Central', at: 1, text: 'Dense fog forecast near Kanpur Central around 4 AM.', textHi: 'Kanpur Central के पास सुबह 4 बजे के आसपास घने कोहरे का अनुमान।', ...p });
 const view = (p: Partial<WeatherView> = {}): WeatherView => ({ level: 'warning', items: [item()], checkedAt: 1, credit: 'Weather data by Open-Meteo.com', ...p });
@@ -74,5 +74,24 @@ describe('landslide / flood watch, official warnings, train facts (Group 5b)', (
       expect(t.factFeed('Diverted')).toContain('Diverted');
       expect(t.factSource('9:07 am')).toContain('9:07 am');
     }
+  });
+});
+
+describe('weather watch card on every real trip', () => {
+  const H = 3_600_000, now = 1797633000 * 1000;
+  it('a hazard as before; a checked route with no hazard says clear with its time; not checked yet says when', () => {
+    expect(weatherCard(view({ items: [item({ at: now + H })] }), now, {})?.mode).toBe('hazard');
+    expect(weatherCard(view({ level: 'none', items: [], checkedAt: now - H }), now, {})).toEqual({ mode: 'clear', checkedAt: now - H });
+    // a hazard more than an hour past: clear, with the time of the check
+    expect(weatherCard(view({ items: [item({ at: now - 2 * H })], checkedAt: now - 3 * H }), now, {})).toEqual({ mode: 'clear', checkedAt: now - 3 * H });
+    expect(weatherCard(undefined, now, { lastArr: now + 30 * H })).toEqual({ mode: 'pending' });
+    expect(dict('en').wxClear('2:15 pm')).toBe('No weather risk on your route · checked 2:15 pm');
+    expect(dict('hi').wxClear('2:15 pm')).toContain('2:15 pm');
+  });
+  it('nothing on a finished trip before any check, on the demo outside its sample, or for an unknown shape', () => {
+    expect(weatherCard(undefined, now, { lastArr: now - H })).toBeNull();
+    expect(weatherCard(undefined, now, { demo: true })).toBeNull();
+    expect(weatherCard(view({ level: 'none', items: [], sample: true }), now, {})).toBeNull();
+    expect(weatherCard({ level: 'odd' } as any, now, {})).toBeNull();
   });
 });

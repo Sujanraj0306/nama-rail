@@ -424,3 +424,17 @@ describe('words and view', () => {
     expect(weatherView({ ...t, legs: [{ ...legs[0], schedDep: t0 + M }] }, t0)).toBeUndefined();
   });
 });
+
+describe('a real trip with no hazard (12676 CBE to ED, legs from a PNR with only 2 stops)', () => {
+  it('the tick pass checks it (its two stations) and the view says checked with level none: the app shows "No weather risk"', async () => {
+    const dep = Date.parse('2026-12-19T15:20:00+05:30'), arr = Date.parse('2026-12-19T16:35:00+05:30');
+    const legs: Leg[] = [{ id: 'L1', trainNo: '12676', from: 'CBE', to: 'ED', schedDep: dep, schedArr: arr }]; // no stops list
+    const pts = samplePoints(legs, {}, dep - 2 * H);
+    expect(pts.map((p) => p.code)).toEqual(['CBE', 'ED']); // the "2 places" in the live tick logs
+    const t: any = { token: 'cbe12676abcdefgh', lang: 'en', alerts: [], legs };
+    expect(await weatherStep(t, [], dep - 2 * H)).toEqual({ changed: true, sent: [] });
+    expect(calls).toHaveLength(1);
+    const v = weatherView(t, dep - 2 * H)!;
+    expect(v).toMatchObject({ level: 'none', items: [], checkedAt: dep - 2 * H, credit: WX_CREDIT });
+  });
+});

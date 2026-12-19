@@ -1,17 +1,29 @@
 import type { WeatherView } from './api';
 import { Icon } from './Icon';
 import { Dict, Lang, time } from './i18n';
-import { OPEN_METEO_URL, weatherShown, WX_ICON, wxIcon, wxText } from './weather';
+import { OPEN_METEO_URL, weatherCard, WX_ICON, wxIcon, wxText } from './weather';
 
 /**
- * "Weather watch": its own card under the risk line, only when the forecast along the route meets a threshold (fog, rain,
- * storm, heat, snow; landslide / flood watch from 48 h of rain), or an official warning (NDMA SACHET) covers a station on
- * the route. Worded as a risk, never a delay; the connection level above never changes because of it. Credits
+ * "Weather watch": its own card under the risk line. A hazard when the forecast along the route meets a threshold (fog,
+ * rain, storm, heat, snow; landslide / flood watch from 48 h of rain), or an official warning (NDMA SACHET) covers a
+ * station on the route. On a real trip with no hazard it says so ("No weather risk on your route · checked HH:MM"), and
+ * before the first check (24 h before the train) when it will be checked; the demo shows only its labelled sample. Worded as a risk, never a delay; the connection level above never changes because of it. Credits
  * Open-Meteo (or says sample); official text is shown exactly as published, with its source.
  */
-export function WeatherWatch({ weather, now, t, lang }: { weather?: WeatherView; now?: number; t: Dict; lang: Lang }) {
-  const w = weatherShown(weather, now);
-  if (!w) return null;
+export function WeatherWatch({ weather, now, t, lang, demo, lastArr }: { weather?: WeatherView; now?: number; t: Dict; lang: Lang; demo?: boolean; lastArr?: number }) {
+  const card = weatherCard(weather, now, { demo, lastArr });
+  if (!card) return null;
+  if (card.mode !== 'hazard') return (
+    <section className="card slim wx none" aria-labelledby="wx-title">
+      <div className="wx-head">
+        <span className="wx-ic"><Icon name={card.mode === 'clear' ? 'check' : 'clock'} size={20} /></span>
+        <h3 id="wx-title">{t.wxTitle}</h3>
+      </div>
+      <p className="wx-clear small">{card.mode === 'clear' ? t.wxClear(time(card.checkedAt, lang)) : t.wxPending}</p>
+      {card.mode === 'clear' && <p className="wx-foot small muted"><a href={OPEN_METEO_URL} target="_blank" rel="noopener noreferrer">{t.wxCredit}</a></p>}
+    </section>
+  );
+  const w = card.w;
   const official = w.official ?? [];
   const hasItems = w.items.length > 0;
   return (
