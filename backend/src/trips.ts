@@ -11,6 +11,7 @@ import { oldSchedule, oldTrainName } from './timetable';
 import { duePairs, KnownRoad, ROAD_TIMEOUT_MS, roadLookup, roadsFor } from './road';
 import { demoWeather, WeatherState, weatherView } from './weather';
 import { factView } from './facts';
+import { loadRoute, saveRoute, sliceRoute, TrainRoute } from './route';
 
 export { UserError };
 /** A leg as stored on a trip (rail.ts): ticket class, run date, where its stop times came from, and when. */
@@ -203,7 +204,8 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, weather: t.weather, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
   fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, reliability: o.reliability, reliabilityAt: o.reliabilityAt, reliabilityDone: o.reliabilityDone, fact: o.fact, factSent: o.factSent,
     pnr: o.pnr, pendingPnr: o.pendingPnr, pendingAt: o.pendingAt, fromTicket: o.fromTicket, pnrMismatch: o.pnrMismatch, cls: o.cls, bookingStatus: o.bookingStatus,
-    pendingSince: o.pendingSince, pendingTries: o.pendingTries, notFoundSince: o.notFoundSince, pnrStopped: o.pnrStopped }); });
+    pendingSince: o.pendingSince, pendingTries: o.pendingTries, notFoundSince: o.notFoundSince, pnrStopped: o.pnrStopped,
+    path: o.path, pathStns: o.pathStns, pathAt: o.pathAt }); });
   return writeTrip(fresh);
 }
 
@@ -869,6 +871,8 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
   await Promise.all(t.legs.map(async (l) => {
     if (l.arrivedAt || now < l.schedDep - 3 * H || now > l.schedArr + 6 * H) return;
     const r = await liveFeed(l.trainNo, l.runDate ?? istYmd(l.schedDep), { from: l.from, to: l.to }, now);
+    // the route line through every station passed comes with the same answer (no extra call): kept per train and on the leg
+    if (r.line) { await saveRoute(l.trainNo, r.line, now); if (!l.path) setPath(l, r.line); }
     // the train itself cancelled / diverted / rescheduled: a new kind replaces it; a later normal running reading (no such
     // words, a live observation) clears it so the card never contradicts the live status (factSent stays: no second push)
     if (r.fact && r.fact.kind !== l.fact?.kind) l.fact = r.fact;
@@ -883,6 +887,31 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
   if (failed) t.dataNote = DATA_NOTE;
   else if (worked) t.dataNote = undefined;
   return true;
+}
+
+/** The leg's part of a train's route line; nothing when the leg's stations are not on it. */
+export function setPath(l: TripLeg, line: TrainRoute): boolean {
+  const part = sliceRoute(line, l.from, l.to);
+  if (!part) return false;
+  l.path = part.path; l.pathStns = part.stns;
+  return true;
+}
+const PATH_RETRY = 6 * H;
+/**
+ * Route lines saved for the trip's trains (ROUTE#<trainNo>, from any trip's live status in the last 30 days), for legs
+ * that have none yet: looked for at most every 6 h per leg, before tracking starts too, so the line is on the phone
+ * before the network goes. Never for the demo (its line goes through its stops). The caller saves t. True when it changed.
+ */
+export async function fillPaths(t: TripMeta, now = Date.now()): Promise<boolean> {
+  if (t.demo) return false;
+  let changed = false;
+  for (const l of t.legs) {
+    if (l.path || (l.pathAt && now - l.pathAt < PATH_RETRY) || now > l.schedArr + 6 * H) continue;
+    l.pathAt = now; changed = true;
+    const line = await loadRoute(l.trainNo);
+    if (line) setPath(l, line);
+  }
+  return changed;
 }
 
 /**
@@ -1033,7 +1062,9 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
     token: t.token, code: t.code, family: t.family, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
     legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined,
       // the PNR is not confirmed yet (never the PNR itself): built from the ticket, or added by number with a PNR
-      ...(l.pendingPnr || l.fromTicket ? { pnrPending: true } : {}), ...(l.fromTicket ? { fromTicket: true } : {}), trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
+      ...(l.pendingPnr || l.fromTicket ? { pnrPending: true } : {}), ...(l.fromTicket ? { fromTicket: true } : {}), trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep, platform }) => ({ code, name, lat, lon, arr, dep, ...(platform ? { platform } : {}) })),
+      // the track through every station passed (live status route line), for the map and "next station"; never on the demo
+      ...(!t.demo && l.path && l.path.length >= 2 ? { path: l.path, pathStns: l.pathStns } : {}), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
       scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt,
       history: t.demo ? undefined : l.history,
       // on-time share at the get-down station over the train's last completed runs (never for the demo)
