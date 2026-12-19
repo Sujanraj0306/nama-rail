@@ -24,7 +24,15 @@ with sync_playwright() as pw:
     def lvl(): return p.locator('.level h1').first.inner_text()
 
     # ---- the judges' path: demo trip, alerts, recovery, offline, family (11 steps)
-    step('home loads', lambda: (p.goto(BASE), p.get_by_role('heading', name='Search trains').wait_for(), p.get_by_text('Add your tickets').wait_for(), no_sideways('home'), shot('01-home')))
+    def above(a, b, where):
+        ya, yb = a.bounding_box()['y'], b.bounding_box()['y']
+        if not ya < yb: raise Exception(f'{where}: expected {ya:.0f} px above {yb:.0f} px')
+    def home():
+        p.goto(BASE); p.get_by_role('heading', name='Search trains').wait_for()
+        # the owner's order: "Add your tickets (PNR)" box at the top, "Search trains" below it
+        above(p.get_by_role('heading', name='Add your tickets (PNR)'), p.get_by_role('heading', name='Search trains'), 'home order')
+        no_sideways('home'); shot('01-home')
+    step('home loads: Add your tickets (PNR) at the top, Search trains below it', home)
     step('bad PNR shows a clear error', lambda: (p.fill('textarea', 'hello'), p.get_by_role('button', name='Watch my trip').click(), p.locator('.add .error').wait_for()))
     step('demo trip starts green', lambda: (p.get_by_role('button', name=re.compile('demo trip')).click(), p.locator('.level h1').wait_for(), p.wait_for_timeout(800), shot('02-status-green')))
     step('level worsens during the fog night', lambda: (p.wait_for_function("() => /At risk|Missed/.test(document.querySelector('.level h1')?.textContent ?? '')", timeout=120000), no_sideways('live'), shot('03-status-worse')))
@@ -106,7 +114,7 @@ with sync_playwright() as pw:
         card.get_by_role('button', name='Track this trip').click()
         card.get_by_role('button', name='Track with 2016 times').click()  # 2016 times need a confirm
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+$'), timeout=30000)
-        p.locator('.departs').filter(has_text=re.compile('Departs in|Starts in')).wait_for()
+        p.locator('.departs').filter(has_text=re.compile(r'^(In \d+ (weeks?|days?|h)|Departs (in \d+ min|now))')).wait_for()
         p.get_by_text(re.compile(r'Old timetable \(2016\)')).first.wait_for()
         p.locator('.level h1').first.wait_for()
         if p.get_by_role('button', name='Start tracking').count():
@@ -135,10 +143,23 @@ with sync_playwright() as pw:
         p.get_by_role('link', name='My trips').click(); p.wait_for_url(re.compile('/trips$'))
         p.locator('.trip').filter(has_text='19165').first.wait_for(timeout=20000)
         if p.locator('.trip').count() < 3: raise Exception(f'expected 3 trips, saw {p.locator(".trip").count()}')
-        p.locator('.trip .departs').first.wait_for()
+        p.locator('.trip .departs').first.wait_for(); p.wait_for_timeout(500)
+        in_order()
+        if p.get_by_text(re.compile('Starts in')).count(): raise Exception('old countdown wording "Starts in" still shown')
         no_sideways('my trips'); shot('12-my-trips')
+    def in_order():
+        # every current trip is one row with its own countdown, earliest departure first (firstDep as saved on the phone)
+        rows = p.evaluate("""() => {
+            const dep = Object.fromEntries(JSON.parse(localStorage.getItem('nama:trips') || '[]').map((x) => [x.token, x.firstDep]));
+            return [...document.querySelectorAll('.mytrips > .trip')].map((el) => ({
+                dep: dep[(el.querySelector('.trip-title')?.getAttribute('href') || '').split('/t/')[1]] ?? null,
+                cd: el.querySelector(':scope > .departs')?.textContent || '' }));
+        }""")
+        if any(not r['cd'] for r in rows): raise Exception(f'a trip row has no countdown: {rows}')
+        deps = [r['dep'] for r in rows if r['dep']]
+        if deps != sorted(deps): raise Exception(f'trips not in departure order: {rows}')
     step('My trips shows the trips in time order with countdowns', my_trips)
-    step('My trips in Hindi', lambda: (p.get_by_role('button', name='हिंदी').click(), p.get_by_role('heading', name='आपकी यात्राएँ').wait_for(), p.get_by_text(re.compile('में रवाना|में शुरू')).first.wait_for(), shot('12b-my-trips-hindi'), p.get_by_role('button', name='English').click()))
+    step('My trips in Hindi', lambda: (p.get_by_role('button', name='हिंदी').click(), p.get_by_role('heading', name='आपकी यात्राएँ').wait_for(), p.locator('.trip .departs').filter(has_text=re.compile(r'(\d+ (हफ़्ते|दिन|घं|मि)) में|अभी रवाना')).first.wait_for(), shot('12b-my-trips-hindi'), p.get_by_role('button', name='English').click()))
     def fix_grouping():
         # Join is offered only for trips that connect: add a train that leaves Darbhanga (where the others end) later on
         p.goto(BASE); p.get_by_role('tab', name=re.compile('Train no')).click()
@@ -149,9 +170,17 @@ with sync_playwright() as pw:
         p.wait_for_url(re.compile(r'/t/[A-Za-z0-9]+'), timeout=30000)
         p.get_by_role('button', name='That is my whole trip').click()
         p.get_by_role('link', name='My trips').click(); p.locator('.trip').filter(has_text='14006').wait_for(timeout=20000)
+        # tickets for different dates: separate rows, each with its own countdown, the earlier one first
+        p.wait_for_timeout(500); in_order()
+        a, b2 = p.locator('.mytrips > .trip').filter(has_text='19165').first, p.locator('.mytrips > .trip').filter(has_text='14006').first
+        above(a, b2, 'tomorrow\'s ticket above the later one')
         n = p.locator('.trip').count()
         p.get_by_role('button', name='Join with the next trip').first.click()
         p.wait_for_function(f"() => document.querySelectorAll('.trip').length === {n - 1}", timeout=20000)
+        # one trip of 2+ trains, none has left yet: each train shows its own countdown
+        joined = p.locator('.trip').filter(has_text='14006').first
+        legs, cds = joined.locator('.tl-leg').count(), joined.locator('.tl-leg .leg-cd').count()
+        if legs < 2 or cds != legs: raise Exception(f'joined trip: {legs} trains, {cds} train countdowns')
         shot('13-joined')
         p.get_by_role('button', name='Split here').last.click()
         p.wait_for_function(f"() => document.querySelectorAll('.trip').length === {n}", timeout=20000)
