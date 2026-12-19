@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { accountTrips, onAccountChange } from './accountBridge';
 import { api, ApiError, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
-import { changeGap, countdown, COUNTDOWN_TICK_MS, dur, impossibleChange, legCountdowns, orderTrips, pretty, short, TripItem, tripsConnect as connects } from './flow';
+import { changeGap, countdown, COUNTDOWN_TICK_MS, dur, impossibleChange, legCountdowns, orderTrips, pretty, short, TripItem, tripsConnect as connects, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI } from './i18n';
 import { Icon } from './Icon';
 import { linkTo } from './nav';
@@ -33,7 +33,8 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
         const r = await api.trip(x.token);
         const s = tripSummary(r.view, pretty);
         if (x.device) rememberTrip(x.token, s.title, { firstDep: s.firstDep, lastArr: s.lastArr, demo: s.demo });
-        return { ...x, ...s, view: r.view, fetchedAt: Date.now(), err: undefined };
+        // past trips are judged on the arrival with the last train's known delay: a late trip stays in the list while it runs
+        return { ...x, ...s, lastArr: tripTimes(r.view).lastArr || s.lastArr, view: r.view, fetchedAt: Date.now(), err: undefined };
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) { if (x.device) forgetTrip(x.token); return null; } // merged away or expired
         return { ...x, err: (e as Error).message };
@@ -86,11 +87,13 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
   const v = x.view;
   // demo trips run on a fast clock
   const now = v?.demo && x.fetchedAt ? v.now + (Date.now() - x.fetchedAt) * (v.speed || 1) : Date.now();
-  // the last train's known delay keeps a late trip 'On the way' past its timetable arrival (as the trip page does)
-  const z = v?.legs[v.legs.length - 1];
-  const lastArr = z ? z.schedArr + (z.delayMin ?? 0) * 60_000 : x.lastArr;
-  const cd = x.firstDep && lastArr ? countdown(x.firstDep, lastArr, now, lang) : null;
-  const legCd = v ? legCountdowns(v.legs, now, lang) : [];
+  // expected times, as the trip page counts: train 1's reported delay, and the last train's (a late trip stays 'On the way'
+  // past its timetable arrival); a time the view does not know falls back to the saved one (none: no countdown)
+  const tt = v ? tripTimes(v) : undefined;
+  const firstDep = tt?.firstDep || x.firstDep, lastArr = tt?.lastArr || x.lastArr;
+  const cd = firstDep && lastArr ? countdown(firstDep, lastArr, now, lang) : null;
+  // each train's own countdown counts to when it is expected to leave (a late train 2: its late time, as the change chip)
+  const legCd = v ? legCountdowns(v.legs, now, lang, v.connections) : [];
   return (
     <article className="card trip">
       <div className="trip-head">
@@ -110,8 +113,11 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
                   <div>
                     <div className="tl-name"><b>{l.trainName ?? l.trainNo}</b> <span className="muted small">{l.trainNo}</span></div>
                     <div className="small tl-when">{short(l.fromName, l.from)} {l.schedDep ? dayTime(l.schedDep, lang) : ''} → {short(l.toName, l.to)} {l.schedArr ? dayTime(l.schedArr, lang) : ''}</div>
-                    {/* each train that has not left: its own countdown (trips of 2+ trains, e.g. train 2 while train 1 runs) */}
-                    {legCd[i] && <span className="departs before leg-cd" role="timer"><Icon name="clock" size={13} />{legCd[i]}</span>}
+                    {/* each train that has not left: its own countdown (trips of 2+ trains, e.g. train 2 while train 1 runs);
+                        a cancelled train says so (any trip), never a countdown */}
+                    {l.cancelled
+                      ? <span className="departs cancelled leg-cd"><Icon name="warn" size={13} />{t.cancelled}</span>
+                      : legCd[i] && <span className="departs before leg-cd" role="timer"><Icon name="clock" size={13} />{legCd[i]}</span>}
                   </div>
                 </li>
                 {i < v.legs.length - 1 && (

@@ -85,12 +85,42 @@ export function countdown(firstDep: number, lastArr: number, now: number, lang: 
   return { phase: 'before', text: timeToGo(firstDep - now, lang) };
 }
 
+/** A train as the countdowns read it (a trip view's leg). */
+export interface LegTimes { schedDep: number; schedArr: number; delayMin?: number; cancelled?: boolean }
+/** A change as the countdowns read it (the engine's ConnectionResult): `expectedDep` is when train index+2 should leave. */
+type ConnTimes = Pick<ConnectionResult, 'index' | 'expectedDep'>;
+
 /**
- * My trips, inside a trip of two or more trains: each train that has not left yet gets its own countdown (null once it
- * has left). A one-train trip gets none here: the trip's own countdown already says it.
+ * When each train is expected to leave (0 when its time is unknown): for train 2 onwards the engine's expected departure
+ * for that change (the timetable plus that train's reported delay, or when it actually left); for train 1, or with no
+ * change result, the timetable plus the train's reported delay (never earlier than the timetable).
  */
-export function legCountdowns(legs: { schedDep: number }[], now: number, lang: Lang = 'en'): (string | null)[] {
-  return legs.map((l) => (legs.length > 1 && l.schedDep > 0 && now < l.schedDep ? timeToGo(l.schedDep - now, lang) : null));
+export function expectedDeps(legs: LegTimes[], conns: ConnTimes[] = []): number[] {
+  return legs.map((l, i) => {
+    if (!(l.schedDep > 0)) return 0;
+    const c = i > 0 ? conns.find((x) => x.index === i - 1) : undefined;
+    return c && c.expectedDep > 0 ? c.expectedDep : l.schedDep + Math.max(0, l.delayMin ?? 0) * M;
+  });
+}
+
+/**
+ * The trip's countdown times: the first train's expected departure and the last train's arrival with its known delay
+ * (a late trip stays 'On the way' past its timetable arrival). 0 when a time is unknown (no countdown then).
+ */
+export function tripTimes(v: { legs: LegTimes[]; connections?: ConnTimes[] }): { firstDep: number; lastArr: number } {
+  const z = v.legs[v.legs.length - 1];
+  return { firstDep: expectedDeps(v.legs.slice(0, 1))[0] ?? 0, lastArr: z && z.schedArr > 0 ? z.schedArr + (z.delayMin ?? 0) * M : 0 };
+}
+
+/**
+ * My trips, inside a trip of two or more trains: each train that has not left yet gets its own countdown, to when it is
+ * expected to leave (a late train 2 counts to its late time, as the change chip does); null once it has left, when its
+ * time is unknown, and for a cancelled train (the card says 'Cancelled' instead). A one-train trip gets none here: the
+ * trip's own countdown already says it.
+ */
+export function legCountdowns(legs: LegTimes[], now: number, lang: Lang = 'en', conns: ConnTimes[] = []): (string | null)[] {
+  const dep = expectedDeps(legs, conns);
+  return legs.map((l, i) => (legs.length > 1 && !l.cancelled && dep[i] > 0 && now < dep[i] ? timeToGo(dep[i] - now, lang) : null));
 }
 
 /** How often a countdown on screen is redrawn (minutes are the smallest unit shown). */
@@ -137,7 +167,8 @@ export const trainsFor = (opts: TrainPick[], cls?: string, source?: 'live' | 'ti
 export interface TripItem { token: string; title: string; firstDep?: number; lastArr?: number; demo?: boolean }
 /**
  * Time order: trips that are on the way or ahead first (earliest departure first, so train 1, train 2 … even days apart),
- * then finished ones, most recent first. A trip with unknown times goes last among the current ones.
+ * then finished ones, most recent first. A trip with unknown times goes last among the current ones. My trips passes
+ * `lastArr` with the last train's known delay (`tripTimes`), so a late trip is not filed under past trips while running.
  */
 export function orderTrips<T extends TripItem>(items: T[], now: number, keepMs = 6 * H): { current: T[]; past: T[] } {
   const done = (x: T) => x.lastArr !== undefined && x.lastArr > 0 && now > x.lastArr + keepMs;
