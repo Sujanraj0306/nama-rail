@@ -102,8 +102,8 @@ const S = {
   CBE: st('CBE', 'Coimbatore Jn', 10.9976, 76.9663), MTP: st('MTP', 'Mettupalayam', 11.2997, 76.9345), ONR: st('ONR', 'Coonoor', 11.3437, 76.7913),
   UAM: st('UAM', 'Udagamandalam', 11.4046, 76.6947),
 };
-/** Coimbatore Jn -> Mettupalayam as OSRM gives it (backend/src/fixtures/osrm/cbe-mtp.json): 45.2 km, 51 min with traffic. */
-const OSRM_CBE_MTP: Record<string, RoadTime> = { 'CBE>MTP': { km: 45.2, min: 51, source: 'osrm' } };
+/** Coimbatore Jn -> Mettupalayam as OSRM gives it (backend/src/fixtures/osrm/cbe-mtp.json): 45.2 km, 42.5 min (51 min with providerTimeFactor). */
+const OSRM_CBE_MTP: Record<string, RoadTime> = { 'CBE>MTP': { km: 45.2, min: 42.5, source: 'osrm' } };
 
 const constant = (d: number) => () => d;
 

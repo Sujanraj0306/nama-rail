@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canChange, changeRelation, defaultTransfer, directionsUrl, durText, estimateRoad, evaluateTrip, fareText, groupLegs, kmText, Leg, providerRoad,
-  RoadTime, roadFares, roundRoadMin, Stop, tick, emptyState, TRANSFER, transferPlan, Trip,
+  RoadTime, roadFares, roadMinutes, roundRoadMin, Stop, tick, emptyState, TRANSFER, transferPlan, Trip,
 } from './index';
 import rates from '../data/transfer-rates.json';
 
@@ -18,7 +18,7 @@ const POS: Record<string, { lat: number; lon: number; name: string }> = {
 const coords = (c: string) => POS[c];
 const nameOf = (c: string) => POS[c]?.name;
 /** The real OSRM answer for Coimbatore Jn -> Mettupalayam (backend/src/fixtures/osrm/cbe-mtp.json): 45.2 km, 2552 s. */
-const OSRM_CBE_MTP: RoadTime = { km: 45.2, min: 51, source: 'osrm' };
+const OSRM_CBE_MTP: RoadTime = { km: 45.2, min: 42.5, source: 'osrm' };
 const road = (known: Record<string, RoadTime>) => (a: string, b: string) => known[`${a}>${b}`];
 const st = (code: string, arrMin?: number, depMin?: number): Stop => ({ code, name: POS[code].name, lat: POS[code].lat, lon: POS[code].lon, arr: arrMin === undefined ? undefined : T0 + arrMin * M, dep: depMin === undefined ? undefined : T0 + depMin * M });
 
@@ -52,7 +52,7 @@ describe('changes between two different stations by road', () => {
   });
   it('same city: the real road time when known, else the fixed cross-town time', () => {
     expect(defaultTransfer('MS', 'MAS', coords)).toBe(75);
-    expect(defaultTransfer('MS', 'MAS', coords, road({ 'MS>MAS': { km: 2.6, min: 11, source: 'osrm' } }))).toBe(31);
+    expect(defaultTransfer('MS', 'MAS', coords, road({ 'MS>MAS': { km: 2.6, min: 11, source: 'osrm' } }))).toBe(33);
     expect(defaultTransfer('CSMT', 'LTT')).toBe(120); // no positions, no road: as before
   });
   it('a road answer that is not usable, or only an estimate, is ignored', () => {
@@ -96,10 +96,20 @@ describe('fare maths and text', () => {
     expect(kmText(2.34)).toBe('2.3 km');
     expect(directionsUrl({ lat: 1, lon: 2 }, { lat: 3.123456, lon: 4 })).toBe('https://www.google.com/maps/dir/?api=1&origin=1.00000,2.00000&destination=3.12346,4.00000&travelmode=driving');
   });
-  it('a routing answer (metres, seconds): empty roads, so times x 1.2', () => {
+  it('a routing answer (metres, seconds) is kept as the provider gave it; the traffic factor is applied when a change is evaluated', () => {
     expect(providerRoad(45182.1, 2552.1, 'osrm')).toEqual(OSRM_CBE_MTP);
     expect(providerRoad(0, 100, 'osrm')).toBeUndefined();
     expect(providerRoad('x', 100, 'google')).toBeUndefined();
+    expect(roadMinutes(OSRM_CBE_MTP)).toBe(51); // 42.5 x 1.2
+    expect(roadMinutes({ km: 44, min: 75, source: 'estimate' })).toBe(75); // an estimate is final
+  });
+  it('a new providerTimeFactor applies at once to a road time already known (cached or stored on a trip)', () => {
+    const was = TRANSFER.providerTimeFactor;
+    try {
+      TRANSFER.providerTimeFactor = 1.5;
+      expect(transferPlan('CBE', 'MTP', coords, road({ 'CBE>MTP': OSRM_CBE_MTP })).info).toMatchObject({ roadMin: 64, transferMin: 84 });
+    } finally { TRANSFER.providerTimeFactor = was; }
+    expect(transferPlan('CBE', 'MTP', coords, road({ 'CBE>MTP': OSRM_CBE_MTP })).info).toMatchObject({ roadMin: 51, transferMin: 71 });
   });
 });
 

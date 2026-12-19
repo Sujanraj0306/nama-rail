@@ -2,7 +2,7 @@
  * Offline mode: when the network drops, re-run the same risk engine on the phone using
  * the cached trip, the last known delays and the phone's GPS.
  */
-import { ArrivalState, arrivalStateFromAlerts, arrivalStep, delayFromGps, emptyState, estimateProgress, etaFromGps, Level, MonitorState, Observation, planArrivals, rank, tick, Trip, upcomingArrivals } from '@nama/engine';
+import { ArrivalState, arrivalStateFromAlerts, arrivalStep, delayFromGps, emptyState, estimateProgress, etaFromGps, Level, MonitorState, Observation, planArrivals, rank, tick, TRANSFER, Trip, upcomingArrivals } from '@nama/engine';
 import type { TripView } from './api';
 
 export interface LocalFix { lat: number; lon: number; at: number; speedKmh?: number }
@@ -27,9 +27,10 @@ export function localEvaluate(v: TripView, realNow: number, savedAt: number, fix
       progress = estimateProgress(running.stops, last, now);
     }
   }
-  // a change by road keeps the road time the server knew (else the engine estimates from the stations' positions)
+  // a change by road keeps the road time the server knew (else the engine estimates from the stations' positions);
+  // the view's roadMin already counts providerTimeFactor, which the engine applies again: undo it here
   const road = (a: string, b: string) => v.connections.map((c) => c.transfer).find((x) => x?.from === a && x.to === b && x.source !== 'estimate');
-  const r = tick(trip, obs, now, state, { road: (a, b) => { const x = road(a, b); return x && { km: x.km, min: x.roadMin, source: x.source }; } });
+  const r = tick(trip, obs, now, state, { road: (a, b) => { const x = road(a, b); return x && { km: x.km, min: x.roadMin / TRANSFER.providerTimeFactor, source: x.source }; } });
   // Without live data, never show a better picture than the last one the server confirmed. One saved reading has no
   // trend (the server saw the train still losing time), so where the estimate looks better, the server's connection
   // stays: its level, projected arrival, time to change and decide-by, with the clock and the map marker moving on.

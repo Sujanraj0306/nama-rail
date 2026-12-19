@@ -27,13 +27,13 @@ afterEach(() => { globalThis.fetch = old; delete process.env.ROAD_PROVIDER; dele
 
 describe('parsing', () => {
   it('OSRM: the recorded answer is 45.2 km and 42.5 min on empty roads, 51 min with traffic', () => {
-    expect(parseOsrm(osrmCbeMtp)).toEqual({ km: 45.2, min: 51, source: 'osrm' });
+    expect(parseOsrm(osrmCbeMtp)).toEqual({ km: 45.2, min: 42.5, source: 'osrm' });
     expect(parseOsrm({ code: 'NoRoute', routes: [] })).toBeUndefined();
     expect(parseOsrm({ code: 'Ok', routes: [] })).toBeUndefined();
     expect(parseOsrm(null)).toBeUndefined();
   });
   it('Google computeRoutes: distanceMeters and a duration like "3000s"', () => {
-    expect(parseGoogle({ routes: [{ distanceMeters: 44800, duration: '3000s' }] })).toEqual({ km: 44.8, min: 60, source: 'google' });
+    expect(parseGoogle({ routes: [{ distanceMeters: 44800, duration: '3000s' }] })).toEqual({ km: 44.8, min: 50, source: 'google' });
     expect(parseGoogle({ routes: [{ distanceMeters: 44800, duration: 'soon' }] })).toBeUndefined();
     expect(parseGoogle({})).toBeUndefined();
   });
@@ -42,7 +42,7 @@ describe('parsing', () => {
 describe('road time between two stations', () => {
   it('OSRM with a generic User-Agent, lon,lat order, then cached for 30 days per station pair', async () => {
     const r = await roadTime('CBE', 'MTP');
-    expect(r).toEqual({ km: 45.2, min: 51, source: 'osrm' });
+    expect(r).toEqual({ km: 45.2, min: 42.5, source: 'osrm' });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://router.project-osrm.org/route/v1/driving/76.9663,10.9976;76.9345,11.2997?overview=false');
     expect(calls[0].init.headers['user-agent']).toBe('NamaRail/0.1 (hackathon)');
@@ -68,7 +68,7 @@ describe('road time between two stations', () => {
   it('Google Routes when GOOGLE_MAPS_KEY is set: one POST with the field mask; not kept in the shared cache', async () => {
     process.env.GOOGLE_MAPS_KEY = 'test-key';
     fetchMock.mockImplementation(async (url: any, init?: any) => { calls.push({ url: String(url), init }); return ok({ routes: [{ distanceMeters: 44800, duration: '3000s' }] }); });
-    expect(await roadTime('CBE', 'MTP')).toEqual({ km: 44.8, min: 60, source: 'google' });
+    expect(await roadTime('CBE', 'MTP')).toEqual({ km: 44.8, min: 50, source: 'google' });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://routes.googleapis.com/directions/v2:computeRoutes');
     expect(calls[0].init.method).toBe('POST');
@@ -83,7 +83,7 @@ describe('road time between two stations', () => {
       if (String(url).includes('googleapis')) throw new Error('403');
       return ok(osrmCbeMtp);
     });
-    expect(await roadTime('CBE', 'MTP')).toEqual({ km: 45.2, min: 51, source: 'osrm' });
+    expect(await roadTime('CBE', 'MTP')).toEqual({ km: 45.2, min: 42.5, source: 'osrm' });
     expect(calls.map((c) => new URL(c.url).host)).toEqual(['routes.googleapis.com', 'router.project-osrm.org']);
   });
   it('daily caps, ROAD_PROVIDER=off, unknown stations and the same station: no call', async () => {
@@ -100,9 +100,9 @@ describe('road time between two stations', () => {
     expect(calls).toHaveLength(1);
   });
   it('searches read the cache only', async () => {
-    store.set('ROAD#CBE#MTP|META', { pk: 'ROAD#CBE#MTP', sk: 'META', road: { km: 45.2, min: 51, source: 'osrm' } });
+    store.set('ROAD#CBE#MTP|META', { pk: 'ROAD#CBE#MTP', sk: 'META', road: { km: 45.2, min: 42.5, source: 'osrm' } });
     const look = await cachedRoads([['CBE', 'MTP'], ['MS', 'MAS'], ['CBE', 'MTP']]);
-    expect(look('CBE', 'MTP')).toEqual({ km: 45.2, min: 51, source: 'osrm' });
+    expect(look('CBE', 'MTP')).toEqual({ km: 45.2, min: 42.5, source: 'osrm' });
     expect(look('MS', 'MAS')).toBeUndefined();
     expect(calls).toHaveLength(0);
   });
@@ -125,7 +125,7 @@ describe('a trip\'s changes by road', () => {
     expect(duePairs(legs, {}, r1.tried, now + ROAD_RETRY_MS)).toEqual(['CBE>MTP']);
     fetchMock.mockImplementation(async () => ok(osrmCbeMtp));
     const r2 = await roadsFor(legs, 4_000, {}, r1.tried, now + ROAD_RETRY_MS);
-    expect(r2.found['CBE>MTP']).toMatchObject({ km: 45.2, min: 51, source: 'osrm' });
+    expect(r2.found['CBE>MTP']).toMatchObject({ km: 45.2, min: 42.5, source: 'osrm' });
     expect(duePairs(legs, r2.found, {}, now)).toEqual([]);
   });
 });

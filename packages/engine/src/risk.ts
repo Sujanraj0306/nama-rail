@@ -1,6 +1,6 @@
 import { ConnectionResult, Leg, Level, Observation, Options, Trip, rank, worst } from './types';
 import { ChangeRelation, changeRelation, Coords, crossTownMin, currentCode, stationKm } from './cities';
-import { directionsUrl, estimateRoad, RoadLookup, roadFares, TRANSFER, TransferInfo, transferReason, validRoad } from './transfer';
+import { directionsUrl, estimateRoad, RoadLookup, roadFares, roadMinutes, TRANSFER, TransferInfo, transferReason, validRoad } from './transfer';
 import { prettyStation } from './arrival';
 
 import junctions from '../data/junctions.json';
@@ -42,10 +42,12 @@ export function transferPlan(at: string, nextFrom: string, coords?: Coords, road
   const known = road?.(from, to);
   const real = validRoad(known) && known.source !== 'estimate' ? known : undefined;
   const straight = stationKm(at, nextFrom, coords);
-  const r = real ?? (straight !== undefined ? estimateRoad(straight) : undefined);
+  const est = real ? undefined : straight !== undefined ? estimateRoad(straight) : undefined;
+  // a provider's time counts with providerTimeFactor (traffic), applied here so the config always holds
+  const r = real ? { ...real, min: roadMinutes(real) } : est;
   const buffer = TRANSFER.stationBufferMin;
   // same city: the real road time when known, else the city's cross-town time; positions unknown: the cross-town time
-  const min = real ? real.min + buffer : relation === 'nearby' && r ? r.min + buffer : crossTownMin(at, nextFrom);
+  const min = real ? r!.min + buffer : relation === 'nearby' && r ? r.min + buffer : crossTownMin(at, nextFrom);
   if (relation === 'unknown' || !r) return { relation, min };
   const pos = (c: string, asked: string) => coords?.(c) ?? coords?.(asked);
   const pa = pos(from, at), pb = pos(to, nextFrom);

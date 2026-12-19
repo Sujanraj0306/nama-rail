@@ -16,13 +16,14 @@ export const TRANSFER = {
   roadFactor: rates.roadFactor,
   /** average road speed for the estimate (km/h) */
   avgSpeedKmh: rates.avgSpeedKmh,
-  /** routing services assume empty roads: their times are multiplied by this */
+  /** routing services assume empty roads: their times are multiplied by this when a change is evaluated (roadMinutes),
+   *  so a new factor applies at once to road times already cached or stored on trips */
   providerTimeFactor: rates.providerTimeFactor,
   cab: rates.cab, auto: rates.auto, bus: rates.bus,
 };
 
 export type RoadSource = 'osrm' | 'google' | 'estimate';
-/** The road between two stations: km and driving minutes (a provider's minutes already include providerTimeFactor). */
+/** The road between two stations: km and driving minutes as the provider gave them (an estimate's minutes are final). */
 export interface RoadTime { km: number; min: number; source: RoadSource }
 /** Road times known for station pairs (from, to: current codes), e.g. OSRM answers cached by the backend. */
 export type RoadLookup = (from: string, to: string) => RoadTime | undefined;
@@ -55,8 +56,12 @@ export function estimateRoad(straightKm: number): RoadTime {
 export function providerRoad(meters: unknown, seconds: unknown, source: 'osrm' | 'google'): RoadTime | undefined {
   const m = Number(meters), s = Number(seconds);
   if (!Number.isFinite(m) || !Number.isFinite(s) || m <= 0 || s <= 0 || m > 1_000_000) return undefined;
-  return { km: round1(m / 1000), min: Math.max(1, Math.round((s / 60) * TRANSFER.providerTimeFactor)), source };
+  return { km: round1(m / 1000), min: Math.max(0.1, round1(s / 60)), source };
 }
+
+/** Minutes a road takes as the app counts them: a provider's time x providerTimeFactor (traffic), an estimate as is. */
+export const roadMinutes = (r: RoadTime): number =>
+  r.source === 'estimate' ? r.min : Math.max(1, Math.round(r.min * TRANSFER.providerTimeFactor));
 
 /** A usable road answer (finite, positive): anything else is ignored and the estimate is used. */
 export const validRoad = (r: RoadTime | undefined): r is RoadTime =>
