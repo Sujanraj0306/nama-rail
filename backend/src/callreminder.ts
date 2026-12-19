@@ -62,7 +62,7 @@ export function callText(name: string, lang: 'en' | 'hi' = 'en'): string {
 /** Said twice, Indian English (or Hindi) voice. */
 export function callTwiml(name: string, lang: 'en' | 'hi' = 'en'): string {
   const say = `<Say voice="Polly.Aditi" language="${lang === 'hi' ? 'hi-IN' : 'en-IN'}">${esc(callText(name, lang))}</Say>`;
-  return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}<Pause length="1"/>${say}</Response>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}${say}<Hangup/></Response>`;
 }
 
 const istDate = (t: number) => new Date(t + 5.5 * 3_600_000).toISOString().slice(0, 10);
