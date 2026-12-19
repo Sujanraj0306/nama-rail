@@ -3,7 +3,7 @@ import { Alert, aggregate, ArrivalState, changeRelation, cityOf, currentCode, du
 import { ACTIVE, del, get, put, putIf, query, ttl } from './db';
 import { DEMO_SPEED, demoClock, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
-import { istToEpoch, istYmd, legFromPnr, liveFeed, LivePos, liveMapPositions, PnrInfo, pnrStatus, schedule, ScheduleSource, station, trainHistory, TripLeg, within } from './rail';
+import { istToEpoch, istYmd, legFromPnr, liveFeed, LivePos, liveMapPositions, PnrInfo, pnrStatus, runningDaysOf, schedule, ScheduleSource, station, trainHistory, trainRuns, TripLeg, within } from './rail';
 import { pnrsFromImage, pnrsFromText } from './llm';
 import { queueHotels } from './recovery';
 import { addDays, istDate, validYmd } from './search';
@@ -95,7 +95,7 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   const fresh = await load(t.token);
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
   Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, weather: t.weather, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
-  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt }); });
+  fresh.legs.forEach((l, i) => { const o = t.legs[i]; Object.assign(l, { checkedAt: o.checkedAt, arrivedAt: o.arrivedAt, history: o.history, historyAt: o.historyAt, reliability: o.reliability, reliabilityAt: o.reliabilityAt, reliabilityDone: o.reliabilityDone }); });
   return writeTrip(fresh);
 }
 
@@ -588,6 +588,26 @@ export async function fillHistory(t: TripMeta, now = Date.now()): Promise<boolea
   return due.length > 0;
 }
 
+/**
+ * The train's on-time share over its last up-to-10 completed runs (RailKit getTrainHistory, rail.ts trainRuns), once per
+ * leg, from the tick only. Asked again after 12 h only when a date failed for a passing reason (budget, timeout); a
+ * train with fewer than 3 runs found is not asked again. Completed runs are cached 30 days, so another trip on the same
+ * train costs only the newer dates. True when asked.
+ */
+export async function fillReliability(t: TripMeta, now = Date.now()): Promise<boolean> {
+  if (t.demo) return false;
+  const due = t.legs.filter((l) => !l.reliability && !l.reliabilityDone && (!l.reliabilityAt || now - l.reliabilityAt > 12 * H) && l.schedArr > now && l.schedDep < now + 7 * DAY);
+  for (const l of due) {
+    l.reliabilityAt = now;
+    const runDate = l.runDate ?? istYmd(l.schedDep);
+    const arrOffsetMin = Math.max(0, Math.round((l.schedArr - istToEpoch(runDate, '00:00')) / M));
+    const r = await trainRuns(l.trainNo, { at: l.to, arrOffsetMin, runningDays: await runningDaysOf(l.trainNo), now });
+    if (r.reliability) l.reliability = r.reliability;
+    else if (!r.transient) l.reliabilityDone = true;
+  }
+  return due.length > 0;
+}
+
 /** Runs being tracked right now ("<trainNo>#<runDate>"), for the Live Train Map. */
 export function runningRuns(t: TripMeta, now = Date.now()): string[] {
   if (t.demo || !trackingStarted(t, now)) return [];
@@ -682,6 +702,8 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
     legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined, trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
       scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt,
       history: t.demo ? undefined : l.history,
+      // on-time share at the get-down station over the train's last completed runs (never for the demo)
+      reliability: t.demo ? undefined : l.reliability,
       // last halt reached and platforms: only what the live feed or the timetable says, never a guess
       lastStn: o?.lastStn ? { code: o.lastStn, name: station(o.lastStn)?.name ?? l.stops?.find((s) => s.code === o.lastStn)?.name ?? o.lastStn, at: o.at } : undefined,
       platformFrom: platformAt(o, l, l.from), platformTo: platformAt(o, l, l.to) }; }),

@@ -49,7 +49,7 @@ function record(trainNo: string, rows: { delayMin: number }[]) {
   if (!delays.length && trainNo === 'DEMO1') { delays = [95, 160, 40, 0, 120, 185, 75, 140, 5, 110, 170, 60, 130, 0, 150, 100, 90, 145, 15, 125]; sample = true; }
   if (!delays.length) return { trainNo, runs: 0 };
   const sorted = [...delays].sort((a, b) => a - b);
-  return { trainNo, runs: delays.length, typicalDelayMin: sorted[Math.floor(sorted.length / 2)], onTime: delays.filter((d) => d <= 15).length, last: delays.slice(-14), sample };
+  return { trainNo, runs: delays.length, typicalDelayMin: sorted[Math.floor(sorted.length / 2)], avgDelayMin: Math.round(delays.reduce((s, d) => s + d, 0) / delays.length), onTime: delays.filter((d) => d <= 15).length, last: delays.slice(-14), sample };
 }
 
 const BAD_BODY = 'Bad request body (JSON expected).';

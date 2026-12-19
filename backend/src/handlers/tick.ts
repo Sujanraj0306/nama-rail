@@ -1,6 +1,6 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notifyOnce } from '../notify';
-import { evaluate, fillHistory, load, refreshFeed, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
+import { evaluate, fillHistory, fillReliability, load, refreshFeed, refreshPositions, refreshRoads, runningRuns, saveEvaluated, trackingStarted } from '../trips';
 import { duePairs } from '../road';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
@@ -48,11 +48,14 @@ export async function handler() {
       if (!t) { await del(ACTIVE, a.sk); continue; }
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
       // the train's 3-month delay record, once per leg (shown before departure too)
-      const filled = Date.now() - started < FEED_BUDGET_MS && (await fillHistory(t));
+      // and its on-time share over the last completed runs (getTrainHistory, once per leg, at most 10 dates)
+      const inTime = Date.now() - started < FEED_BUDGET_MS;
+      const filled = inTime && (await fillHistory(t));
+      const reliable = inTime && Date.now() - started < FEED_BUDGET_MS && (await fillReliability(t));
       // a change by road still on the estimate (asked at most hourly per station pair), also before tracking starts
       if (!t.demo && roadDue.length < ROAD_TRIPS_PER_RUN && duePairs(t.legs, t.roads, t.roadTried).length) roadDue.push(t.token);
       if (!trackingStarted(t)) { // before tracking starts: no live calls, no level alerts
-        if (!filled || (await saveEvaluated(t))) { if (!t.demo) wx.push({ t, obs: [] }); }
+        if (!(filled || reliable) || (await saveEvaluated(t))) { if (!t.demo) wx.push({ t, obs: [] }); }
         continue;
       }
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);

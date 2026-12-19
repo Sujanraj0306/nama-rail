@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { get, put } from './db';
 import { monthlyCap, takeCall } from './budget';
 
-export type RkFn = 'checkPNRStatus' | 'getTrainInfo' | 'trackTrainV2' | 'searchTrainBetweenStations' | 'fareLookup' | 'getAvailability' | 'stationByCode' | 'stationsByName' | 'getLiveTrainMap' | 'getTrainDelays';
+export type RkFn = 'checkPNRStatus' | 'getTrainInfo' | 'trackTrainV2' | 'searchTrainBetweenStations' | 'fareLookup' | 'getAvailability' | 'stationByCode' | 'stationsByName' | 'getLiveTrainMap' | 'getTrainDelays' | 'getTrainHistory';
 export type RkFail = 'budget' | 'timeout' | 'error' | 'api';
 export type RkResult =
   | { ok: true; data: any; at: number; cached: boolean }
@@ -65,8 +65,12 @@ export async function countCalls<T>(work: () => Promise<T>): Promise<{ value: T;
 /** Calls counted so far in the current piece of work (0 outside countCalls). */
 export const callsSoFar = () => counter.getStore()?.n ?? 0;
 
-/** `cache: false`: no cache row (the Live Train Map is ~800 KB; the caller keeps what it needs). */
-export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: { trim?: (data: any) => any; timeoutMs?: number; cache?: boolean } = {}): Promise<RkResult | null> {
+/**
+ * `cache: false`: no cache row (the Live Train Map is ~800 KB; the caller keeps what it needs). `ttlFor`: the cache time of
+ * an answer from its (trimmed) data, e.g. a finished run 30 days, one still running a few hours. `failTtl`: how long a
+ * definite failure ("no run on this date") is cached, 10 min at most by default.
+ */
+export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: { trim?: (data: any) => any; timeoutMs?: number; cache?: boolean; ttlFor?: (data: any) => number; failTtl?: number } = {}): Promise<RkResult | null> {
   const key = process.env.RAPIDAPI_KEY;
   if (!key) return null;
   const pk = `RKCACHE#${fn}#${keyArgs(fn, args).join('#')}`;
@@ -94,7 +98,8 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
     if (res?.success === true) {
       const data = opts.trim ? opts.trim(res.data) : res.data;
       log(fn, ms, true, month);
-      if (opts.cache !== false) await put({ pk, sk: 'V', ok: true, data, at: now, exp: now + ttlSeconds * 1000, ttl: Math.floor(now / 1000) + ttlSeconds + 3600 }).catch(() => {});
+      const keep = opts.ttlFor ? opts.ttlFor(data) : ttlSeconds;
+      if (opts.cache !== false) await put({ pk, sk: 'V', ok: true, data, at: now, exp: now + keep * 1000, ttl: Math.floor(now / 1000) + keep + 3600 }).catch(() => {});
       return { ok: true, data, at: now, cached: false };
     }
     const error = String(res?.error ?? 'empty response').slice(0, 200);
@@ -102,7 +107,7 @@ export async function call(fn: RkFn, args: string[], ttlSeconds: number, opts: {
     const p = pauseFor(res?.statusCode, error);
     if (p) await pause(now, p);
     if (opts.cache !== false && cacheableFailure(res?.statusCode)) {
-      const s = Math.min(ttlSeconds, 600);
+      const s = opts.failTtl ?? Math.min(ttlSeconds, 600);
       await put({ pk, sk: 'V', ok: false, error, at: now, exp: now + s * 1000, ttl: Math.floor(now / 1000) + s + 3600 }).catch(() => {});
     }
     return { ok: false, reason: 'api', error, at: now };

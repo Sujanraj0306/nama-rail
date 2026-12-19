@@ -40,6 +40,11 @@ export const demoNow = (t0: number, createdAt: number, real = Date.now()) => t0 
 export function demoObservations(trip: Trip, t0: number, virtualNow: number): Observation[] {
   const out: Observation[] = [];
   for (let m = 0; t0 + m * M <= virtualNow; m += 10)
-    for (const l of trip.legs) out.push({ trainNo: l.trainNo, at: t0 + m * M, delayMin: demoDelay(l.trainNo, m), source: 'feed' });
+    for (const l of trip.legs) {
+      const delayMin = demoDelay(l.trainNo, m), at = t0 + m * M;
+      // the last station the sample train has reached (timetable + the sample delay), like the live feed's
+      const reached = (l.stops ?? []).filter((s) => (s.arr ?? s.dep ?? Infinity) + delayMin * M <= at).pop();
+      out.push({ trainNo: l.trainNo, at, delayMin, source: 'feed', ...(reached ? { lastStn: reached.code } : {}) });
+    }
   return out;
 }

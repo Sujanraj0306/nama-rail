@@ -70,6 +70,7 @@ describe('api', () => {
     }
     const r = await call('GET', '/trains/DEMO1/record');
     expect(r.body.runs).toBe(20);
+    expect(r.body).toMatchObject({ onTime: 4, avgDelayMin: 96, sample: true }); // the demo's labelled sample record
     expect(r.body.rating).toBe(4);
     expect(r.body.tags).toContain('Clean');
     void c;

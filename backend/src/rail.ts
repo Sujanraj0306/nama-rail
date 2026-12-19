@@ -86,7 +86,9 @@ export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
  * A trip leg as stored: the engine's Leg plus the ticket class, the run's start date (for live status), where its times
  * came from, the last live reading time, and the train's actual arrival at `to` once known.
  */
-export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: ScheduleSource; checkedAt?: number; arrivedAt?: number; history?: TrainHistory; historyAt?: number };
+export type TripLeg = Leg & { cls?: string; runDate?: string; scheduleSource?: ScheduleSource; checkedAt?: number; arrivedAt?: number; history?: TrainHistory; historyAt?: number;
+  /** on-time share over the last completed runs (getTrainHistory), when last asked, and asked for good (no retry) */
+  reliability?: Reliability; reliabilityAt?: number; reliabilityDone?: boolean };
 export interface PnrInfo { pnr: string; trainNo: string; trainName?: string; from: string; to: string; date: string; schedDep?: number; schedArr?: number; cls?: string; status?: string; chartPrepared?: boolean }
 export interface TrainOption {
   trainNo: string; trainName: string; from: string; to: string; fromName?: string; toName?: string;
@@ -351,6 +353,88 @@ export function parseDelays(d: any, stops?: string[]): TrainHistory | null {
 export async function trainHistory(trainNo: string, stops?: string[]): Promise<TrainHistory | null> {
   const r = await call('getTrainDelays', [trainNo], 86400);
   return r?.ok ? parseDelays(r.data, stops) : null;
+}
+
+// ---------- Reliability: arrival delay at one station over the train's last completed runs (getTrainHistory) ----------
+
+/** runs: completed runs counted; onTimePct: share arriving <= ON_TIME_MIN late; at: station code; last: delays, newest first. */
+export interface Reliability { runs: number; onTimePct: number; avgDelayMin: number; at: string; last: number[] }
+export const ON_TIME_MIN = 15;
+/** Fewer runs than this: no percentage (never one made from one or two runs). */
+export const RELIABLE_MIN_RUNS = 3;
+/** Dates asked per leg, at most. */
+export const RUNS_MAX = 10;
+const RUN_DONE_TTL = 30 * 86400, RUN_OPEN_TTL = 6 * 3600, RUN_NONE_TTL = 12 * 3600;
+
+const trimHistory = (d: any) => ({
+  journeyDate: d?.journeyDate, destinationStationCode: d?.destinationStationCode,
+  stations: (Array.isArray(d?.stations) ? d.stations : []).map((s: any) => ({ stationCode: s?.stationCode, arrival: s?.arrival })),
+});
+/** "00:09" -> 9, "On Time" -> 0, else undefined. */
+const delayText = (s: unknown) => { const x = String(s ?? '').trim(); if (/^on\s*time$/i.test(x)) return 0; const m = x.match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : undefined; };
+
+/**
+ * One getTrainHistory answer -> the arrival delay (whole minutes, early = 0) at `at`, else at the run's destination.
+ * Undefined when the run has not reached that station (still running, or no such run).
+ */
+export function runDelay(d: any, at?: string): { at: string; delayMin: number } | undefined {
+  const st: any[] = Array.isArray(d?.stations) ? d.stations : [];
+  const start = dmyToYmd(d?.journeyDate);
+  const s = (at && st.find((x) => x?.stationCode === at)) || st.find((x) => x?.stationCode === d?.destinationStationCode) || st[st.length - 1];
+  if (!s?.stationCode || !start) return undefined;
+  const a = trackTime(s.arrival?.actual, start), sc = trackTime(s.arrival?.scheduled, start);
+  const min = a !== undefined && sc !== undefined ? Math.round((a - sc) / M) : a !== undefined ? delayText(s.arrival?.delay) : undefined;
+  return min === undefined ? undefined : { at: String(s.stationCode), delayMin: Math.max(0, min) };
+}
+
+/** Delays of completed runs (newest first) -> the reliability shown; null under RELIABLE_MIN_RUNS. */
+export function reliabilityOf(delays: number[], at: string): Reliability | null {
+  if (delays.length < RELIABLE_MIN_RUNS) return null;
+  return { runs: delays.length, onTimePct: Math.round((100 * delays.filter((x) => x <= ON_TIME_MIN).length) / delays.length), avgDelayMin: Math.round(delays.reduce((s, x) => s + x, 0) / delays.length), at, last: delays };
+}
+
+/**
+ * Start dates (YYYY-MM-DD, newest first) of the train's last runs that have surely reached the station: `arrOffsetMin` is
+ * how long after the run-start midnight (IST) the train is due there; 3 h slack for delays. With `runningDays` only the
+ * days it runs, up to 30 days back; without, the last days in a row. At most `max`.
+ */
+export function pastRunDates(now: number, arrOffsetMin: number, runningDays?: string, max = RUNS_MAX): string[] {
+  const out: string[] = [];
+  const known = !!runningDays && /^[01]{7}$/.test(runningDays) && runningDays.includes('1');
+  for (let k = 0; k <= 30 && out.length < max; k++) {
+    const ymd = istYmd(now - k * DAY);
+    if (istToEpoch(ymd, '00:00') + (arrOffsetMin + 180) * M > now) continue;
+    if (known && runningDays![(new Date(ymd + 'T00:00:00Z').getUTCDay() + 6) % 7] !== '1') continue;
+    out.push(ymd);
+  }
+  return out;
+}
+
+/**
+ * The train's last up-to-10 completed runs (getTrainHistory, one call per date) -> reliability at `at` (the passenger's
+ * get-down station, else the destination). A completed run is cached 30 days, a run still under way 6 h, "no run on this
+ * date" 12 h. `transient`: some date failed for a reason worth retrying later (budget, timeout, no key).
+ * Tick only: never call this inside a user request.
+ */
+export async function trainRuns(trainNo: string, o: { at?: string; arrOffsetMin: number; runningDays?: string; now?: number }): Promise<{ reliability: Reliability | null; transient: boolean; asked: number }> {
+  const dates = pastRunDates(o.now ?? Date.now(), o.arrOffsetMin, o.runningDays);
+  const ttlFor = (d: any) => (!d?.stations?.length ? RUN_NONE_TTL : runDelay(d) ? RUN_DONE_TTL : RUN_OPEN_TTL);
+  const answers = await Promise.all(dates.map((ymd) => call('getTrainHistory', [trainNo, ymdToDmy(ymd)], RUN_DONE_TTL, { trim: trimHistory, ttlFor, failTtl: RUN_NONE_TTL })));
+  let transient = false, at = o.at ?? '';
+  const delays: number[] = [];
+  for (const r of answers) {
+    if (!r || (!r.ok && r.reason !== 'api')) { transient = true; continue; }
+    if (!r.ok) continue; // no run that day
+    const d = runDelay(r.data, o.at);
+    if (d) { delays.push(d.delayMin); at = d.at; }
+  }
+  return { reliability: reliabilityOf(delays, at), transient, asked: dates.length };
+}
+/** The days a train runs ('1111100', Mon..Sun) from its cached timetable (getTrainInfo, 30 days). */
+export async function runningDaysOf(trainNo: string): Promise<string | undefined> {
+  const r = await call('getTrainInfo', [trainNo], 30 * 86400, { trim: trimTrainInfo });
+  const days = r?.ok ? String(r.data?.trainInfo?.running_days ?? '').trim() : '';
+  return /^[01]{7}$/.test(days) ? days : undefined;
 }
 
 // ---------- Trains between stations, fares, seats ----------
