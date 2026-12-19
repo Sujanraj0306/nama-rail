@@ -12,7 +12,9 @@ export interface Recovery {
   at: string; atName: string; sample: boolean;
   onward: TrainOption[]; back: TrainOption[];
   /** when the train list was fetched; note says when nothing is available or the source is down (noteCode: the same, for the app's language) */
-  checkedAt: number; note?: string; noteCode?: 'liveDown' | 'noDirect' | 'partly';
+  checkedAt: number; note?: string; noteCode?: 'liveDown' | 'noDirect' | 'partly' | 'onBoard';
+  /** a one-train trip (no change): options for the train itself (buildTrainRecovery); no 'go back' list */
+  single?: true;
   todayRule: string; tatkal: string;
   /** retiring room first; hotels from Google Maps or OpenStreetMap (attribution); station-level map and booking links always;
    *  web: "rooms near the station" search results as cards (websearch.ts) */
@@ -74,13 +76,53 @@ async function realOptions(c: ConnectionResult, legs: TripLeg[]) {
   const classes = cls ? [cls] : ['SL', '3A'];
   const onward = usable(on).slice(0, 6), back = usable(bk).slice(0, 4);
   await within(Promise.all([withPrices(onward, classes, 3), withPrices(back, classes, 2)]), Math.max(1_500, started + PRICES_BY_MS - Date.now()));
-  const all = [...on, ...bk], ats = all.filter((r) => r.ok).map((r) => r.at!);
+  return { onward, back, ...searchNote([...on, ...bk], onward.length, c.at, finalTo) };
+}
+
+/** The honest line under a train list: the live search down, nothing direct, or some searches failed; and when it was checked. */
+function searchNote(all: Awaited<ReturnType<typeof trainsBetweenResult>>[], found: number, from: string, to: string): { note?: string; noteCode?: Recovery['noteCode']; checkedAt: number } {
+  const ats = all.filter((r) => r.ok).map((r) => r.at!);
   const name = (code: string) => station(code)?.name ?? code;
   let note: string | undefined, noteCode: Recovery['noteCode'];
   if (all.length && !ats.length) { note = 'Live train search is not available right now. Check IRCTC or NTES before you decide.'; noteCode = 'liveDown'; }
-  else if (!onward.length) { note = `No direct train found from ${name(c.at)} to ${name(finalTo)} today or tomorrow. Check IRCTC for routes with a change.`; noteCode = 'noDirect'; }
+  else if (!found) { note = `No direct train found from ${name(from)} to ${name(to)} today or tomorrow. Check IRCTC for routes with a change.`; noteCode = 'noDirect'; }
   else if (ats.length < all.length) { note = 'Some train searches failed; the list may be incomplete.'; noteCode = 'partly'; }
-  return { onward, back, note, noteCode, checkedAt: ats.length ? Math.min(...ats) : Date.now() };
+  return { note, noteCode, checkedAt: ats.length ? Math.min(...ats) : Date.now() };
+}
+
+/**
+ * Plan B for a one-train trip (no change, so no connection to save). Before the train leaves (timetable + `delayMin`):
+ * other trains from the boarding station to the destination, today and tomorrow, leaving after `now` (never the same
+ * train); a room near the boarding station; the refund (TDR: file before the train actually leaves when it runs more
+ * than 3 hours late and you do not travel). Once it has left: a room near the destination for a late arrival, no train
+ * list (noteCode 'onBoard'). Never a sample: the demo trip has a change.
+ */
+export async function buildTrainRecovery(trip: Trip, delayMin: number, now = Date.now(), stayOpts: StayOpts = {}): Promise<Recovery> {
+  const leg = trip.legs[0] as TripLeg;
+  const leaves = leg.schedDep + Math.max(0, delayMin) * M, arrives = leg.schedArr + Math.max(0, delayMin) * M;
+  const left = now >= leaves;
+  const at = left ? leg.to : leg.from;
+  const st = await stationAsync(at);
+  const trains = async () => {
+    if (left) return { onward: [], back: [], note: `Your train has left ${prettyStation(station(leg.from)?.name ?? leg.from)}. A room near ${prettyStation(st?.name ?? at)} is below, for a late arrival.`, noteCode: 'onBoard' as const, checkedAt: now };
+    const started = Date.now();
+    const rs = await Promise.all([istYmd(now), istYmd(now + DAY)].map((d) => trainsBetweenResult(leg.from, leg.to, d)));
+    const onward = rs.flatMap((r) => r.list)
+      .filter((o) => { const g = changeGap(leg.from, o.from); return o.trainNo !== leg.trainNo && o.runsOnDate && g !== null && o.dep > now + g * M; })
+      .sort((a, b) => a.dep - b.dep).slice(0, 6);
+    await within(withPrices(onward, leg.cls ? [leg.cls] : ['SL', '3A'], 3), Math.max(1_500, started + PRICES_BY_MS - Date.now()));
+    return { onward, back: [], ...searchNote(rs, onward.length, leg.from, leg.to) };
+  };
+  const [live, hotels] = await Promise.all([trains(), stayFor(at, left ? arrives : now, stayOpts)]);
+  const { hotels: list, pending, attribution, lookupFailed, ...links } = hotels;
+  return {
+    at, atName: st?.name ?? at, sample: false, single: true,
+    ...live,
+    todayRule: 'Same-day seats are sold as Current Booking after the chart is prepared, until about 30 minutes before departure.',
+    tatkal: 'Tatkal opens one day before the journey date (AC 10:00 AM, non-AC 11:00 AM). Set a reminder for tomorrow’s trains.',
+    stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: list, hotelsPending: pending, night: left ? arrives : now, attribution, ...links, ...(lookupFailed ? { lookupFailed } : {}), note: `Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel data from ${attribution === 'google' ? 'Google Maps' : 'OpenStreetMap'}; prices on the booking site.` },
+    refund: { deadline: leaves, linkedNeeded: false, url: 'https://www.irctc.co.in/nget/txn/tdr', trainNo: leg.trainNo, steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${leg.trainNo}`, 'Reason: “Train late more than three hours and passenger not travelled” (file before the train leaves). A cancelled train is refunded on its own.'] },
+  };
 }
 
 /**

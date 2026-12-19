@@ -2,7 +2,8 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda
 import { maskPnr } from '@nama/engine';
 import { put, query, ttl } from '../db';
 import { notifyOnce, pushKey, vapid } from '../notify';
-import { buildRecovery } from '../recovery';
+import { buildRecovery, buildTrainRecovery } from '../recovery';
+import { latestDelays } from '../weather';
 import { stayFor } from '../stay';
 import { validDevice, addLegs, createTrip, deleteTrip, mayDelete, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
@@ -186,6 +187,8 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
         const ev = await evaluate(t);
         const i = Number(e.queryStringParameters?.i ?? ev.result.connections.findIndex((c) => c.level !== 'green'));
         const c = ev.result.connections[Math.max(0, i)];
+        // one train, no change: options for the train itself (other trains, a room, the refund)
+        if (!c && t.legs.length === 1) return json(200, { ...(await buildTrainRecovery({ id: t.token, legs: t.legs }, latestDelays(ev.obs)[t.legs[0].trainNo] ?? 0, ev.now, { mayGoogle })), now: ev.now, speed: t.demo ? DEMO_SPEED : 1 });
         if (!c) return json(200, { none: true });
         // the plan B text in the language the app shows (?lang=hi), else the trip's
         const ql = e.queryStringParameters?.lang, lang = ql === 'hi' || ql === 'en' ? ql : t.lang;

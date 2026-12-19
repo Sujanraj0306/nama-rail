@@ -144,4 +144,24 @@ describe('real trips on RailKit data', () => {
     expect(rec.note).toMatch(/not available/);
     expect(JSON.stringify(rec)).not.toContain('SAMPLE');
   });
+
+  it('a one-train trip: options for the train itself (other trains NDLS to LKO, a room, the refund before it leaves); once it has left, a room at LKO', async () => {
+    const row = (no: string, dep: string, arr: string) => ({ train_no: no, train_name: `TRAIN ${no}`, classes_of_travel: '3A,SL', from_stn_code: 'NDLS', from_stn_name: 'NEW DELHI', to_stn_code: 'LKO', to_stn_name: 'LUCKNOW NR', from_time: dep, to_time: arr, travel_time: '08:00 hrs', running_days: '1111111', distance: '511', halts: 5 });
+    sdk.searchTrainBetweenStations.mockImplementation(async (f: string, to: string) => (f === 'NDLS' && to === 'LKO' ? { success: true, data: [row('12004', '06:10', '12:40'), row('12554', '20:40', '05:00'), row('12230', '22:05', '06:10')] } : { success: true, data: [] }));
+    const c = await api('POST', '/trips', { text: 'PNR 1111111111' });
+    expect(c.status).toBe(201);
+    const token = c.body.token as string;
+    const rec = (await api('GET', `/trips/${token}/recovery`)).body;
+    expect(rec.none).toBeUndefined();
+    expect(rec).toMatchObject({ single: true, at: 'NDLS', back: [], sample: false });
+    // after now (12:00 + 20 min), never the trip's own train: 22:05 today, then 06:10 and 22:05 tomorrow
+    expect(rec.onward.map((o: any) => `${o.trainNo}@${new Date(o.dep + 330 * 60_000).toISOString().slice(5, 16)}`)).toEqual(['12230@12-19T22:05', '12004@12-20T06:10', '12230@12-20T22:05']);
+    expect(rec.refund).toMatchObject({ deadline: IST('2026-12-19T20:40:00'), trainNo: '12554', linkedNeeded: false });
+    expect(rec.refund.steps.join(' ')).toMatch(/more than three hours/);
+    expect(rec.stay.retiringRoomUrl).toBeTruthy();
+    // on the train: no list to board, a room where it arrives
+    vi.setSystemTime(IST('2026-12-19T22:00:00'));
+    const on = (await api('GET', `/trips/${token}/recovery`)).body;
+    expect(on).toMatchObject({ single: true, at: 'LKO', onward: [], noteCode: 'onBoard' });
+  });
 });
