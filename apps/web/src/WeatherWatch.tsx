@@ -7,8 +7,8 @@ import { OPEN_METEO_URL, weatherShown, WX_ICON, wxIcon, wxText } from './weather
  * "Weather watch": its own card under the risk line, only when the forecast along the route meets a threshold. Worded as
  * a risk, never a delay; the connection level above never changes because of it. Credits Open-Meteo (or says sample).
  */
-export function WeatherWatch({ weather, t, lang }: { weather?: WeatherView; t: Dict; lang: Lang }) {
-  const w = weatherShown(weather);
+export function WeatherWatch({ weather, now, t, lang }: { weather?: WeatherView; now?: number; t: Dict; lang: Lang }) {
+  const w = weatherShown(weather, now);
   if (!w) return null;
   return (
     <section className={`card slim wx ${w.level}`} aria-labelledby="wx-title">

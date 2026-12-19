@@ -16,6 +16,16 @@ describe('weather watch card', () => {
     expect(weatherShown(view())?.items).toHaveLength(1);
     expect(weatherShown(view({ level: 'watch', sample: true }))?.sample).toBe(true);
   });
+  it('a saved view (offline) drops hazards more than an hour past and shows the worst one left', () => {
+    const H = 3_600_000, four = 1797633000 * 1000;
+    const w = view({ items: [item({ at: four }), item({ kind: 'rain', level: 'watch', at: four + 3 * H })] });
+    expect(weatherShown(w, four + 30 * 60_000)?.items).toHaveLength(2);
+    const later = weatherShown(w, four + 2 * H)!;
+    expect(later.items.map((i) => i.kind)).toEqual(['rain']);
+    expect(later.level).toBe('watch');
+    expect(weatherShown(w, four + 5 * H)).toBeNull(); // 9 AM, still offline: nothing current to show
+    expect(weatherShown(w)?.items).toHaveLength(2); // no clock given: as the server sent it
+  });
   it('the line in the chosen language, the icon of the worst hazard', () => {
     expect(wxText(item(), 'hi')).toContain('घने कोहरे');
     expect(wxText(item({ textHi: '' }), 'hi')).toBe('Dense fog forecast near Kanpur Central around 4 AM.');

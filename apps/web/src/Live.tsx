@@ -106,7 +106,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
           {conns.length ? <RiskLines conns={conns} legs={view.legs} token={token} t={t} lang={lang} family={family} /> : (
             <section className="level" style={lv(view.level)}><h1>{running?.delayMin ? mins(running.delayMin, lang) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1><p>{view.legs[0]?.trainName}</p></section>
           )}
-          <WeatherWatch weather={view.weather} t={t} lang={lang} />{/* weather watch: its own line, never part of the level */}
+          <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} />{/* weather watch: its own line, never part of the level */}
           {next && next.minutesAway <= 90 && !bannerShown && <p className="card slim arrive"><Icon name="pin" size={18} /><span><small className="over">{t.gettingDown}</small><br />{arrivalText({ name: next.name, minutes: next.minutesAway, final: next.final }, lang)}</span></p>}
           {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
         </div>
