@@ -37,7 +37,12 @@ with sync_playwright() as pw:
     step('bad PNR shows a clear error', lambda: (p.fill('input[name=pnr]', 'hello'), p.get_by_role('button', name='Find my ticket').click(), p.locator('.add .error').wait_for()))
     step('demo trip starts green', lambda: (p.locator('.demo-chip').click(), p.locator('.level h1').wait_for(), p.wait_for_timeout(800), shot('02-status-green')))
     step('level worsens during the fog night', lambda: (p.wait_for_function("() => /At risk|Missed/.test(document.querySelector('.level h1')?.textContent ?? '')", timeout=120000), no_sideways('live'), shot('03-status-worse')))
-    step('alerts history listed', lambda: p.wait_for_function("() => /Alerts \\(\\d+\\)/.test(document.body.innerText)", timeout=60000))
+    def alerts_card():
+        # the history is on the Alerts page now: the Overview has a count, the latest one and a "See alerts" button
+        p.wait_for_function("() => /Alerts \\(\\d+\\)/.test(document.body.innerText)", timeout=60000)
+        p.locator('.alerts-card').get_by_role('button', name='See alerts').wait_for()
+        if p.locator('.alerts-card .alerts').is_visible(): raise Exception('alerts history still listed on the Overview')
+    step('alerts: a count and See alerts on the Overview, no history list', alerts_card)
     def trip_layout():
         # under the map: a card per train in order, ONE coloured change line between them (no old chips); map markers
         p.wait_for_function("() => /Missed/.test(document.querySelector('.level h1')?.textContent ?? '')", timeout=120000)
@@ -68,16 +73,23 @@ with sync_playwright() as pw:
     def planb_hot():
         # Missed: Plan B moved under the status, filled in the level's colour, with its line
         p.locator('.planb-hot').get_by_text('Your plan B is ready').wait_for()
-        if p.locator('.actions .planb-btn').count(): raise Exception('Plan B shown twice')
+        # and ONE copy of the Travel options card in the actions, right under Share with family / Add to calendar
+        if p.locator('.actions .travel-opts .planb-btn').count() != 1: raise Exception('travel options copy missing in the actions')
+        if not p.evaluate("() => document.querySelector('.actions .travel-opts').previousElementSibling.classList.contains('tiles')"): raise Exception('travel options copy is not right under the share / calendar tiles')
         if not p.evaluate("() => document.querySelector('.planb-hot').previousElementSibling.classList.contains('level')"): raise Exception('Plan B is not directly under the status')
         shot('03c-planb-hot')
     step('Missed: Plan B under the status, highlighted', planb_hot)
-    step('recovery: trains with fares', lambda: (p.get_by_role('button', name=re.compile('Plan B: next trains, stay, refund')).click(), p.locator('.fare').first.wait_for(), p.get_by_text('sample', exact=True).first.wait_for(), shot('04-recovery-trains')))
+    def recovery_tab():
+        # Plan B opens the third tab, Travel options, inside the trip screen
+        p.locator('.planb-hot').get_by_role('button', name=re.compile('Plan B: next trains, stay, refund')).click()
+        if p.get_by_role('tab', name='Travel options').get_attribute('aria-selected') != 'true': raise Exception('Travel options tab not selected')
+        p.locator('.recovery.embedded .fare').first.wait_for(); p.get_by_text('sample', exact=True).first.wait_for(); shot('04-recovery-trains')
+    step('recovery: the Travel options tab, trains with fares', recovery_tab)
     step('recovery: stay tab', lambda: (p.get_by_role('button', name=re.compile('Stay the night')).click(), p.get_by_text('Station retiring room').wait_for(), shot('05-recovery-stay')))
     SEEN = {}
     def stay_sections():
         # station buttons that always work (no key), each opening a new tab
-        SEEN['recovery'] = p.url
+        SEEN['recovery'] = re.sub(r'[?#].*$', '', p.url) + '/recovery'  # the page of its own still works
         for name, host in [('Hotels on Google Maps', 'https://www.google.com/maps/search/'), ('Booking.com', 'https://www.booking.com/'), ('MakeMyTrip', 'https://www.makemytrip.com/')]:
             a = p.locator('.stay-links a', has_text=name).first
             a.wait_for()
@@ -103,10 +115,40 @@ with sync_playwright() as pw:
     step('recovery: refund countdown', lambda: (p.get_by_role('button', name=re.compile('money back')).click(), p.locator('.countdown').wait_for(), shot('06-recovery-refund')))
     step('Hindi switch', lambda: (p.get_by_role('button', name='हिंदी').click(), p.get_by_text('पैसे वापस पाएँ').first.wait_for(), p.get_by_role('button', name='English').click()))
     def offline():
-        p.get_by_role('button', name=re.compile('Back')).click(); p.locator('.level h1').wait_for(); p.wait_for_timeout(1500)
+        p.get_by_role('tab', name='Overview').click(); p.locator('.level h1').wait_for(); p.wait_for_timeout(1500)
         ctx.set_offline(True); p.wait_for_timeout(7000)
-        p.get_by_text(re.compile('No network')).wait_for(timeout=20000); shot('07-offline'); ctx.set_offline(False)
+        p.get_by_text(re.compile('No network')).wait_for(timeout=20000)
+        p.locator('.off-line').get_by_text('You are offline. Tracking is approximate now; you will get exact results when you are back online.').wait_for()
+        p.get_by_role('tab', name='Map').click()
+        if p.get_by_role('button', name='Offline times').count(): raise Exception('Offline times button still on the map')
+        p.get_by_role('tab', name='Overview').click(); shot('07-offline'); ctx.set_offline(False)
     step('offline keeps estimating', offline)
+    def trip_tabs():
+        # Overview order: status, train cards, map, weather (labelled sample on the demo), then the actions
+        above(p.locator('.level').first, p.locator('.trains').first, 'status above trains')
+        above(p.locator('.trains').first, p.locator('.trip-map'), 'trains above map')
+        p.locator('.route-wx').wait_for(timeout=15000)
+        above(p.locator('.trip-map'), p.locator('.route-wx'), 'map above weather')
+        above(p.locator('.route-wx'), p.locator('.actions'), 'weather above the rest')
+        if not re.search(r'(unlikely to affect your timing|could slow)', p.locator('.route-wx .wx-line').inner_text()): raise Exception('weather line has no prediction')
+        p.locator('.route-wx .src-tag', has_text='Sample').wait_for()
+        if p.locator('.route-wx .wx-place').count() < 2: raise Exception('no places in the weather card')
+        # Map: passed stations greyed, the last one highlighted, the ones ahead normal
+        p.get_by_role('tab', name='Map').click()
+        states = p.evaluate("() => [...document.querySelectorAll('.tl-row')].map((e) => e.dataset.state)")
+        if 'passed' not in states or 'ahead' not in states or states.count('last') != 1: raise Exception(f'timeline states: {states}')
+        if states.index('last') < max(i for i, x in enumerate(states) if x == 'passed'): raise Exception('a passed stop after the last station')
+        op = p.evaluate("() => getComputedStyle(document.querySelector('.tl-row.passed:not(.last)')).opacity")
+        if float(op) >= 1: raise Exception('passed stops are not faded')
+        shot('07b-map-tab')
+        # Tickets & more: the tickets, then the journey tools (no "All travel options": it is its own tab)
+        p.get_by_role('tab', name='Tickets & more').click()
+        p.locator('.ticket-card').first.wait_for(); p.locator('.trip-more .tool-row').first.wait_for()
+        above(p.locator('.ticket-card').last, p.locator('.trip-more'), 'tickets above tools')
+        if p.get_by_text('All travel options').count(): raise Exception('All travel options row still in the tools')
+        shot('07c-tickets-more')
+        p.get_by_role('tab', name='Overview').click()
+    step('trip tabs: Overview order with weather, map timeline progress, Tickets & more', trip_tabs)
     def family():
         tok = re.search(r'/t/([A-Za-z0-9]+)', p.url).group(1)
         fam = p.evaluate("tok => fetch('/api/trips/' + tok).then(r => r.json()).then(j => j.family)", tok)  # the read-only token

@@ -1,7 +1,8 @@
 /**
  * Trip screen, More tab ("Journey tools", Figma "4-more-tab"): one row per tool with a cream action button. Every row
  * uses what the trip screen already has: the alert and call switches, the family link, the calendar file, the screen-on
- * and offline settings, the change by road (TransferCard) and the travel options (Recovery).
+ * and offline settings, the change by road (TransferCard). Shown under the tickets on the "Tickets & more" tab; the
+ * travel options are their own tab now.
  */
 import { useState } from 'react';
 import type { ConnectionResult } from '@nama/engine';
@@ -14,9 +15,9 @@ import { OfflineReady, WakeLockToggle } from './OfflinePanel';
 import { TransferCard } from './TransferCard';
 import { pretty } from './flow';
 
-export function TripMore({ view, conns, token, t, lang, tracking, onAlerts, onTransfer, onCalendar, onOptions }: {
+export function TripMore({ view, conns, token, t, lang, tracking, onAlerts, onTransfer, onCalendar }: {
   view: TripView; conns: ConnectionResult[]; token: string; t: Dict; lang: Lang; tracking: boolean;
-  onAlerts: () => void; onTransfer: () => void; onCalendar: () => void; onOptions: () => void;
+  onAlerts: () => void; onTransfer: () => void; onCalendar: () => void;
 }) {
   const x = tripScreenText(lang);
   const [sheet, setSheet] = useState<'tracking' | 'transfer' | null>(null);
@@ -38,7 +39,6 @@ export function TripMore({ view, conns, token, t, lang, tracking, onAlerts, onTr
       {row('list', x.tools.tracking, () => setSheet('tracking'))}
       {row('transfer', x.tools.transfer, () => (tr ? setSheet('transfer') : onTransfer()),
         tr && trAt ? x.transferHere(pretty(view.legs[trAt.index]?.toName, view.legs[trAt.index]?.to), pretty(view.legs[trAt.index + 1]?.fromName, view.legs[trAt.index + 1]?.from)) : undefined)}
-      {row('trainFront', x.tools.options, onOptions)}
       <BottomSheet open={sheet === 'tracking'} onClose={() => setSheet(null)} labelledBy="trk-sheet-h" closeLabel={lang === 'hi' ? 'बंद करें' : 'Close'}>
         <h2 id="trk-sheet-h">{x.trackingTitle}</h2>
         <WakeLockToggle t={t} tracking={tracking}><OfflineReady view={view} token={token} t={t} lang={lang} /></WakeLockToggle>

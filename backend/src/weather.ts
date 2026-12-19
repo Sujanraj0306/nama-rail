@@ -529,7 +529,7 @@ export function demoWeather(legs: Leg[], t0: number, now: number): WeatherView |
   const cnb = leg?.stops?.find((s) => s.code === 'CNB');
   if (!leg || cnb?.arr === undefined) return undefined;
   const at = cnb.arr + demoDelay(leg.trainNo, Math.max(0, Math.round((now - t0) / M))) * M;
-  const summary = demoSummary(legs, now, at);
+  const summary = demoSummary(legs, t0, now, at);
   if (now > at + H) return summary ? { level: 'none', items: [], checkedAt: now, credit: WX_CREDIT, sample: true, summary } : undefined;
   const place = prettyStation(cnb.name || 'Kanpur Central'), hour = nearestHour(at);
   const text = `Dense fog forecast near ${place} around ${hourText(hour, 'en')}. Trains on this stretch are often late in fog.`;
@@ -541,8 +541,10 @@ export function demoWeather(legs: Leg[], t0: number, now: number): WeatherView |
  * The demo's sample weather along the route (labelled; never Open-Meteo): a cold foggy night, dense fog at Kanpur until
  * an hour after the train is due there, haze and clear sky elsewhere; built by the same summary as a real trip.
  */
-function demoSummary(legs: Leg[], now: number, cnbAt: number): WxSummary | undefined {
-  const points = samplePoints(legs, {}, now);
+function demoSummary(legs: Leg[], t0: number, now: number, cnbAt: number): WxSummary | undefined {
+  // due at each place by the timetable plus the replayed delay, as the fog item above
+  const min = Math.max(0, Math.round((now - t0) / M));
+  const points = samplePoints(legs, Object.fromEntries(legs.map((l) => [l.trainNo, demoDelay(l.trainNo, min)])), now);
   if (!points.length) return undefined;
   const got: WxReading[] = points.map((p, i) => p.code === 'CNB' && now <= cnbAt + H
     ? { weatherCode: 45, visibility: 150, temperature: 9, precipitation: 0 }
