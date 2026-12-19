@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ArrivalState, type ConnectionResult, type Level, type MonitorState } from '@nama/engine';
 import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
-import { checkedText, countdown, impossibleChange, istYmd, pretty, riskLine, short } from './flow';
+import { checkedText, countdown, COUNTDOWN_TICK_MS, impossibleChange, istYmd, pretty, riskLine, short, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
 import { localArrivals, localEvaluate } from './offline';
 import { RouteMap, StopList } from './RouteMap';
@@ -147,9 +147,14 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
 /** Before the trip: countdown to the first train and whether live checks have started (with a button to start them now). */
 function TripStatus({ view, now, t, lang, family, onTrack }: { view: TripView; now: number; t: Dict; lang: Lang; family?: boolean; onTrack: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
+  // the countdown moves on its own between data refreshes, and when one fails (the phone's clock; the demo keeps its own)
+  const [, tick] = useState(0);
+  useEffect(() => { const i = setInterval(() => tick((x) => x + 1), COUNTDOWN_TICK_MS); return () => clearInterval(i); }, []);
   const a = view.legs[0], z = view.legs[view.legs.length - 1];
   if (!a || !z) return null;
-  const cd = countdown(a.schedDep, z.schedArr + (z.delayMin ?? 0) * M, now, lang);
+  // the same expected times as My trips: train 1's reported delay, the last train's delay (0 when unknown: no countdown)
+  const tt = tripTimes(view), at = view.demo ? now : Math.max(now, Date.now());
+  const cd = tt.firstDep && tt.lastArr ? countdown(tt.firstDep, tt.lastArr, at, lang) : { phase: 'done' as const, text: '' };
   const tr = view.tracking;
   if (cd.phase !== 'before' && (!tr || tr.started)) return null;
   return (
