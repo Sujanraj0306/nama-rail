@@ -98,6 +98,30 @@ describe('call reminder', () => {
     expect(t.alerts.filter((x: any) => x.kind === 'arrival')).toHaveLength(4);
   });
 
+  it('the "called" mark lost (trip changed before the tick saved it): still never a second call', async () => {
+    const a = await signIn('9876543210');
+    putTrip('calltripLOST7777', oneLeg(8));
+    await call('PUT', '/trips/calltripLOST7777/call', { on: true }, a);
+    await tick();
+    expect(calls).toHaveLength(1);
+    const t = meta('calltripLOST7777');
+    store.set('TRIP#calltripLOST7777|META', { ...t, call: { ...t.call, called: {} } }); // as if saveEvaluated gave up
+    vi.setSystemTime(NOW + M); await tick();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('switched off while the tick was busy: the stale copy does not call', async () => {
+    const a = await signIn('9876543210');
+    putTrip('calltripOFFF8888', oneLeg(8));
+    await call('PUT', '/trips/calltripOFFF8888/call', { on: true }, a);
+    const stale = structuredClone(meta('calltripOFFF8888'));
+    await call('PUT', '/trips/calltripOFFF8888/call', { on: false }, a);
+    const { evaluate } = await import('./trips');
+    const ev: any = await evaluate(stale);
+    expect(await cr.sendCalls(stale, ev)).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
   it('a trip already under way: turned on with 8 min to go calls on the next tick, once; a station already reached is not called', async () => {
     const a = await signIn('9876543210');
     putTrip('calltripDDDD4444', oneLeg(8));
