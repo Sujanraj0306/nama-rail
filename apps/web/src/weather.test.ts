@@ -84,7 +84,8 @@ describe('weather watch card on every real trip', () => {
     expect(weatherCard(view({ level: 'none', items: [], checkedAt: now - H }), now, {})).toEqual({ mode: 'clear', checkedAt: now - H });
     // a hazard more than an hour past: clear, with the time of the check
     expect(weatherCard(view({ items: [item({ at: now - 2 * H })], checkedAt: now - 3 * H }), now, {})).toEqual({ mode: 'clear', checkedAt: now - 3 * H });
-    expect(weatherCard(undefined, now, { lastArr: now + 30 * H })).toEqual({ mode: 'pending' });
+    expect(weatherCard(undefined, now, { firstDep: now + 28 * H, lastArr: now + 30 * H })).toEqual({ mode: 'pending', soon: false });
+    expect(weatherCard(undefined, now, { firstDep: now + 10 * H, lastArr: now + 12 * H })).toEqual({ mode: 'pending', soon: true });
     expect(dict('en').wxClear('2:15 pm')).toBe('No weather risk on your route · checked 2:15 pm');
     expect(dict('hi').wxClear('2:15 pm')).toContain('2:15 pm');
   });

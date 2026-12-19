@@ -23,16 +23,17 @@ export function weatherShown(w: WeatherView | undefined | null, now?: number): W
  * What the Weather watch card says (WeatherWatch.tsx):
  * - 'hazard': a watch, a warning or an official warning (weatherShown);
  * - 'clear': a real trip whose route was checked with nothing found: "No weather risk on your route · checked HH:MM";
- * - 'pending': a real trip not checked yet (the first check is 24 h before the first train), until its last train is due;
+ * - 'pending': a real trip not checked yet, until its last train is due; `soon`: inside the 24 h before the first train
+ *   (the server's next tick checks it), else the first check is still ahead;
  * - null: nothing to show (the demo outside its sample, a finished trip, an unknown shape).
  */
-export type WeatherCard = { mode: 'hazard'; w: WeatherView } | { mode: 'clear'; checkedAt: number } | { mode: 'pending' };
-export function weatherCard(w: WeatherView | undefined | null, now: number | undefined, trip: { demo?: boolean; lastArr?: number }): WeatherCard | null {
+export type WeatherCard = { mode: 'hazard'; w: WeatherView } | { mode: 'clear'; checkedAt: number } | { mode: 'pending'; soon: boolean };
+export function weatherCard(w: WeatherView | undefined | null, now: number | undefined, trip: { demo?: boolean; firstDep?: number; lastArr?: number }): WeatherCard | null {
   const shown = weatherShown(w, now);
   if (shown) return { mode: 'hazard', w: shown };
   if (trip.demo || w?.sample) return null;
   if (w && Array.isArray(w.items) && typeof w.checkedAt === 'number') return { mode: 'clear', checkedAt: w.checkedAt };
-  if (w == null && (now === undefined || trip.lastArr === undefined || now <= trip.lastArr)) return { mode: 'pending' };
+  if (w == null && (now === undefined || trip.lastArr === undefined || now <= trip.lastArr)) return { mode: 'pending', soon: now !== undefined && trip.firstDep !== undefined && trip.firstDep - now <= 24 * HOUR };
   return null;
 }
 

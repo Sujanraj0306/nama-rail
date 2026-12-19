@@ -300,7 +300,8 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   (`sample: true`: dense fog near Kanpur), never fetched. A separate "Weather watch" card; `level` and `connections` unchanged.
   Part 2 (19 Dec), web only: the card shows on every real trip. A hazard as before; `weather` with `checkedAt` and no item
   left: "No weather risk on your route · checked HH:MM" (Open-Meteo credited); no `weather` yet (more than 24 h before the
-  first train): "Your route is checked for weather from 24 h before the train", until the last train is due. The demo shows
+  first train): "Your route is checked for weather from 24 h before the train" (inside those 24 h, until the tick's first
+  check lands: "Checking the weather along your route…"), until the last train is due. The demo shows
   only its sample. Trip screen: the Plan B button ("Plan B: next trains, stay, refund"; "Trip options" on one train) is
   always shown (not in the family view); at At risk / Missed it moves under the status card, filled in the level's colour,
   with "Your plan B is ready".

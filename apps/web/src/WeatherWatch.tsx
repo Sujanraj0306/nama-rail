@@ -10,8 +10,8 @@ import { OPEN_METEO_URL, weatherCard, WX_ICON, wxIcon, wxText } from './weather'
  * before the first check (24 h before the train) when it will be checked; the demo shows only its labelled sample. Worded as a risk, never a delay; the connection level above never changes because of it. Credits
  * Open-Meteo (or says sample); official text is shown exactly as published, with its source.
  */
-export function WeatherWatch({ weather, now, t, lang, demo, lastArr }: { weather?: WeatherView; now?: number; t: Dict; lang: Lang; demo?: boolean; lastArr?: number }) {
-  const card = weatherCard(weather, now, { demo, lastArr });
+export function WeatherWatch({ weather, now, t, lang, demo, firstDep, lastArr }: { weather?: WeatherView; now?: number; t: Dict; lang: Lang; demo?: boolean; firstDep?: number; lastArr?: number }) {
+  const card = weatherCard(weather, now, { demo, firstDep, lastArr });
   if (!card) return null;
   if (card.mode !== 'hazard') return (
     <section className="card slim wx none" aria-labelledby="wx-title">
@@ -19,7 +19,7 @@ export function WeatherWatch({ weather, now, t, lang, demo, lastArr }: { weather
         <span className="wx-ic"><Icon name={card.mode === 'clear' ? 'check' : 'clock'} size={20} /></span>
         <h3 id="wx-title">{t.wxTitle}</h3>
       </div>
-      <p className="wx-clear small">{card.mode === 'clear' ? t.wxClear(time(card.checkedAt, lang)) : t.wxPending}</p>
+      <p className="wx-clear small">{card.mode === 'clear' ? t.wxClear(time(card.checkedAt, lang)) : card.soon ? t.wxChecking : t.wxPending}</p>
       {card.mode === 'clear' && <p className="wx-foot small muted"><a href={OPEN_METEO_URL} target="_blank" rel="noopener noreferrer">{t.wxCredit}</a></p>}
     </section>
   );

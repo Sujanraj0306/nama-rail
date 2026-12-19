@@ -121,7 +121,7 @@ export async function buildTrainRecovery(trip: Trip, delayMin: number, now = Dat
     todayRule: 'Same-day seats are sold as Current Booking after the chart is prepared, until about 30 minutes before departure.',
     tatkal: 'Tatkal opens one day before the journey date (AC 10:00 AM, non-AC 11:00 AM). Set a reminder for tomorrow’s trains.',
     stay: { retiringRoomUrl: 'https://www.irctctourism.com/retiringroom', hotels: list, hotelsPending: pending, night: left ? arrives : now, attribution, ...links, ...(lookupFailed ? { lookupFailed } : {}), note: `Retiring rooms are inside the station and need a confirmed or RAC PNR. Hotel data from ${attribution === 'google' ? 'Google Maps' : 'OpenStreetMap'}; prices on the booking site.` },
-    refund: { deadline: leaves, linkedNeeded: false, url: 'https://www.irctc.co.in/nget/txn/tdr', trainNo: leg.trainNo, steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${leg.trainNo}`, 'Reason: “Train late more than three hours and passenger not travelled” (file before the train leaves). A cancelled train is refunded on its own.'] },
+    refund: { deadline: leaves, linkedNeeded: false, url: 'https://www.irctc.co.in/nget/txn/tdr', trainNo: leg.trainNo, steps: ['Open IRCTC → My Transactions → File TDR', `Choose the ticket for train ${leg.trainNo}`, 'Reason: “Train late more than three hours and passenger not travelled” (file before the train leaves)'] },
   };
 }
 

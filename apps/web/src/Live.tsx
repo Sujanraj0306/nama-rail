@@ -129,7 +129,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
             <HeadDelay delayMin={offline ? tr.summary?.delayMin : running?.delayMin} estimate={!!offline} name={view.legs[0]?.trainName} level={view.level} t={t} lang={lang} />
           )}
           {hot && <div className="planb-hot" style={lv(hotLevel!)}><p className="strong">{t.planBReady}</p><button className="primary wide planb-btn" onClick={toPlanB}><Icon name="swap" size={17} />{planBLabel}<Icon name="arrow" size={17} /></button></div>}
-          <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} demo={view.demo} lastArr={last ? last.schedArr + (last.delayMin ?? 0) * M : undefined} />{/* weather watch: its own line, never part of the level */}
+          <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} demo={view.demo} firstDep={view.legs[0]?.schedDep} lastArr={last ? last.schedArr + (last.delayMin ?? 0) * M : undefined} />{/* weather watch: its own line, never part of the level */}
           {next && next.minutesAway <= 90 && !bannerShown && <p className="card slim arrive"><Icon name="pin" size={18} /><span><small className="over">{t.gettingDown}</small><br />{arrivalText({ name: next.name, minutes: next.minutesAway, final: next.final }, lang)}</span></p>}
           {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
           {offline && tr.summary && <OfflinePanel s={tr.summary} t={t} lang={lang} gpsError={gps.error} simulated={gps.simulated} />}

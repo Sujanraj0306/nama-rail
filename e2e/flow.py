@@ -176,7 +176,7 @@ with sync_playwright() as pw:
     def one_train_options():
         # a real one-train trip: Trip options always there, the Weather watch card (pending, clear or a hazard)
         p.locator('.wx').wait_for(timeout=15000)
-        if not p.locator('.wx').get_by_text(re.compile('from 24 h before the train|No weather risk on your route · checked|Watch|Warning')).count(): raise Exception('weather card says nothing')
+        if not p.locator('.wx').get_by_text(re.compile('from 24 h before the train|Checking the weather|No weather risk on your route · checked|Watch|Warning')).count(): raise Exception('weather card says nothing')
         shot('11b-one-train-trip')
         p.locator('.actions').get_by_role('button', name=re.compile('Trip options')).click()
         p.get_by_role('heading', name=re.compile('Options for train 19165')).wait_for(timeout=30000)
