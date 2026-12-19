@@ -34,7 +34,7 @@ export interface TripView { token: string; code: string; /** read-only token for
   position?: PositionView;
   /** weather watch along the route (Open-Meteo; the demo: a sample). Never part of `level`. */
   weather?: WeatherView;
-  /** this account or phone may delete the trip (DELETE /trips/:token); else only "Remove from this phone" */
+  /** this account or phone may delete the trip (DELETE /trips/:token); else only "Remove" (off this phone and out of the account) */
   canDelete?: boolean }
 /** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md) */
 export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow' | 'landslide' | 'flood';

@@ -224,6 +224,11 @@ describe('auth (local mode)', () => {
     const list = (await call('GET', '/me/trips', undefined, auth(a.idToken))).body.trips;
     expect(list.map((t: any) => t.token).sort()).toEqual([t1.body.token, t2.body.token].sort());
     expect(list[0].firstDep).toBeLessThanOrEqual(list[1].firstDep);
+    // "Remove" in My trips: the trip leaves the account and does not come back; signed out it is refused
+    expect((await call('DELETE', `/me/trips/${t1.body.token}`, undefined, auth(a.idToken))).status).toBe(200);
+    expect((await call('GET', '/me/trips', undefined, auth(a.idToken))).body.trips.map((t: any) => t.token)).toEqual([t2.body.token]);
+    expect((await call('DELETE', `/me/trips/${t2.body.token}`)).status).toBe(401);
+    expect((await call('DELETE', '/me/trips/bad!token', undefined, auth(a.idToken))).status).toBe(400);
     const p = await call('POST', '/me/prefs', { waOptIn: true, onboarded: true, phone: '+910000000000' }, auth(a.idToken));
     expect(p.body).toEqual({ phoneMasked: '••••••3210', waOptIn: true, onboarded: true });
   });

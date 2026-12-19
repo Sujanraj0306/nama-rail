@@ -3,12 +3,12 @@ import { AdminCreateUserCommand, AdminGetUserCommand, AdminInitiateAuthCommand, 
 import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { ddb, del, get, incr, put, query } from './db';
-import { cognito, deleteUser, getUser, linkTrips, myTrips, poolId, setPrefs, upsertUser } from './accounts';
+import { cognito, deleteUser, getUser, linkTrips, myTrips, poolId, setPrefs, unlinkTrip, upsertUser } from './accounts';
 import { nonceKey } from './handlers/authTriggers';
 import { allows, clientIp } from './limits';
 import { maskEmail, maskPhone, normaliseEmail, normalisePhone } from './privacy';
 import { devSend } from './devmail';
-import { UserError } from './trips';
+import { dropOwner, UserError } from './trips';
 import { sendTemplate, sendText } from './whatsapp';
 
 /**
@@ -448,6 +448,12 @@ export async function meRoutes(method: string, seg: string[], body: any, e: Ev):
   const sub = seg[1] ?? '';
   if (!sub && method === 'GET') return { status: 200, body: me((await getUser(u.phone))!) };
   if (!sub && method === 'DELETE') { await deleteUser(u.phone); await dropLogins(u.phone); console.log('auth deleted', maskPhone(u.phone)); return { status: 200, body: { ok: true } }; }
+  // "Remove" in My trips: the trip leaves this account (and stops being owned by it); other holders keep it
+  if (sub === 'trips' && seg[2] && method === 'DELETE') {
+    if (!/^[A-Za-z0-9]{8,40}$/.test(seg[2])) return { status: 400, body: { error: 'Bad trip.' } };
+    await unlinkTrip(u.phone, seg[2]); await dropOwner(seg[2], u.phone);
+    return { status: 200, body: { ok: true } };
+  }
   if (sub === 'trips' && method === 'GET') return { status: 200, body: { trips: await myTrips(u.phone) } };
   if (sub === 'claim' && method === 'POST') return { status: 200, body: { claimed: await linkTrips(u.phone, body?.tokens) } };
   if (sub === 'prefs' && method === 'POST') return { status: 200, body: me(await setPrefs(u.phone, body ?? {})) };

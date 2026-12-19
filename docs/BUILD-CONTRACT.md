@@ -212,7 +212,8 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   caller who has the trip in their "My trips" only (claimed): that link is removed, `{ deleted: false, unlinked: true }`.
   Already gone: 404 (the app counts it as done). `GET /trips/:token` adds `canDelete: boolean` for the caller (never in
   `/f/<family>`); the app shows "Delete trip" with an in-page confirm ("Delete this trip? This cannot be undone." /
-  Delete / Cancel, en + hi) in My trips and on the trip page, else "Remove from this phone" (forgets it locally).
+  Delete / Cancel, en + hi) in My trips and on the trip page; a trip it may not delete keeps "Remove" (off this phone
+  and out of the account, `DELETE /me/trips/:token`).
   Deleting an account (`DELETE /me`) also removes its `TRIPS#U:` index.
 - `GET /trips/:token` view: `connections[i].transfer?` (new, Group 4) when train i ends at one station and train i+1
   leaves from another (same city, or a town within 60 km): `TransferInfo = { from, to, fromName, toName, kind:

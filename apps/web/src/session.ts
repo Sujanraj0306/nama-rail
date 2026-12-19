@@ -140,6 +140,7 @@ export function createSession(deps: { store: Store; fetch: Fetch; now?: () => nu
     },
     me: async (): Promise<Me> => { const m = await call<Me>('GET', '/me'); await patchMe(m); return m; },
     setPrefs: async (p: { waOptIn?: boolean; onboarded?: boolean }): Promise<Me> => { const m = await call<Me>('POST', '/me/prefs', p); await patchMe(m); return m; },
+    removeTrip: (token: string) => call<{ ok: boolean }>('DELETE', `/me/trips/${encodeURIComponent(token)}`),
     claimTrips: (tokens: string[]) => call<{ claimed: number }>('POST', '/me/claim', { tokens }),
     accountTrips: async (): Promise<AccountTrip[]> => (await call<{ trips: AccountTrip[] }>('GET', '/me/trips')).trips ?? [],
     /** Ends the session here and on the server (best effort: offline, the local session is still cleared). */

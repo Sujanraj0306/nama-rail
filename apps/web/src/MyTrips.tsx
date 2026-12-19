@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { accountTrips, onAccountChange } from './accountBridge';
+import { accountTrips, onAccountChange, removeAccountTrip } from './accountBridge';
 import { api, ApiError, deleteTripEverywhere, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
 import { changeGap, countdown, COUNTDOWN_TICK_MS, dur, impossibleChange, legCountdowns, orderTrips, pretty, short, TripItem, tripsConnect as connects, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI } from './i18n';
@@ -58,11 +58,11 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
   const split = (x: Item, legId: string) => act('s' + x.token + legId, async () => { const r = await api.split(x.token, legId); rememberTrip(r.token, lang === 'hi' ? 'नई यात्रा' : 'New trip'); });
   const join = (a: Item, b: Item) => act('j' + a.token, async () => { const r = await api.merge(a.token, b.token); forgetTrip(b.token); if (!a.device) rememberTrip(r.token, a.title); return r.warnings.join(' '); });
   const track = (x: Item) => act('t' + x.token, async () => { await api.track(x.token); });
-  // gone from the list at once; the server deletes it (or, not ours, takes it off the account) and it stays gone
+  // gone from the list at once, so a reload cannot bring it back: ours is deleted (Delete trip), any other only removed
   const remove = (x: Item) => act('d' + x.token, async () => {
     setItems((old) => old?.filter((o) => o.token !== x.token) ?? old);
-    if (x.view?.canDelete || !x.device) await deleteTripEverywhere(x.token);
-    else forgetTrip(x.token); // shared with this phone: only forgotten here
+    if (x.view?.canDelete) await deleteTripEverywhere(x.token);
+    else { forgetTrip(x.token); await removeAccountTrip(x.token); } // not ours to delete: off this phone and out of the account
   });
 
   if (!items) return page ? <section className="mytrips"><div className="skeleton short" /></section> : null;
@@ -151,7 +151,7 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
       {v?.tracking && !v.tracking.started && <p className="small muted">{t.trackingFrom(dayTime(v.tracking.from, lang))}</p>}
       {v?.canDelete
         ? <DeleteTrip t={t} busy={!!busy} onDelete={onRemove} />
-        : (x.device || v) && <button className="link small remove" disabled={!!busy} onClick={onRemove}>{t.removeHere}</button>}
+        : <button className="link small remove" disabled={!!busy} onClick={onRemove}>{t.removeHere}</button>}
     </article>
   );
 }

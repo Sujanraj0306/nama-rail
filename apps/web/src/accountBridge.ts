@@ -5,7 +5,7 @@
 import { session, type AccountTrip, type createSession } from './session';
 
 export type { AccountTrip };
-type S = Pick<ReturnType<typeof createSession>, 'ready' | 'isSignedIn' | 'accountTrips' | 'subscribe'>;
+type S = Pick<ReturnType<typeof createSession>, 'ready' | 'isSignedIn' | 'accountTrips' | 'subscribe'> & Partial<Pick<ReturnType<typeof createSession>, 'removeTrip'>>;
 
 export function makeBridge(s: S) {
   return {
@@ -16,6 +16,11 @@ export function makeBridge(s: S) {
       if (!s.isSignedIn()) return [];
       return s.accountTrips().catch(() => []);
     },
+    /** Takes a trip out of the account (signed in only); signed out, nothing to do. */
+    async removeAccountTrip(token: string): Promise<void> {
+      await s.ready;
+      if (s.isSignedIn() && s.removeTrip) await s.removeTrip(token);
+    },
     /** Calls `f` when the phone signs in or out (not on a silent token refresh). Returns the unsubscribe. */
     onAccountChange(f: () => void): () => void {
       let was = s.isSignedIn();
@@ -24,7 +29,7 @@ export function makeBridge(s: S) {
   };
 }
 
-export const { isSignedIn, accountTrips, onAccountChange } = makeBridge(session);
+export const { isSignedIn, accountTrips, onAccountChange, removeAccountTrip } = makeBridge(session);
 
 /**
  * Trips to offer to move into the account after sign-in: this phone's own trips (not the demo, not copied in from an
