@@ -430,13 +430,17 @@ async function alertOnChange(t: TripMeta, places: string[], points: WxPoint[], n
   return notifyWeather(t.token, { seq, from, level: w.level, item: w.items[0] }, t.lang).catch((e) => { console.error('weather alert', (e as Error)?.message); return []; });
 }
 
-/** The view's `weather` for a real trip: undefined before the first check; items more than an hour past are left out. */
+/** The view's `weather` for a real trip: undefined before the first check (official warnings alone count); items more than an hour past are left out. */
 export function weatherView(t: Pick<TripMeta, 'legs' | 'weather'>, now: number): WeatherView | undefined {
   const w = t.weather;
-  if (!w?.checkedAt || w.legs !== legsSig(t.legs)) return undefined;
-  const items = w.items.filter((i) => i.at >= now - H).map(({ legId, kind, level, place, at, text, textHi }) => ({ legId, kind, level, place, at, text, textHi }));
+  if (!w || w.legs !== legsSig(t.legs)) return undefined;
+  const checkedAt = w.checkedAt ?? (w.official?.length ? w.officialAt : undefined);
+  if (checkedAt === undefined) return undefined;
+  // official warnings matched while Open-Meteo was down (or the day's cap was used) still show, with no forecast items
+  const items = (w.checkedAt ? w.items : []).filter((i) => i.at >= now - H).map(({ legId, kind, level, place, at, text, textHi }) => ({ legId, kind, level, place, at, text, textHi }));
   const official = (w.official ?? []).filter((o) => o.until > now).map(({ event, text, lang, source, sourceUrl, place, until, severity }) => ({ event, text, lang, source, sourceUrl, place, until, ...(severity ? { severity } : {}) }));
-  return { level: maxLevel(items), items, checkedAt: w.checkedAt, credit: WX_CREDIT, ...(official.length ? { official } : {}) };
+  if (!w.checkedAt && !official.length) return undefined;
+  return { level: maxLevel(items), items, checkedAt, credit: WX_CREDIT, ...(official.length ? { official } : {}) };
 }
 
 /**

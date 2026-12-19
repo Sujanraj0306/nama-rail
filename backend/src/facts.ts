@@ -40,7 +40,8 @@ export const factAlertDue = (l: Pick<TripLeg, 'fact' | 'factSent' | 'arrivedAt'>
 
 /**
  * One push per fact (per leg and kind), claimed under SENT#<token> / FACT#<legId>#<kind> so two runs never send it
- * twice. Marks `factSent` on the leg (the caller saves the trip). Returns how many pushes went out.
+ * twice. A cancelled train on a trip with more than one train gets no fact push: every such leg is part of a change, and
+ * the level alert for that change already reports the cancellation. Marks `factSent` on the leg (the caller saves the trip). Returns how many pushes went out.
  */
 export async function sendFacts(t: { token: string; lang: 'en' | 'hi'; demo?: unknown; legs: TripLeg[] }): Promise<number> {
   if (t.demo) return 0;
@@ -49,6 +50,8 @@ export async function sendFacts(t: { token: string; lang: 'en' | 'hi'; demo?: un
     if (!factAlertDue(l)) continue;
     const f = l.fact!;
     l.factSent = f.kind;
+    // a cancelled train on a trip with a change: the engine's level alert already says "Train X is cancelled." (red)
+    if (f.kind === 'cancelled' && t.legs.length > 1) continue;
     const claim = await incr(`SENT#${t.token}`, `FACT#${l.id}#${f.kind}`, { below: 1, ttl: Math.floor(Date.now() / 1000) + 3 * 86400 });
     if (claim === null) continue; // another run sent it already
     const w = factText(f, l);

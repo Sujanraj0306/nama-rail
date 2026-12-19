@@ -553,8 +553,10 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
   await Promise.all(t.legs.map(async (l) => {
     if (l.arrivedAt || now < l.schedDep - 3 * H || now > l.schedArr + 6 * H) return;
     const r = await liveFeed(l.trainNo, l.runDate ?? istYmd(l.schedDep), { from: l.from, to: l.to }, now);
-    // the train itself cancelled / diverted / rescheduled: kept (a later normal reading does not undo it); a new kind replaces it
+    // the train itself cancelled / diverted / rescheduled: a new kind replaces it; a later normal running reading (no such
+    // words, a live observation) clears it so the card never contradicts the live status (factSent stays: no second push)
     if (r.fact && r.fact.kind !== l.fact?.kind) l.fact = r.fact;
+    else if (!r.fact && r.obs && !r.obs.cancelled && l.fact) l.fact = undefined;
     if (r.obs) {
       worked = true;
       l.checkedAt = r.obs.at;

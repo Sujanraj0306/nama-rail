@@ -81,10 +81,33 @@ describe('hill sections (backend/data/hill-sections.json)', () => {
     expect(sectionsOnLeg({ ...leg('L1', '10103', route(KONKAN, t0)), from: 'KUDL' }).map((x) => x.codes)).toEqual([['KUDL', 'MAO']]);
     // a leg without stops: its two stations (Kalka to Shimla)
     expect(sectionsOnLeg({ from: 'KLK', to: 'SML' }).map((x) => x.section.id)).toEqual(['kalka-shimla']);
-    // Thal ghat: Igatpuri alone is enough (expresses stop only there)
+    // Thal ghat: Igatpuri alone is enough (expresses stop only there) when the ride crosses it
     expect(sectionsOnLeg({ from: 'CSMT', to: 'NK', stops: [{ code: 'CSMT', name: '', lat: 18.94, lon: 72.83 }, { code: 'IGP', name: '', lat: 19.69, lon: 73.56 }, { code: 'NK', name: '', lat: 19.95, lon: 73.84 }] }).map((x) => x.section.id)).toEqual(['thal-ghat']);
     expect(sectionsOnRoute([{ from: 'KLK', to: 'SML' }, { from: 'KLK', to: 'SML' }]).map((s) => s.id)).toEqual(['kalka-shimla']);
     for (const s of SECTIONS) { expect(s.name).toBeTruthy(); expect(s.nameHi).toBeTruthy(); expect(s.stations.length).toBeGreaterThan(1); }
+  });
+  it('Darjeeling: plains trains through NJP and Siliguri are not on the hill line (13149 Kanchan Kanya, 2016 timetable)', async () => {
+    const tt = JSON.parse(readFileSync(join(import.meta.dirname, '../data/timetable2016.json'), 'utf8')).trains;
+    const kk = tt['13149'][2].map(([code]: [string]) => ({ code, name: code, lat: 0, lon: 0 }));
+    expect(kk.map((x: any) => x.code)).toEqual(expect.arrayContaining(['NJP', 'SGUJ']));
+    expect(sectionsOnLeg({ from: 'SDAH', to: 'APDJ', stops: kk })).toEqual([]);
+    // no train in the 2016 timetable matches Darjeeling without a real hill station among its matched stops
+    for (const [no, v] of Object.entries<any>(tt)) {
+      const stops = v[2].map(([code]: [string]) => ({ code, name: code, lat: 0, lon: 0 }));
+      const d = sectionsOnLeg({ from: stops[0].code, to: stops[stops.length - 1].code, stops }).find((x) => x.section.id === 'darjeeling');
+      if (d) expect([no, d.codes.some((c) => ['SN', 'RTG', 'TDH', 'GBE', 'KGN', 'GHUM', 'DJ'].includes(c))]).toEqual([no, true]);
+    }
+    // the toy train: New Jalpaiguri to Darjeeling
+    expect(sectionsOnLeg({ from: 'NJP', to: 'DJ', stops: ['NJP', 'SGUJ', 'SN', 'RTG', 'KGN', 'GHUM', 'DJ'].map((code) => ({ code, name: code, lat: 0, lon: 0 })) }).map((x) => x.section.id)).toEqual(['darjeeling']);
+  });
+  it('Thal ghat: Igatpuri counts in the middle of the ride or with the Kasara side on it, never Igatpuri to Nashik', () => {
+    const st = (codes: string[]) => ({ from: codes[0], to: codes[codes.length - 1], stops: codes.map((code) => ({ code, name: code, lat: 0, lon: 0 })) });
+    const ids = (codes: string[]) => sectionsOnLeg(st(codes)).map((x) => x.section.id);
+    expect(ids(['IGP', 'NK', 'MMR'])).toEqual([]); // boards at Igatpuri, goes east
+    expect(ids(['NK', 'IGP'])).toEqual([]); // gets down at Igatpuri, from the east
+    expect(ids(['LTT', 'KYN', 'IGP'])).toEqual(['thal-ghat']); // climbs the ghat and gets down at Igatpuri
+    expect(ids(['IGP', 'KYN', 'TNA'])).toEqual(['thal-ghat']); // boards at Igatpuri, goes down to Mumbai
+    expect(ids(['BSL', 'NK', 'IGP', 'KYN'])).toEqual(['thal-ghat']);
   });
 });
 
@@ -207,6 +230,16 @@ describe('official warnings (NDMA SACHET, saved real answer of 19 Dec 2026)', ()
     expect(inside(30.314, 78.0336)).toBe(false); // DDN
     expect(inside(28.8316, 78.7658)).toBe(false); // MB
   });
+  it('a state-wide alert stays small enough for one DynamoDB item; a page with no polygon is a failure, not "no area"', () => {
+    const ring = (k: number) => Array.from({ length: 1500 }, (_, i) => `${(20 + k * 0.1 + Math.sin(i) * 0.05).toFixed(7)},${(78 + Math.cos(i) * 0.05).toFixed(7)}`).join(' ');
+    const xml = Array.from({ length: 75 }, (_, k) => `<area><polygon>${ring(k)}</polygon></area>`).join('');
+    const polys = O.parsePolygons(xml);
+    expect(polys).toHaveLength(75);
+    expect(polys.reduce((n, p) => n + p.length, 0)).toBeLessThanOrEqual(6_000);
+    expect(JSON.stringify(polys).length).toBeLessThan(150_000); // well inside 400 KB
+    expect(polys[0][0][0]).toBe(Math.round(polys[0][0][0] * 1e4) / 1e4);
+    expect(O.parsePolygons('<html>Service unavailable</html>')).toEqual([]);
+  });
   it('matched to a station due while the alert is valid; shown with its source; the list is fetched once per 30 min', async () => {
     const stops: [string, number, number][] = [['MB', 28.8316, 78.7658], ['HW', 29.9478, 78.1549], ['DDN', 30.314, 78.0336]];
     const legs = [leg('L1', '14041', route(stops, now - 30 * M))]; // HW due at 07:00 IST, inside the 06:07-09:07 alert
@@ -234,6 +267,14 @@ describe('official warnings (NDMA SACHET, saved real answer of 19 Dec 2026)', ()
     const t: any = { legs, weather: { level: 'none', items: [], checkedAt: now, legs: W.legsSig(legs), official: [{ id: '1', legId: 'L1', code: 'HW', event: 'Dense Fog', text: 'Dense Fog is possible.', lang: 'en', source: 'Uttarakhand SDMA', sourceUrl: 'https://sachet.ndma.gov.in/', place: 'HW', until: now + H }] } };
     expect(W.weatherView(t, now)).toMatchObject({ level: 'none', items: [], official: [{ event: 'Dense Fog', text: 'Dense Fog is possible.', source: 'Uttarakhand SDMA', sourceUrl: 'https://sachet.ndma.gov.in/', place: 'HW' }] });
     expect(W.weatherView(t, now + 2 * H)?.official).toBeUndefined();
+  });
+  it('shown even when the first Open-Meteo check failed (official warnings were already matched)', () => {
+    const legs = [leg('L1', '14041', route([['MB', 28.8, 78.7], ['HW', 29.9, 78.1]], now))];
+    const official = [{ id: '1', legId: 'L1', code: 'HW', event: 'Dense Fog', text: 'Dense Fog is possible.', lang: 'en', source: 'Uttarakhand SDMA', sourceUrl: 'https://sachet.ndma.gov.in/', place: 'HW', until: now + H }];
+    const t: any = { legs, weather: { level: 'none', items: [], triedAt: now, failed: true, legs: W.legsSig(legs), official, officialAt: now } };
+    expect(W.weatherView(t, now)).toMatchObject({ level: 'none', items: [], checkedAt: now, official: [{ text: 'Dense Fog is possible.' }] });
+    expect(W.weatherView(t, now + 2 * H)).toBeUndefined(); // expired, and no forecast yet
+    expect(W.weatherView({ legs, weather: { ...t.weather, official: [] } } as any, now)).toBeUndefined();
   });
 });
 
@@ -271,5 +312,19 @@ describe('train facts from the live status', () => {
     expect(await sendFacts(t)).toBe(1);
     expect(pushes[1].title).toBe('Train cancelled');
     expect(await sendFacts({ ...t, demo: { t0: 0 }, legs: [{ ...l, fact: { kind: 'diverted', at, source: 'live' } }] })).toBe(0);
+  });
+  it('a cancelled train on a trip with a change: no fact push (the red level alert already says it); diverted still pushes', async () => {
+    const token = 'facttrip5678efgh';
+    store.set(`TRIP#${token}|PUSH#a`, { pk: `TRIP#${token}`, sk: 'PUSH#a', sub: { endpoint: 'https://push.test/1' } });
+    const l1: any = { id: 'L1', trainNo: '12554', from: 'NDLS', to: 'LJN', schedDep: at, schedArr: at + 8 * H, fact: { kind: 'cancelled', at, source: 'live' } };
+    const l2: any = { id: 'L2', trainNo: '15211', from: 'LJN', to: 'DBG', schedDep: at + 9 * H, schedArr: at + 18 * H };
+    const t: any = { token, lang: 'en', legs: [l1, l2] };
+    expect(await sendFacts(t)).toBe(0);
+    expect(pushes).toEqual([]);
+    expect(l1.factSent).toBe('cancelled'); // never later either
+    expect(factView(l1)?.kind).toBe('cancelled'); // still shown first on the trip screen
+    l2.fact = { kind: 'diverted', at, source: 'live' };
+    expect(await sendFacts(t)).toBe(1);
+    expect(pushes[0].title).toBe('Train diverted');
   });
 });

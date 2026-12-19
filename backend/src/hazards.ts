@@ -14,7 +14,13 @@ import HILL from '../data/hill-sections.json';
 import type { WxItem, WxPoint, WxReading } from './weather';
 
 const M = 60_000, H = 3_600_000;
-export interface HillSection { id: string; name: string; nameHi: string; stations: string[]; minStations?: number }
+export interface HillSection {
+  id: string; name: string; nameHi: string; stations: string[]; minStations?: number;
+  /** at least one of these must be among the matched stations (the real hill stations of a line that starts in the plains) */
+  mustInclude?: string[];
+  /** the boarding / alighting station counts only when the passenger's part also has one of these (the far side of a ghat) */
+  otherSide?: string[];
+}
 export const SECTIONS: HillSection[] = HILL.sections;
 export const RAIN = HILL.thresholds;
 
@@ -29,8 +35,11 @@ export function ridden<S extends { code: string }>(l: Pick<Leg, 'from' | 'to'> &
 export function sectionsOnLeg(l: Pick<Leg, 'from' | 'to' | 'stops'>, sections: HillSection[] = SECTIONS): { section: HillSection; codes: string[] }[] {
   const route = l.stops?.length ? ridden(l).map((s) => s.code) : [l.from, l.to];
   const out: { section: HillSection; codes: string[] }[] = [];
+  const last = route.length - 1;
   for (const section of sections) {
-    const codes = route.filter((c) => section.stations.includes(c));
+    const far = section.otherSide ? route.some((c) => section.otherSide!.includes(c)) : true;
+    const codes = route.filter((c, i) => section.stations.includes(c) && (far || (i > 0 && i < last)));
+    if (section.mustInclude && !codes.some((c) => section.mustInclude!.includes(c))) continue;
     if (codes.length >= (section.minStations ?? 2)) out.push({ section, codes });
   }
   return out;

@@ -121,7 +121,7 @@ async function whatsappSend(token: string, m: { sk: string; id: string; etaAt?: 
 }
 
 // ---- Weather watch alerts (weather.ts): one per change of the forecast level ----
-export interface WeatherChange { seq: number; from: 'none' | 'watch' | 'warning'; level: 'none' | 'watch' | 'warning'; item?: { text: string; textHi: string } }
+export interface WeatherChange { seq: number; from: 'none' | 'watch' | 'warning'; level: 'none' | 'watch' | 'warning'; item?: { text: string; textHi: string; kind?: string } }
 
 /**
  * The weather alert's words: a title and one line (a risk, never a certain delay; no PNR, no names), in the trip's
@@ -137,7 +137,7 @@ export function weatherLines(c: WeatherChange, lang: 'en' | 'hi'): { title: stri
 }
 
 /** Push and WhatsApp for a change of the forecast level (the caller claims it once per change: weather.ts). The
- *  landslide / flood watch (hazards.ts) rides the same level. WhatsApp sends nothing while the Meta app is unpublished. */
+ *  landslide / flood watch (hazards.ts) rides the same level, push only (no WhatsApp when it is the item sent). */
 export async function notifyWeather(token: string, c: WeatherChange, lang: 'en' | 'hi' = 'en'): Promise<string[]> {
   const link = `${await getAppUrl()}/t/${token}`;
   const { title, body } = weatherLines(c, lang);
@@ -148,6 +148,8 @@ export async function notifyWeather(token: string, c: WeatherChange, lang: 'en' 
     try { await webpush.sendNotification(s.sub, JSON.stringify({ title, body, url: `/t/${token}?wx=1`, level: c.level }), { TTL: 3600, urgency: 'normal' }); results.push('push'); }
     catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await del(s.pk, s.sk); }
   }
+  // the landslide / flood watch (Group 5b) is push only: no WhatsApp for it
+  if (c.item?.kind === 'landslide' || c.item?.kind === 'flood') return results;
   const id = `weather|${c.from}>${c.level}#${c.seq}`;
   results.push(...(await whatsappSend(token, { sk: 'WEATHER', id, same: (prev) => prev?.id === id }, `${title}: ${body}\n${link}`, title, body, link)
     .catch((e) => { console.error('wa weather', (e as Error)?.message); return [] as string[]; })));

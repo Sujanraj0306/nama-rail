@@ -20,7 +20,10 @@ export const SACHET_SITE = 'https://sachet.ndma.gov.in/';
 export const SACHET_LIST = 'https://sachet.ndma.gov.in/cap_public_website/FetchAllAlertDetails';
 export const sachetPolygonUrl = (id: string) => `https://sachet.ndma.gov.in/cap_public_website/FetchPolygonXMLFile?identifier=${encodeURIComponent(id)}`;
 export const LIST_EVERY_MS = 30 * M;
-const TIMEOUT_MS = 6_000, MAX_POLY_FETCH = 4, MAX_VERTICES = 400;
+// Polygons are kept in one DynamoDB item per alert (400 KB at most): every polygon is thinned so the alert keeps at most
+// TOTAL_VERTICES points in all (a state-wide alert of 75 districts: 80 each, still a district's shape to a few km),
+// each coordinate rounded to 4 decimals (11 m).
+const TIMEOUT_MS = 6_000, MAX_POLY_FETCH = 4, MAX_VERTICES = 400, MIN_VERTICES = 24, TOTAL_VERTICES = 6_000;
 const UA = { 'user-agent': 'NamaRail/0.1 (hackathon)' };
 
 export interface OfficialAlert { id: string; event: string; severity?: string; text: string; lang: string; source: string; area: string; lat: number; lon: number; radiusKm: number; from?: number; until: number }
@@ -54,16 +57,22 @@ export function parseSachetList(json: unknown, now: number): OfficialAlert[] {
   return out;
 }
 
-/** The polygons of a CAP alert (`<polygon>lat,lon lat,lon ...</polygon>`, one per district), thinned to 400 vertices each. */
+/**
+ * The polygons of a CAP alert (`<polygon>lat,lon lat,lon ...</polygon>`, one per district), thinned to fit
+ * TOTAL_VERTICES in all (at most 400 and at least 24 points each), coordinates rounded to 4 decimals.
+ */
 export function parsePolygons(xml: string): [number, number][][] {
-  const out: [number, number][][] = [];
+  const raw: [number, number][][] = [];
   for (const m of xml.matchAll(/<polygon>([\s\S]*?)<\/polygon>/g)) {
     const pts = m[1].trim().split(/\s+/).map((p) => p.split(',').map(Number) as [number, number]).filter((p) => p.length === 2 && p.every(Number.isFinite));
-    if (pts.length < 3) continue;
-    const step = Math.ceil(pts.length / MAX_VERTICES);
-    out.push(step > 1 ? pts.filter((_, i) => i % step === 0) : pts);
+    if (pts.length >= 3) raw.push(pts);
   }
-  return out;
+  const each = Math.min(MAX_VERTICES, Math.max(MIN_VERTICES, Math.floor(TOTAL_VERTICES / Math.max(1, raw.length))));
+  const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+  return raw.map((pts) => {
+    const step = Math.ceil(pts.length / each);
+    return (step > 1 ? pts.filter((_, i) => i % step === 0) : pts).map(([a, b]) => [r4(a), r4(b)] as [number, number]);
+  });
 }
 
 /** Ray casting: is (lat, lon) inside the polygon ([lat, lon] vertices)? */
@@ -104,17 +113,21 @@ async function polygons(a: OfficialAlert, now: number, budget: { n: number }): P
   if (row && now - (row.failedAt ?? 0) < LIST_EVERY_MS) return null; // failed lately: try again in 30 min
   if (budget.n <= 0) return null;
   budget.n--;
+  let polys: [number, number][][];
   try {
     const r = await fetch(sachetPolygonUrl(a.id), { headers: UA, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!r.ok) throw new Error(`status ${r.status}`);
-    const polys = parsePolygons(await r.text());
-    await put({ ...key, polys, ttl: Math.floor(Math.max(a.until, now) / 1000) + 3600 });
-    return polys;
+    polys = parsePolygons(await r.text());
+    if (!polys.length) throw new Error('no polygon'); // e.g. an HTML error page: a failure, not "no area"
   } catch (e) {
     console.log(`sachet polygon ${a.id} fail ${(e as Error)?.message ?? ''}`.trim());
-    await put({ ...key, polys: null, failedAt: now, ttl: Math.floor(now / 1000) + 3600 });
+    await put({ ...key, polys: null, failedAt: now, ttl: Math.floor(now / 1000) + 3600 }).catch(() => {});
     return null;
   }
+  // too big to store even thinned (DynamoDB 400 KB): use it for this check, and fetch it again only after 30 min
+  await put({ ...key, polys, ttl: Math.floor(Math.max(a.until, now) / 1000) + 3600 })
+    .catch(async (e) => { console.log(`sachet polygon ${a.id} not stored ${(e as Error)?.message ?? ''}`.trim()); await put({ ...key, polys: null, failedAt: now, ttl: Math.floor(now / 1000) + 3600 }).catch(() => {}); });
+  return polys;
 }
 
 /** A station on the passenger's part of a train and when the train is due there. */

@@ -176,6 +176,21 @@ describe('tracking', () => {
     await refreshFeed(t, istToEpoch(D, '21:00'));
     expect(t.dataNote).toBe('Live data unavailable, showing timetable');
   });
+  it('a train fact from the live status is shown until a later normal running reading clears it (no second push)', async () => {
+    const c = await call('POST', '/trips', { trains: [{ trainNo: '12554', date: D, from: 'NDLS', to: 'LJN' }] });
+    const t = (await load(c.body.token))!;
+    const at = istToEpoch(D, '21:00');
+    liveFeed.mockResolvedValue({ obs: null, failed: false, fact: { kind: 'diverted', at, source: 'live', feedText: 'Diverted via Kanpur' } });
+    await refreshFeed(t, at);
+    expect(t.legs[0].fact).toMatchObject({ kind: 'diverted' });
+    t.legs[0].factSent = 'diverted';
+    t.feedAt = undefined;
+    liveFeed.mockResolvedValue({ obs: { trainNo: '12554', at: at + 10 * 60_000, delayMin: 12, source: 'feed' }, failed: false });
+    await refreshFeed(t, at + 10 * 60_000);
+    expect(t.legs[0].fact).toBeUndefined();
+    expect(t.legs[0].factSent).toBe('diverted');
+    liveFeed.mockReset();
+  });
   it('the demo trip tracks from the start and keeps its shape', async () => {
     const c = await call('POST', '/trips', { demo: true });
     expect(c.body.trips).toEqual([{ token: c.body.token, code: c.body.code }]);
