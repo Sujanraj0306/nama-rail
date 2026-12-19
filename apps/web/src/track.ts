@@ -89,13 +89,18 @@ export function kmOnTrack(t: Track, stops: Stop[] | undefined, lat: number, lon:
 }
 
 export interface TrainOnTrack { legId: string; lat: number; lon: number; km: number; bearing: number; track: Track }
-/** The marker's place moved onto its leg's track, with the direction of travel. Null when the leg has no track. */
-export function trainOnTrack(legs: LegView[], m: { lat: number; lon: number; kind: 'live' | 'estimate' | 'gps'; legId?: string } | null | undefined): TrainOnTrack | null {
+/**
+ * The marker's place moved onto its leg's track, with the direction of travel. Null when the leg has no track.
+ * `fix`: the phone's own GPS fix. Offline the marker is that fix already put on the straight line between two stops;
+ * on a real track the fix itself is snapped instead, so a curve away from that straight line does not move the train.
+ */
+export function trainOnTrack(legs: LegView[], m: { lat: number; lon: number; kind: 'live' | 'estimate' | 'gps'; legId?: string } | null | undefined, fix?: { lat: number; lon: number } | null): TrainOnTrack | null {
   if (!m) return null;
   const leg = legs.find((l) => l.id === m.legId);
   const t = leg && legTrack(leg);
   if (!leg || !t) return null;
-  const at = pointAt(t, kmOnTrack(t, leg.stops, m.lat, m.lon, m.kind));
+  const src = m.kind === 'gps' && t.real && fix && Number.isFinite(fix.lat) && Number.isFinite(fix.lon) ? fix : m;
+  const at = pointAt(t, kmOnTrack(t, leg.stops, src.lat, src.lon, m.kind));
   return { legId: leg.id, ...at, track: t };
 }
 

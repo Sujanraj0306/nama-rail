@@ -108,11 +108,12 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const next = arrivals?.[0];
   const bannerShown = !family && !!dueStation(arrivals); // within 20 min the banner says it; the card covers 20 to 90 min
   // the train on its track (the line through every station it passes, else straight between stops), pointing the way it goes
-  const onTrack = trainOnTrack(view.legs, tr.marker);
+  const onTrack = trainOnTrack(view.legs, tr.marker, family ? null : fix);
   const trainAt = tr.marker && { ...tr.marker, label: markerLabel(tr.marker, t, lang), ...(onTrack ? { lat: onTrack.lat, lon: onTrack.lon, km: onTrack.km, bearing: onTrack.bearing, track: onTrack.track } : {}) };
   const onLeg = onTrack && view.legs.find((l) => l.id === onTrack.legId);
-  // "Live" only from a live reading (Live Train Map, or the feed's delay); the timetable, GPS and offline are estimates
-  const nextLive = !offline && !view.demo && !!onLeg && (tr.marker?.kind === 'live' || (onLeg.delayMin !== undefined && onLeg.source === 'feed'));
+  // "Live" only when the train itself is placed from a fresh live position (the same as the map's label); the
+  // timetable (even with the feed's delay), GPS and offline are estimates
+  const nextLive = !offline && !view.demo && !!onLeg && tr.marker?.kind === 'live';
   const offEta = offline && tr.summary ? { ...(tr.summary.next ? { [tr.summary.next.code]: tr.summary.next.etaAt } : {}), ...(tr.summary.getDown ? { [tr.summary.getDown.code]: tr.summary.getDown.etaAt } : {}) } : undefined;
 
   return (

@@ -543,15 +543,18 @@ g4-transfer 3134, g5-weather 3135, g5b-hazards 3151, g3-trip 3161.
   (absent on the demo and until a live reading of that train was seen); `legs[].stops[].platform?` (the timetable's, when
   RailKit gives one). The app saves them with the view (IndexedDB), so the track and next station work offline.
 - Web (track.ts, RouteMap.tsx, NextStation.tsx, i18n-map.ts): each leg is drawn along `path` (else straight between its
-  stops: the demo). Every station a dot (stops bigger; stations passed without stopping only from zoom ~8); stations
+  stops: the demo). Every station a dot (stops bigger; stations passed without stopping only from zoom 7); stations
   passed and the line behind the train grey (`route-done` layer). The train (`.mk-train`, `data-lat`/`data-lon`/`data-kind`
   as before = where it is going, plus `data-bearing`) is moved onto its leg's track: an estimate keeps its share of the
-  stretch between the same two stops, a live/GPS place goes to the nearest point; it glides there along the track
-  (requestAnimationFrame, 1.2 s; no glide over 150 km or with reduced motion) with an arrow (`.mk-dir`) pointing the way
+  stretch between the same two stops, a live place goes to the nearest point, and offline the GPS fix itself (not its
+  place on the straight line between stops) snaps to a real track; it glides there along the track
+  (requestAnimationFrame, 1.2 s; no glide over 150 km or with reduced motion; a new place mid-glide starts from where
+  the icon is; the grey line and passed stations follow the icon about 4 times a second) with an arrow (`.mk-dir`) pointing the way
   it goes (north stays up: map rotation off). Follow mode (`.map-box[data-follow=on|off]`, button `.map-follow`
   "Stop following" / "Re-centre"): the map eases to the train on each update at zoom 8 or closer; dragging or zooming by
-  hand stops it. Under the map, `.next-stn[data-code][data-src=live|estimate]`: next stop (name, km along the track,
+  hand stops it. While following, the map's position label stays at the bottom. Under the map, `.next-stn[data-code][data-src=live|estimate]`: next stop (name, km along the track,
   "expected <time>" = timetable + delay, or the phone's GPS ETA offline; platform: live at the get-down station, else
   "(timetable)"), "Get down here", a station passed without stopping before it, and "then <following stop>". "Live" only
-  online from a live reading (Live Train Map or the feed's delay), never on the demo; otherwise "Estimate".
+  online when the train is placed from a fresh Live Train Map position (the map's label then says "Live position" too),
+  never on the demo; otherwise "Estimate" (a feed delay on the timetable is still an estimate of where the train is).
 - Not done: exact OpenStreetMap rail geometry between stations (the station-by-station line is used).

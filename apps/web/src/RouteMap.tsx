@@ -28,6 +28,8 @@ export const FOLLOW_ZOOM = 8;
 const GLIDE_MS = 1200;
 /** A jump longer than this (another train, a first fix far away) is not animated. */
 const GLIDE_MAX_KM = 150;
+/** While gliding, the grey line and passed stations repaint at most this often (a fix may come every second). */
+const PAINT_EVERY_MS = 250;
 
 const esc = (x: string) => x.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const ease = (f: number) => (f < 0.5 ? 2 * f * f : 1 - (-2 * f + 2) ** 2 / 2);
@@ -114,13 +116,17 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
     return () => { clearTimeout(wait); cancelAnimationFrame(raf.current); m.remove(); map.current = null; trainMk.current = null; markers.current = []; ready.current = false; fitted.current = ''; shown.current = null; };
   }, [fallback]);
 
-  /** Station dots and the grey line behind the train: legs before the train's are passed, its own up to the train. */
+  /**
+   * Station dots and the grey line behind the train: legs before the train's are passed, its own up to the train
+   * icon as shown (mid-glide too), so the grey never runs ahead of the icon.
+   */
   function progressData(): { dots: GeoJSON.FeatureCollection; done: GeoJSON.FeatureCollection } {
-    const ti = train?.legId ? legs.findIndex((l) => l.id === train.legId) : -1;
+    const at = shown.current ?? (train ? { km: train.km, legId: train.legId } : null);
+    const ti = at?.legId ? legs.findIndex((l) => l.id === at.legId) : -1;
     const dots: GeoJSON.Feature[] = [], done: GeoJSON.Feature[] = [];
     tracks.forEach((t, li) => {
       if (!t) return;
-      const own = li === ti && train?.km !== undefined ? passedPart(t, train.km) : null;
+      const own = li === ti && at?.km !== undefined ? passedPart(t, at.km) : null;
       const all = ti > li;
       for (const s of t.stns) dots.push({ type: 'Feature', properties: { name: s.name, halt: s.halt, passed: all || !!own?.passed.has(s.i) }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } });
       const line = all ? t.path : own?.line ?? [];
@@ -146,7 +152,8 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
     // every station on the way as a small translucent dot (a circle layer needs no tiles or fonts): stops bigger,
     // stations passed without stopping only once zoomed in, passed ones grey
     set('stations', pg.dots, () => m.addLayer({ id: 'stations', type: 'circle', source: 'stations', paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'halt'], 3, 0], 10, ['case', ['get', 'halt'], 4.5, 2.5]],
+      // stations passed without stopping show from zoom 7 (the follow zoom 8 already shows them)
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'halt'], 3, 0], 7, ['case', ['get', 'halt'], 3.5, 2], 10, ['case', ['get', 'halt'], 4.5, 3]],
       'circle-color': ['case', ['get', 'passed'], '#94A3B8', '#1667F2'], 'circle-opacity': ['case', ['get', 'passed'], 0.6, 0.4],
       'circle-stroke-color': '#FFFFFF', 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.8 } }));
     if (box.current) { box.current.dataset.stations = String(pg.dots.features.length); box.current.dataset.track = tracks.some((t) => t?.real) ? 'route' : 'stops'; }
@@ -203,27 +210,34 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
     cancelAnimationFrame(raf.current);
     const from = shown.current;
     const put = (p: Shown) => { shown.current = p; mk.setLngLat([p.lon, p.lat]); };
-    // the grey line behind the train catches up when the icon arrives, never ahead of it
+    // the grey line behind the train follows the icon as it glides (a few times a second), never ahead of it: a
+    // new fix before a glide ends (GPS every second) restarts from where the icon is, and the grey keeps up
     if (!from || reducedMotion() || distKm(from.lat, from.lon, to.lat, to.lon) > GLIDE_MAX_KM) { put(to); paintProgress(); return; }
     if (from.lat === to.lat && from.lon === to.lon) { paintProgress(); return; }
     // along the track when both places are on the same leg's track, else in a straight line
     const tr = train?.track && from.legId === to.legId && from.km !== undefined && to.km !== undefined ? train.track : undefined;
     const t0 = performance.now();
+    let painted = t0;
     const step = (t: number) => {
       const f = ease(Math.min(1, (t - t0) / GLIDE_MS));
       if (f >= 1) { put(to); paintProgress(); return; }
       if (tr) { const p = pointAt(tr, from.km! + (to.km! - from.km!) * f); put({ lat: p.lat, lon: p.lon, km: p.km, legId: to.legId }); }
-      else put({ lat: from.lat + (to.lat - from.lat) * f, lon: from.lon + (to.lon - from.lon) * f, legId: to.legId });
+      // a straight glide (no shared track) keeps the grey where it was until the icon arrives
+      else put({ lat: from.lat + (to.lat - from.lat) * f, lon: from.lon + (to.lon - from.lon) * f, km: from.km, legId: from.legId });
+      if (t - painted >= PAINT_EVERY_MS) { painted = t; paintProgress(); }
       raf.current = requestAnimationFrame(step);
     };
     raf.current = requestAnimationFrame(step);
   }
-  /** The label sits in a top corner, or a bottom one when the train is in the top half (never over the train). */
+  /**
+   * The label sits in a top corner, or a bottom one when the train is in the top half (never over the train). While
+   * following, the train is at the centre: the label stays at the bottom (no jumping; the top row has the button).
+   */
   function placeLabel() {
     flipTags();
     const m = map.current, l = labelEl.current;
     if (!m || !l || !pt) return;
-    l.classList.toggle('low', m.project(pt).y < m.getContainer().clientHeight / 2);
+    l.classList.toggle('low', (!!follow && followRef.current) || m.project(pt).y < m.getContainer().clientHeight / 2);
   }
   /** A start/change/end label on the right half of the map goes on the marker's left, so it never runs off the edge. */
   function flipTags() {
@@ -238,7 +252,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
   useEffect(() => draw(), [sig]);
   useEffect(() => moveTrain(), [pt?.[0], pt?.[1], kind, label, train?.bearing]);
   // "Re-centre": back to the train at once
-  useEffect(() => { if (following && pt) followTrain(pt); }, [following]);
+  useEffect(() => { if (following && pt) followTrain(pt); placeLabel(); }, [following]);
 
   if (fallback && !pins?.length) return null;
   const mt = mapText(lang);

@@ -58,6 +58,17 @@ describe('track of a leg', () => {
     expect(trainOnTrack([leg], { lat: p.lat, lon: p.lon, kind: 'estimate', legId: 'L9' })).toBeNull();
     expect(trainOnTrack([leg], null)).toBeNull();
   });
+  it('offline GPS: the fix itself snaps to a real track, not its place on the straight line between stops', () => {
+    const t = legTrack(leg)!;
+    const fix = { lat: 10.12, lon: 77.04 }; // just past X, on the bend
+    const marker = { lat: 10.12, lon: 77, kind: 'gps' as const, legId: 'L1' }; // the same fix put on the straight line A -> B
+    const on = trainOnTrack([leg], marker, fix)!;
+    expect(on.km).toBeCloseTo(snapKm(t, fix.lat, fix.lon), 6);
+    expect(on.lon).toBeGreaterThan(77.03);
+    // no real track (the demo): the marker as before
+    const flat = { ...leg, path: undefined, pathStns: undefined };
+    expect(trainOnTrack([flat], marker, fix)).toMatchObject({ lat: 10.12, lon: 77 });
+  });
 });
 
 describe('next station', () => {
