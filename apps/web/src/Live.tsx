@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { arrivalText, type ConnectionResult, type Level } from '@nama/engine';
-import { api, forgetTrip, LegView, newestOnly, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
+import { api, deleteTripEverywhere, forgetTrip, LegView, newestOnly, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
 import { countdown, COUNTDOWN_TICK_MS, impossibleChange, istYmd, pretty, riskLine, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
 import { serverSig, simStartFor } from './offline';
@@ -18,6 +18,7 @@ import { WeatherWatch } from './WeatherWatch';
 import { TrainFacts } from './TrainFacts';
 import { waLink } from './contact';
 import { RefundButton, TrainCards } from './TripCards';
+import { DeleteTrip } from './MyTrips';
 import { mapPoints, showRefund } from './trip';
 import { deviceId } from './device';
 import { loadConfig, useWaEnabled } from './flags';
@@ -35,6 +36,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
   const [isNew, setIsNew] = useState(location.search.includes('new=1'));
   const [warn, setWarn] = useState<string[]>(() => { try { const w = JSON.parse(sessionStorage.getItem(WARN_KEY) ?? 'null'); return w?.token === token ? w.warnings : []; } catch { return []; } });
   const [toast, setToast] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const device = deviceId(); // the phone's random id (device.ts); crowd positions keep only its first 12 characters
 
   // polls overlap (the 30 s timer, the network coming back, a new train): an answer older than one already used is
@@ -146,6 +148,11 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
               <label className="toggle card slim"><span><b>{t.help}</b><br /><small className="muted">{t.helpSub}</small></span>
                 <input type="checkbox" checked={share} onChange={(e) => { setShare(e.target.checked); localStorage.setItem('nama:share', e.target.checked ? '1' : '0'); }} /></label>
               <Review view={view} t={t} />
+              {/* this account or phone made the trip: delete it for good (My trips forgets it too) */}
+              {view.canDelete && !offline && <DeleteTrip t={t} busy={deleting} onDelete={async () => {
+                setDeleting(true);
+                try { await deleteTripEverywhere(token); navigate('/'); } catch (e: any) { setToast(errText(e, lang)); setDeleting(false); }
+              }} />}
             </div>
           )}
           {view.alerts.length + tr.localAlerts.length > 0 && (
@@ -242,6 +249,9 @@ function RiskLines({ conns, legs, token, t, lang, family }: { conns: ConnectionR
   );
 }
 
+/** The server's note when the added train is already in the trip (trips.ts ALREADY_IN_TRIP). */
+const IN_TRIP_EN = 'This train is already in this trip.';
+
 /** After a new ticket: is this the whole trip? Add the next train by PNR, or by train number (new trip merged into this one). */
 function AddMore({ view, t, lang, onAdded, onDone }: { view: TripView; t: Dict; lang: Lang; onAdded: (warning: string) => void; onDone: () => void }) {
   const [adding, setAdding] = useState(false);
@@ -255,25 +265,30 @@ function AddMore({ view, t, lang, onAdded, onDone }: { view: TripView; t: Dict; 
       <button className="secondary wide" onClick={onDone}>{t.yesWhole}</button>
       <button className="primary wide" onClick={() => setAdding(true)}>{t.change}<Icon name="plus" size={17} /></button></section>
   );
+  const inFlight = useRef(false); // a second tap before the first answer does nothing
   async function run(fn: () => Promise<string>) {
-    setBusy(true); setMsg('');
-    try { const m = await fn(); setText(''); setAdding(false); onAdded(m); } catch (e: any) { setMsg(errText(e, lang)); } finally { setBusy(false); }
+    if (inFlight.current) return;
+    inFlight.current = true; setBusy(true); setMsg('');
+    try { const m = await fn(); setText(''); setAdding(false); onAdded(m); } catch (e: any) { setMsg(errText(e, lang)); } finally { inFlight.current = false; setBusy(false); }
   }
+  // the server's English note, in the app's language
+  const words = (w: string[]) => w.map((x) => (x === IN_TRIP_EN ? t.inThisTrip : x)).join(' ');
   return (
     <section className="card accent"><h3>{t.addNext}</h3>
       {byNumber ? (
         <TrainForm t={t} lang={lang} busy={busy} initial={{ date: last ? istYmd(last.schedArr) : undefined, from: last ? { code: last.to, name: last.toName ?? last.to } : null }}
           onSubmit={(x) => run(async () => {
             const c = await api.create({ trains: [x], lang });
+            if (c.token === view.token) return t.inThisTrip; // this trip is exactly that train already
             let m;
             try { m = await api.merge(view.token, c.token); } // the new train joins this trip
             catch (e) { tripsAdded(c, `${pretty(x.from)} → ${pretty(x.to)}`, 'train'); throw e; } // keep it as its own trip in My trips
             forgetTrip(c.token);
-            return m.warnings.join(' ');
+            return words(m.warnings);
           })} />
       ) : <>
         <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="PNR …" />
-        <button className="primary wide" disabled={busy || !text.trim()} onClick={() => run(async () => (await api.addLegs(view.token, text)).warnings.join(' '))}>{busy ? '…' : t.addNext}</button>
+        <button className="primary wide" disabled={busy || !text.trim()} onClick={() => run(async () => words((await api.addLegs(view.token, text)).warnings))}>{busy ? '…' : t.addNext}</button>
       </>}
       <button className="link small" onClick={() => { setByNumber(!byNumber); setMsg(''); }}>{byNumber ? t.orByPnr : t.orByNumber}</button>
       {msg && <p className="small">{msg}</p>}

@@ -120,6 +120,8 @@ export async function deleteUser(phone: string): Promise<void> {
   // the trips stay, but no longer name this number as their owner
   for (const token of tokens) await dropOwner(token, phone);
   await del(`PHONE#${wa}`, 'META');
+  // the account's index of its trips (trips.ts, for duplicates)
+  for (const r of await query<{ pk: string; sk: string }>(`TRIPS#U:${phone}`)) await del(r.pk, r.sk);
   for (const r of rows) {
     if (r.sk.startsWith('RT#')) await del(`AUTHRT#${r.sk.slice(3)}`, 'META');
     await del(r.pk, r.sk);

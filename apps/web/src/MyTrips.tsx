@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { accountTrips, onAccountChange } from './accountBridge';
-import { api, ApiError, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
+import { api, ApiError, deleteTripEverywhere, forgetTrip, myTrips, rememberTrip, TripView, tripSummary } from './api';
 import { changeGap, countdown, COUNTDOWN_TICK_MS, dur, impossibleChange, legCountdowns, orderTrips, pretty, short, TripItem, tripsConnect as connects, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI } from './i18n';
 import { Icon } from './Icon';
@@ -46,9 +46,9 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
     load();
     const i = setInterval(() => tick((x) => x + 1), COUNTDOWN_TICK_MS); // countdowns
     const f = () => load();
-    addEventListener('nama:ticket-added', f);
+    addEventListener('nama:ticket-added', f); addEventListener('nama:trip-deleted', f);
     const off = onAccountChange(f); // signed in: the account's trips join the list; signed out: they leave it
-    return () => { clearInterval(i); removeEventListener('nama:ticket-added', f); off(); };
+    return () => { clearInterval(i); removeEventListener('nama:ticket-added', f); removeEventListener('nama:trip-deleted', f); off(); };
   }, []);
 
   async function act(key: string, fn: () => Promise<string | void>) {
@@ -58,12 +58,18 @@ export function MyTrips({ t, lang, page }: { t: Dict; lang: Lang; page?: boolean
   const split = (x: Item, legId: string) => act('s' + x.token + legId, async () => { const r = await api.split(x.token, legId); rememberTrip(r.token, lang === 'hi' ? 'नई यात्रा' : 'New trip'); });
   const join = (a: Item, b: Item) => act('j' + a.token, async () => { const r = await api.merge(a.token, b.token); forgetTrip(b.token); if (!a.device) rememberTrip(r.token, a.title); return r.warnings.join(' '); });
   const track = (x: Item) => act('t' + x.token, async () => { await api.track(x.token); });
+  // gone from the list at once; the server deletes it (or, not ours, takes it off the account) and it stays gone
+  const remove = (x: Item) => act('d' + x.token, async () => {
+    setItems((old) => old?.filter((o) => o.token !== x.token) ?? old);
+    if (x.view?.canDelete || !x.device) await deleteTripEverywhere(x.token);
+    else forgetTrip(x.token); // shared with this phone: only forgotten here
+  });
 
   if (!items) return page ? <section className="mytrips"><div className="skeleton short" /></section> : null;
   if (!items.length) return page ? <section className="mytrips"><h2>{t.myTrips}</h2><p className="card slim muted">{t.noTrips}</p></section> : null;
   const { current, past } = orderTrips(items, Date.now());
   const canJoin = (a: Item, b: Item) => !!a.view && !!b.view && !a.demo && !b.demo && a.view.legs.length + b.view.legs.length <= MAX_LEGS && connects(a.view, b.view);
-  const card = (x: Item) => <TripCard key={x.token} x={x} t={t} lang={lang} busy={busy} onSplit={split} onTrack={track} onRemove={() => { forgetTrip(x.token); load(); }} />;
+  const card = (x: Item) => <TripCard key={x.token} x={x} t={t} lang={lang} busy={busy} onSplit={split} onTrack={track} onRemove={() => remove(x)} />;
   return (
     <section className="mytrips" aria-busy={!!busy}>
       <h2>{t.myTrips}</h2>
@@ -143,7 +149,25 @@ function TripCard({ x, t, lang, busy, onSplit, onTrack, onRemove }: {
         <a className="btn primary" {...linkTo(`/t/${x.token}`)}>{t.open}<Icon name="arrow" size={16} /></a>
       </div>
       {v?.tracking && !v.tracking.started && <p className="small muted">{t.trackingFrom(dayTime(v.tracking.from, lang))}</p>}
-      {x.device && <button className="link small remove" onClick={onRemove}>{t.removeHere}</button>}
+      {v?.canDelete
+        ? <DeleteTrip t={t} busy={!!busy} onDelete={onRemove} />
+        : (x.device || v) && <button className="link small remove" disabled={!!busy} onClick={onRemove}>{t.removeHere}</button>}
     </article>
+  );
+}
+
+/** "Delete trip" with an in-page confirm (no browser dialog): Delete this trip? This cannot be undone. Delete / Cancel. */
+export function DeleteTrip({ t, busy, onDelete }: { t: Dict; busy: boolean; onDelete: () => void }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) return <button className="link small remove delete-trip" disabled={busy} onClick={() => setAsking(true)}><Icon name="trash" size={14} />{t.deleteTrip}</button>;
+  return (
+    <div className="banner note confirm-delete" role="alertdialog" aria-label={t.deleteTrip}>
+      <Icon name="warn" size={18} />
+      <div><p>{t.deleteConfirm}</p>
+        <div className="opt-actions">
+          <button className="secondary" onClick={() => setAsking(false)}>{t.deleteNo}</button>
+          <button className="primary danger" disabled={busy} onClick={() => { setAsking(false); onDelete(); }}>{t.deleteYes}</button>
+        </div></div>
+    </div>
   );
 }

@@ -33,7 +33,9 @@ export interface TripView { token: string; code: string; /** read-only token for
   /** the running train's place from RailKit's Live Train Map, only when its snapshot is under 15 min old */
   position?: PositionView;
   /** weather watch along the route (Open-Meteo; the demo: a sample). Never part of `level`. */
-  weather?: WeatherView }
+  weather?: WeatherView;
+  /** this account or phone may delete the trip (DELETE /trips/:token); else only "Remove from this phone" */
+  canDelete?: boolean }
 /** GET /trips/:token `weather` (docs/BUILD-CONTRACT.md) */
 export type WxKind = 'fog' | 'rain' | 'storm' | 'heat' | 'snow' | 'landslide' | 'flood';
 /** an official warning on the route (NDMA SACHET), exactly as published, with its source */
@@ -106,7 +108,8 @@ export interface HotelsResponse {
 }
 /** dep/arr/source: the times a search showed (the server keeps that run when the current timetable cannot be read) */
 export interface TrainInput { trainNo: string; date: string; from: string; to: string; trainName?: string; cls?: string; dep?: number; arr?: number; source?: 'live' | 'timetable' }
-export interface Created { token: string; code: string; warnings: string[]; trips?: { token: string; code: string }[] }
+/** duplicate: the account or this phone already had a trip with these trains; `token` is that trip (nothing new made) */
+export interface Created { token: string; code: string; warnings: string[]; trips?: { token: string; code: string; duplicate?: true }[]; duplicate?: true }
 
 /** An API error with its HTTP status (404: the trip is gone, e.g. merged into another). */
 export class ApiError extends Error { constructor(message: string, public status: number, public code?: string, public params?: Record<string, string>) { super(message); } }
@@ -174,6 +177,8 @@ export const api = {
   create: (b: { text?: string; demo?: boolean; lang?: string; pnrs?: string[]; trains?: TrainInput[]; image?: string; route?: boolean }) => req<Created>('POST', '/trips', b),
   addLegs: (token: string, text: string) => req<{ warnings: string[] }>('POST', `/trips/${token}/legs`, { text }),
   removeLeg: (token: string, id: string) => req('DELETE', `/trips/${token}/legs/${id}`),
+  /** the whole trip, for good; unlinked: it was someone else's trip and only left this account's list */
+  deleteTrip: (token: string) => req<{ deleted: boolean; unlinked?: true }>('DELETE', `/trips/${token}`),
   trip: (token: string) => cachedView(`/trips/${token}`, `trip:${token}`),
   /** the family's read-only view (no trip token, code or PNR in it) */
   family: (fam: string) => cachedView(`/f/${fam}`, `fam:${fam}`),
@@ -208,6 +213,16 @@ export const rememberTrip = (token: string, title: string, extra: Partial<Omit<M
   localStorage.setItem(MY, JSON.stringify([{ ...old, ...extra, token, title, added: old?.added ?? Date.now() }, ...myTrips().filter((t) => t.token !== token)].slice(0, 30)));
 };
 export const forgetTrip = (token: string) => localStorage.setItem(MY, JSON.stringify(myTrips().filter((t) => t.token !== token)));
+/**
+ * Delete a trip (or, when it is not ours to delete, take it off this account's list) and forget it on this phone with
+ * its saved view. Already gone (404) counts as done. My trips reloads ('nama:trip-deleted').
+ */
+export async function deleteTripEverywhere(token: string) {
+  try { await api.deleteTrip(token); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
+  forgetTrip(token);
+  await idbDel(`trip:${token}`).catch(() => {});
+  window.dispatchEvent(new CustomEvent('nama:trip-deleted', { detail: { token } }));
+}
 /** Signed out or account deleted: the account's trips (and their saved views) leave this phone; its own trips stay. */
 export async function forgetAccountTrips() {
   const gone = myTrips().filter((t) => t.fromAccount);

@@ -55,9 +55,12 @@ describe('trips and accounts', () => {
     expect((await load(one.body.token))!.owner).toBe('+919876543210');
     const two = await call('POST', '/trips', { trains: [NDLS_LJN, { trainNo: '15211', date: D9, from: 'LJN', to: 'DBG' }] }, a);
     expect(two.body.trips).toHaveLength(2);
+    // the first train is the trip the account already has: that trip comes back, not a copy (no duplicates)
+    expect(two.body.trips[0]).toMatchObject({ token: one.body.token, duplicate: true });
+    expect(two.body.duplicate).toBeUndefined();
     for (const x of two.body.trips) expect((await load(x.token))!.owner).toBe('+919876543210');
     const mine = (await call('GET', '/me/trips', undefined, a)).body.trips.map((x: any) => x.token).sort();
-    expect(mine).toEqual([one.body.token, ...two.body.trips.map((x: any) => x.token)].sort());
+    expect(mine).toEqual(two.body.trips.map((x: any) => x.token).sort());
 
     const anon = await call('POST', '/trips', { trains: [NDLS_LJN], owner: '+919876543210' }, { authorization: 'Bearer forged' });
     expect(anon.status).toBe(201);

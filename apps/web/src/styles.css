@@ -422,3 +422,8 @@ ol.card{padding-left:36px;gap:8px}
 .fact .wx-ic{color:#B42318;border-color:#F5C2C0}
 .fact h3{flex:1;font-size:16px;color:#7A1A12}
 .fact-text{margin:0;font-weight:600;color:var(--ink)}
+/* Delete trip: the link and its in-page confirm */
+.delete-trip{display:inline-flex;align-items:center;gap:6px}
+.banner.confirm-delete{margin-top:10px}
+.banner.confirm-delete p{margin:0 0 8px}
+button.danger{background:#b42318;border-color:#b42318;color:#fff}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, Created, Station, TrainInput, tripsAdded } from './api';
 import { addDays, fitWithin, istYmd, pretty } from './flow';
 import { Dict, errText, Lang } from './i18n';
@@ -8,10 +8,15 @@ import { StationInput } from './StationInput';
 
 /** Warnings from adding tickets (e.g. "saved as 2 separate trips"), shown once on the trip page. */
 export const WARN_KEY = 'nama:warn';
-function opened(r: Created, title: string, via: 'ticket' | 'train') {
+/**
+ * After a create call: save the trip(s) and open the first. A trip the account or phone already had (duplicate) opens
+ * as it is, with "You already have this trip." instead of the "Is this the whole trip?" step.
+ */
+export function opened(r: Created, title: string, via: 'ticket' | 'train' | 'search', dupNote: string, ask = true) {
   tripsAdded(r, title, via);
-  if (r.warnings?.length) sessionStorage.setItem(WARN_KEY, JSON.stringify({ token: r.token, warnings: r.warnings }));
-  navigate(`/t/${r.token}?new=1`);
+  const warnings = r.duplicate ? [dupNote] : r.warnings ?? [];
+  if (warnings.length) sessionStorage.setItem(WARN_KEY, JSON.stringify({ token: r.token, warnings }));
+  navigate(`/t/${r.token}${ask && !r.duplicate ? '?new=1' : ''}`);
 }
 
 /** Screenshot -> JPEG data URL no larger than 1600 px on its longer side (keeps the upload small on mobile data). */
@@ -32,7 +37,13 @@ export function AddTickets({ t, lang }: { t: Dict; lang: Lang }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  async function run(fn: () => Promise<void>) { setBusy(true); setErr(''); try { await fn(); } catch (e: any) { setErr(e.message === 'bad-image' ? (lang === 'hi' ? 'यह तस्वीर नहीं खुली। PNG या JPEG स्क्रीनशॉट चुनें।' : 'Could not open that picture. Use a PNG or JPEG screenshot.') : errText(e, lang)); } finally { setBusy(false); } }
+  // one request at a time: a second tap before the answer does nothing (no second trip)
+  const inFlight = useRef(false);
+  async function run(fn: () => Promise<void>) {
+    if (inFlight.current) return;
+    inFlight.current = true; setBusy(true); setErr('');
+    try { await fn(); } catch (e: any) { setErr(e.message === 'bad-image' ? (lang === 'hi' ? 'यह तस्वीर नहीं खुली। PNG या JPEG स्क्रीनशॉट चुनें।' : 'Could not open that picture. Use a PNG or JPEG screenshot.') : errText(e, lang)); } finally { inFlight.current = false; setBusy(false); }
+  }
   const tabs = [['paste', 'paste', t.tabPaste], ['photo', 'camera', t.tabPhoto], ['train', 'hash', t.tabTrain]] as const;
   return (
     <section className="card add" aria-labelledby="add-tickets-h">
@@ -43,7 +54,7 @@ export function AddTickets({ t, lang }: { t: Dict; lang: Lang }) {
       {tab === 'paste' && <>
         <p className="muted small">{t.pasteHint}</p>
         <textarea aria-label={t.paste} value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="PNR: 24xxxxxx91, Trn: 12xxx, DOJ: 24-12-26 …" />
-        <button className="primary wide" disabled={busy || !text.trim()} onClick={() => run(async () => opened(await api.create({ text, lang }), lang === 'hi' ? 'नई यात्रा' : 'New trip', 'ticket'))}>{busy ? '…' : t.addTrip}</button>
+        <button className="primary wide" disabled={busy || !text.trim()} onClick={() => run(async () => opened(await api.create({ text, lang }), lang === 'hi' ? 'नई यात्रा' : 'New trip', 'ticket', t.dupTrip))}>{busy ? '…' : t.addTrip}</button>
       </>}
       {tab === 'photo' && <>
         <p className="muted small">{t.photoHint}</p>
@@ -51,13 +62,13 @@ export function AddTickets({ t, lang }: { t: Dict; lang: Lang }) {
           <Icon name="camera" size={17} />{busy ? t.photoReading : t.photoPick}
           <input type="file" accept="image/*" disabled={busy} onChange={(e) => {
             const f = e.target.files?.[0]; e.target.value = '';
-            if (f) run(async () => opened(await api.create({ image: await shrinkImage(f), lang }), lang === 'hi' ? 'नई यात्रा' : 'New trip', 'ticket'));
+            if (f) run(async () => opened(await api.create({ image: await shrinkImage(f), lang }), lang === 'hi' ? 'नई यात्रा' : 'New trip', 'ticket', t.dupTrip));
           }} />
         </label>
       </>}
       {tab === 'train' && <>
         <p className="muted small">{t.trainHint}</p>
-        <TrainForm t={t} lang={lang} busy={busy} onSubmit={(x, from, to) => run(async () => opened(await api.create({ trains: [x], lang }), `${pretty(from.name, from.code)} → ${pretty(to.name, to.code)}`, 'train'))} />
+        <TrainForm t={t} lang={lang} busy={busy} onSubmit={(x, from, to) => run(async () => opened(await api.create({ trains: [x], lang }), `${pretty(from.name, from.code)} → ${pretty(to.name, to.code)}`, 'train', t.dupTrip))} />
       </>}
       {err && <p className="error" role="alert">{err}</p>}
     </section>

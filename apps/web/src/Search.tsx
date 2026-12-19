@@ -1,12 +1,11 @@
-import { useEffect, useState } from 'react';
-import { api, Option, Route, SearchResult, Station, tripsAdded } from './api';
+import { useEffect, useRef, useState } from 'react';
+import { api, Option, Route, SearchResult, Station } from './api';
 import { addDays, checkedText, dayDiff, departed, dur, impossibleChange, istYmd, offerChanges, pretty, rupees, seatText, short, trainsFor } from './flow';
 import { transferChip } from './transfer';
 import { Dict, errText, Lang, LEVEL_UI, noteText, time } from './i18n';
 import { Icon } from './Icon';
-import { navigate } from './nav';
 import { StationInput } from './StationInput';
-import { WARN_KEY } from './Tickets';
+import { opened } from './Tickets';
 
 const CLASSES = ['SL', '3A', '2A'] as const;
 interface Query { from: Station | null; to: Station | null; date: string; pax: number; cls: string }
@@ -79,6 +78,7 @@ export function Search({ t, lang }: { t: Dict; lang: Lang }) {
 function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onChanges: () => Promise<void> }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState('');
+  const inFlight = useRef(false);
   const [more, setMore] = useState(false);
   const [err, setErr] = useState('');
   const [, tick] = useState(0);
@@ -99,14 +99,14 @@ function Results({ r, t, lang, onChanges }: { r: Res; t: Dict; lang: Lang; onCha
   const oldCount = allOld ? r.direct.length + r.oneChange.length : oldDirect ? r.direct.length : 0;
 
   async function track(key: string, opts: Option[]) {
+    if (busy || inFlight.current) return; // one at a time: a double tap makes no second trip
+    inFlight.current = true;
     setBusy(key); setErr('');
     try {
       // a route stays one trip; what the server noticed (a change of stations, times it could not confirm) shows on the trip
       const c = await api.create({ trains: trainsFor(opts, r.cls, r.source), lang, ...(opts.length > 1 ? { route: true } : {}) });
-      tripsAdded(c, `${pretty(opts[0].fromName, opts[0].from)} → ${pretty(opts[opts.length - 1].toName, opts[opts.length - 1].to)}`, 'search');
-      if (c.warnings?.length) sessionStorage.setItem(WARN_KEY, JSON.stringify({ token: c.token, warnings: c.warnings }));
-      navigate(`/t/${c.token}`);
-    } catch (e: any) { setErr(errText(e, lang)); } finally { setBusy(''); }
+      opened(c, `${pretty(opts[0].fromName, opts[0].from)} → ${pretty(opts[opts.length - 1].toName, opts[opts.length - 1].to)}`, 'search', t.dupTrip, false);
+    } catch (e: any) { setErr(errText(e, lang)); } finally { inFlight.current = false; setBusy(''); }
   }
   const actions = (key: string, opts: Option[], bookUrl: string, old = allOld) => (<>
     <div className="opt-actions">
