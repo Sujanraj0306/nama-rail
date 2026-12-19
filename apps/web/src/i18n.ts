@@ -82,6 +82,10 @@ const D = {
     wxRisk: 'A risk, not a certain delay. Your connection status above comes from train times only.',
     wxChecked: (at: string) => `Forecast checked at ${at}`, wxCredit: 'Weather data by Open-Meteo.com',
     wxSample: 'Sample data', wxCreditSample: 'Sample weather for the demo. Real trips use Open-Meteo.com',
+    wxOfficial: 'Official warnings on your route', wxOfficialSource: (src: string) => `Source: NDMA SACHET, ${src}`,
+    wxOfficialUntil: (place: string, at: string) => `Near ${place}, valid until ${at}. Shown as published.`,
+    factTitle: { cancelled: 'Train cancelled', diverted: 'Train diverted', rescheduled: 'Train rescheduled' } as Record<string, string>,
+    factFeed: (s: string) => `Railway status: "${s}"`, factSource: (at: string) => `From the live running status at ${at}`,
   },
   hi: {
     tagline: 'आपकी पूरी रेल यात्रा, हमारी नज़र में।',
@@ -162,6 +166,10 @@ const D = {
     wxRisk: 'यह एक जोखिम है, पक्की देरी नहीं। ऊपर का कनेक्शन स्टेटस सिर्फ़ ट्रेन के समय से है।',
     wxChecked: (at: string) => `पूर्वानुमान ${at} पर जाँचा गया`, wxCredit: 'मौसम डेटा Open-Meteo.com से',
     wxSample: 'नमूना डेटा', wxCreditSample: 'डेमो के लिए नमूना मौसम। असली यात्राओं में Open-Meteo.com',
+    wxOfficial: 'आपके रास्ते पर सरकारी चेतावनी', wxOfficialSource: (src: string) => `स्रोत: NDMA SACHET, ${src}`,
+    wxOfficialUntil: (place: string, at: string) => `${place} के पास, ${at} तक लागू। जैसी जारी हुई, वैसी ही दिखाई गई।`,
+    factTitle: { cancelled: 'ट्रेन रद्द', diverted: 'ट्रेन का रास्ता बदला', rescheduled: 'ट्रेन का समय बदला' } as Record<string, string>,
+    factFeed: (s: string) => `रेलवे स्थिति: "${s}"`, factSource: (at: string) => `${at} पर लाइव रनिंग स्टेटस से`,
   },
 };
 export type Dict = typeof D.en;

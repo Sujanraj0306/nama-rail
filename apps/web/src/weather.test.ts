@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { WeatherView } from './api';
+import type { LegView, WeatherView } from './api';
 import { dict } from './i18n';
-import { weatherShown, wxIcon, wxText } from './weather';
+import { officialShown, trainFacts, weatherShown, wxIcon, wxText } from './weather';
 
 const item = (p: Partial<WeatherView['items'][number]> = {}): WeatherView['items'][number] => ({ legId: 'L1', kind: 'fog', level: 'warning', place: 'Kanpur Central', at: 1, text: 'Dense fog forecast near Kanpur Central around 4 AM.', textHi: 'Kanpur Central के पास सुबह 4 बजे के आसपास घने कोहरे का अनुमान।', ...p });
 const view = (p: Partial<WeatherView> = {}): WeatherView => ({ level: 'warning', items: [item()], checkedAt: 1, credit: 'Weather data by Open-Meteo.com', ...p });
@@ -40,5 +40,39 @@ describe('weather watch card', () => {
     }
     expect(dict('en').wxRisk).toMatch(/^A risk, not a certain delay\./);
     expect(dict('en').wxCredit).toBe('Weather data by Open-Meteo.com');
+  });
+});
+
+describe('landslide / flood watch, official warnings, train facts (Group 5b)', () => {
+  const H = 3_600_000, four = 1797633000 * 1000;
+  const official = (p: Partial<NonNullable<WeatherView['official']>[number]> = {}) => ({ event: 'Dense Fog', text: 'Dense Fog is possible to occur at isolated places over Haridwar.', lang: 'en', source: 'Uttarakhand SDMA', sourceUrl: 'https://sachet.ndma.gov.in/', place: 'Haridwar Jn', until: four + 2 * H, ...p });
+  it('landslide and flood have their own icons', () => {
+    expect(wxIcon(view({ items: [item({ kind: 'landslide' })] }))).toBe('landslide');
+    expect(wxIcon(view({ items: [item({ kind: 'flood' })] }))).toBe('flood');
+  });
+  it('an official warning alone shows the card (level none), until it ends by the trip clock; an older server sends none', () => {
+    const w = view({ level: 'none', items: [], official: [official()] });
+    expect(weatherShown(w, four)).toMatchObject({ level: 'none', items: [], official: [{ source: 'Uttarakhand SDMA' }] });
+    expect(weatherShown(w, four + 3 * H)).toBeNull();
+    expect(officialShown(view(), four)).toEqual([]);
+    expect(officialShown(view({ official: [official({ text: '' })] }), four)).toEqual([]);
+    // with forecast items too: both, level from the items only
+    expect(weatherShown(view({ items: [item({ at: four })], official: [official()] }), four)).toMatchObject({ level: 'warning', official: [{ event: 'Dense Fog' }] });
+  });
+  it('train facts: one per leg with a known kind, in the order of the legs', () => {
+    const leg = (id: string, trainFact?: any): LegView => ({ id, trainNo: '1' + id, from: 'A', to: 'B', schedDep: 0, schedArr: 1, trainFact });
+    const f = { kind: 'diverted', text: 'Train 1L2 is diverted.', textHi: 'रास्ता बदला', at: four, source: 'live' };
+    expect(trainFacts([leg('L1'), leg('L2', f), leg('L3', { ...f, kind: 'odd' })])).toEqual([{ ...f, legId: 'L2', trainNo: '1L2' }]);
+    expect(trainFacts(undefined)).toEqual([]);
+  });
+  it('every new string in English and Hindi', () => {
+    for (const l of ['en', 'hi'] as const) {
+      const t = dict(l);
+      expect(t.wxOfficial && t.factTitle.cancelled && t.factTitle.diverted && t.factTitle.rescheduled).toBeTruthy();
+      expect(t.wxOfficialSource('Uttarakhand SDMA')).toContain('NDMA SACHET, Uttarakhand SDMA');
+      expect(t.wxOfficialUntil('Haridwar', '9:07 am')).toContain('Haridwar');
+      expect(t.factFeed('Diverted')).toContain('Diverted');
+      expect(t.factSource('9:07 am')).toContain('9:07 am');
+    }
   });
 });

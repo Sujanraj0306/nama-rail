@@ -11,6 +11,7 @@ import { TrainForm, WARN_KEY } from './Tickets';
 import { StationBanner } from './StationBanner';
 import { dueStation } from './arrivalBanner';
 import { WeatherWatch } from './WeatherWatch';
+import { TrainFacts } from './TrainFacts';
 import { waLink } from './contact';
 
 const M = 60_000;
@@ -101,6 +102,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
       <div className="live-grid">
         <div className="col">
           <h2 className="trip-h">{title}</h2>
+          <TrainFacts legs={view.legs} t={t} lang={lang} />{/* cancelled / diverted / rescheduled from the live status: first */}
           <TripStatus view={view} now={now} t={t} lang={lang} family={family} onTrack={async () => { try { await api.track(token); await load(); } catch (e: any) { setToast(e.message); } }} />
           {view.dataNote && <div className="banner note"><Icon name="info" size={18} /><span>{lang === 'hi' && view.dataNotes?.length ? view.dataNotes.map((c) => noteText(c === 'timetable2016' ? 'tripTimetable2016' : c, '', lang)).join('। ') : view.dataNote}</span></div>}
           {conns.length ? <RiskLines conns={conns} legs={view.legs} token={token} t={t} lang={lang} family={family} /> : (

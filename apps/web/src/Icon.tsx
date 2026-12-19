@@ -53,6 +53,11 @@ const P: Record<string, string> = {
   storm: 'M6 16.33A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 .5 8.97M13 12l-3 5h4l-3 5',
   heat: 'M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0zM12 18h.01',
   snow: 'M2 12h20M12 2v20M20 16l-4-4 4-4M4 8l4 4-4 4M16 4l-4 4-4-4M8 20l4-4 4 4',
+  // landslide / flood watch (hazards): a slope with falling rocks; waves
+  landslide: 'M2 20h20L13 6l-3 5-2-2-6 11zM17 5h.01M20 9h.01M19 2h.01',
+  flood: 'M2 17c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M2 21c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5 2-1.5 4-1.5M5 13V8l7-5 7 5v5',
+  // official warnings (NDMA SACHET): a megaphone
+  official: 'M3 11v2a1 1 0 0 0 1 1h3l5 4V6L7 10H4a1 1 0 0 0-1 1zM16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13',
 };
 
 export function Icon({ name, size = 18, fill }: { name: keyof typeof P | string; size?: number; fill?: boolean }) {
