@@ -96,7 +96,14 @@ describe('per-trip switch', () => {
     expect(o.status).toBe(403);
     expect(o.body.error).toBe('WhatsApp updates are in limited testing.');
     expect((await call('GET', '/me/trips/tok1/whatsapp', undefined, other)).body).toEqual({ on: false, allowed: false });
+    sent = [];
+    const on = await call('POST', '/me/trips/tok1/whatsapp', { on: true }, me);
+    expect(on.body).toMatchObject({ on: true, sent: true });
+    // one confirmation when it goes on (no message from the tester seen yet: Twilio decides about its window)
+    expect(sent).toHaveLength(1);
+    expect(sent[0].Body).toMatch(/^Nama Rail updates are on for this trip\.\n.*\/t\/tok1$/);
     expect((await call('POST', '/me/trips/tok1/whatsapp', { on: true }, me)).body.on).toBe(true);
+    expect(sent).toHaveLength(1); // already on: no second message
     expect((await call('GET', '/me/trips/nope/whatsapp', undefined, me)).status).toBe(404);
     expect((await call('POST', '/me/trips/tok1/whatsapp', { on: false }, me)).body.on).toBe(false);
   });

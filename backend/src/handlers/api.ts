@@ -8,7 +8,7 @@ import { stayFor } from '../stay';
 import { validDevice, mutate, addLegs, createTrip, deleteTrip, mayDelete, evaluate, familyToken, familyView, load, loadFamily, mergeTrips, removeLeg, saveEvaluated, splitTrip, startTracking, tripPosition, TripMeta, UserError, view } from '../trips';
 import { search, searchStationsAll } from '../search';
 import { Incoming, parseIncoming, viaTwilio } from '../whatsapp';
-import { readMenuReply, recordInbound, setTripWa, tripWaOn, twaFrom, twaJoin, validTwilioSignature } from '../twilio';
+import { readMenuReply, recordInbound, setTripWa, tripWaOn, twaFrom, twaJoin, twilioWa, validTwilioSignature } from '../twilio';
 import { handleIncoming } from '../bot';
 import { DEMO_SPEED } from '../demo';
 import { webFile } from '../web';
@@ -120,7 +120,13 @@ async function tripWhatsapp(method: string, token: string, body: any, e: APIGate
   if (method === 'POST') {
     const on = body?.on === true;
     if (on && !allowed) return json(403, { error: 'WhatsApp updates are in limited testing.', code: 'wa-limited' });
+    const was = await tripWaOn(token, d);
     await setTripWa(token, d, on);
+    // one confirmation message when the switch goes on
+    if (on && !was) {
+      const sent = await twilioWa(d, `Nama Rail updates are on for this trip.\n${(await getAppUrl()).replace(/\/+$/, '')}/t/${token}`).catch(() => false);
+      return json(200, { on: true, allowed, sent });
+    }
   } else if (method !== 'GET') return json(405, { error: 'Method not allowed' });
   return json(200, { on: !!d && (await tripWaOn(token, d)), allowed });
 }
@@ -136,7 +142,7 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
   // A body that is not JSON is the caller's mistake (400), never a crash. The WhatsApp webhook checks Meta's signature
   // on the raw bytes first, so an unsigned call gets its 401 before anything is read from the body.
   const parsed = parseBody(e);
-  const webhook = (path === '/whatsapp' || path === '/twilio/whatsapp') && method === 'POST';
+  const webhook = (path === '/whatsapp' || path === '/twilio/whatsapp' || path === '/twilio/voice') && method === 'POST';
   if (!parsed.ok && !webhook) return json(400, { error: BAD_BODY });
   const body = parsed.body;
   const seg = path.split('/').filter(Boolean);

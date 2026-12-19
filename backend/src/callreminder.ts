@@ -39,8 +39,8 @@ export function twilioFromEnv(): TwilioClient | null {
   return {
     async call(to, twiml, url) {
       // the REST call is shared with Twilio WhatsApp (twilio.ts). Trial accounts refuse the inline Twiml parameter
-      // ("trial accounts have limited parameter access"), so the message is served by our API at `url` (GET /api/twilio/voice).
-      const r = await twilioPost('Calls', url ? { To: to, From: from, Url: url, Method: 'GET' } : { To: to, From: from, Twiml: twiml });
+      // ("trial accounts have limited parameter access"; `Method` is refused too), so Twilio POSTs to `url` (/api/twilio/voice) for the message.
+      const r = await twilioPost('Calls', url ? { To: to, From: from, Url: url } : { To: to, From: from, Twiml: twiml });
       const j: any = r?.json ?? {};
       if (!r?.ok) throw new TwilioError(String(j?.message ?? `Twilio ${r?.status ?? 0}`).slice(0, 200), Number(j?.code) || undefined, r?.status);
       return { sid: String(j.sid ?? '') };

@@ -101,7 +101,8 @@ export async function twilioWa(d: string, text: string, opts: { title?: string; 
   const now = opts.now ?? Date.now();
   const s = await phoneState(d);
   const contentSid = process.env.TWILIO_WA_CONTENT_SID ?? '';
-  const free = inWindow(s, now);
+  // no message seen yet (e.g. the tester joined before our webhook was set): let Twilio decide (it refuses outside its window)
+  const free = inWindow(s, now) || !s.lastInbound;
   if (!free && !contentSid) { console.log('twilio wa skipped', maskPhone(d), 'outside the 24 h window and no TWILIO_WA_CONTENT_SID'); return false; }
   if ((await incr('TWACAP', `D#${istDay(now)}`, { below: twaDailyCap(), ttl: Math.floor(now / 1000) + 3 * 86400 })) === null) {
     console.log('twilio wa skipped', maskPhone(d), 'daily cap reached'); return false;

@@ -230,8 +230,8 @@ describe('call reminder', () => {
       // trial accounts refuse inline Twiml: the message is fetched from our API by URL
       expect(form.get('Twiml')).toBeNull();
       expect(form.get('Url')).toMatch(/\/api\/twilio\/voice\?s=.+&l=en$/);
-      expect(form.get('Method')).toBe('GET');
-      const page = await handler({ requestContext: { http: { method: 'GET' } }, rawPath: '/api/twilio/voice', queryStringParameters: Object.fromEntries(new URL(form.get('Url')!, 'http://x').searchParams) } as any) as any;
+      expect(form.get('Method')).toBeNull(); // the trial refuses Method: Twilio POSTs (form body) to the Url
+      const page = await handler({ requestContext: { http: { method: 'POST' } }, headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'CallSid=CA1&From=%2B1',  rawPath: '/api/twilio/voice', queryStringParameters: Object.fromEntries(new URL(form.get('Url')!, 'http://x').searchParams) } as any) as any;
       expect(page.headers['content-type']).toBe('text/xml');
       expect(page.body).toMatch(/<Response><Say voice="Polly.Aditi" language="en-IN">Hello, this is Nama Rail\..*<\/Say><Say.*<Hangup\/><\/Response>$/);
       expect(logs.some((l) => l.includes('CAreal1'))).toBe(true);
