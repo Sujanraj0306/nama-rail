@@ -1,6 +1,6 @@
 import { ACTIVE, del, put, query } from '../db';
 import { notifyOnce } from '../notify';
-import { evaluate, load, refreshFeed, saveEvaluated, trackingStarted } from '../trips';
+import { evaluate, load, refreshFeed, refreshRoads, saveEvaluated, trackingStarted } from '../trips';
 import { queueHotels } from '../recovery';
 import { sendArrivals } from '../arrivals';
 
@@ -8,6 +8,9 @@ import { sendArrivals } from '../arrivals';
 const FEED_BUDGET_MS = 35_000;
 // The whole run stops here, well inside the 55 s timeout; the trips left are evaluated next minute.
 const RUN_BUDGET_MS = 45_000;
+// Road times for changes between two different stations (road.ts, 4 s each): a few trips per run, early in the run only,
+// so a slow routing server never delays an alert.
+const ROAD_TRIPS_PER_RUN = 3, ROAD_BUDGET_MS = 15_000;
 
 /** Real trips first, then demo trips (rows written before the demo flag count as real): many demo trips can never
  *  push a real trip's alert past the run's time. Otherwise the stored order is kept. */
@@ -24,7 +27,7 @@ export async function handler() {
   // The API function can't get APP_URL from the template (dependency cycle); it reads this row instead.
   if (process.env.APP_URL) await put({ pk: 'CONFIG', sk: 'APP_URL', url: process.env.APP_URL });
   const active = tickOrder(await query<{ sk: string; end: number; demo?: boolean }>(ACTIVE));
-  let sent = 0, done = 0;
+  let sent = 0, done = 0, roadTrips = 0;
   for (const a of active) {
     if (Date.now() - started > RUN_BUDGET_MS) { console.log(`tick out of time: ${active.length - done} trips left for the next run`); break; }
     done++;
@@ -32,7 +35,10 @@ export async function handler() {
       const t = await load(a.sk);
       if (!t) { await del(ACTIVE, a.sk); continue; }
       if (Date.now() > a.end && !t.demo) { await finish(t); continue; }
-      if (!trackingStarted(t)) continue; // before tracking starts: no live calls, no alerts
+      // a change by road still on the estimate (asked at most hourly per station pair), also before tracking starts
+      const roads = !t.demo && roadTrips < ROAD_TRIPS_PER_RUN && Date.now() - started < ROAD_BUDGET_MS && (await refreshRoads(t).catch(() => false));
+      if (roads) roadTrips++;
+      if (!trackingStarted(t)) { if (roads) await saveEvaluated(t); continue; } // before tracking starts: no live calls, no alerts
       if (!t.demo && Date.now() - started < FEED_BUDGET_MS) await refreshFeed(t);
       const ev = await evaluate(t);
       t.state = ev.state;

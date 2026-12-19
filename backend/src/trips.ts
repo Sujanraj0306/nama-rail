@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Alert, aggregate, ArrivalState, cityOf, cityRelation, currentCode, defaultTransfer, emptyState, extractPnrs, groupLegs, Leg, maskPnr, MonitorState, Observation, planArrivals, prettyStation, sameCity, Stop, tick, Trip, upcomingArrivals } from '@nama/engine';
+import { Alert, aggregate, ArrivalState, changeRelation, cityOf, currentCode, durText, emptyState, extractPnrs, groupLegs, kmText, Leg, maskPnr, MonitorState, Observation, planArrivals, prettyStation, RoadLookup, roundRoadMin, sameCity, Stop, tick, transferPlan, Trip, upcomingArrivals } from '@nama/engine';
 import { ACTIVE, del, get, put, putIf, query, ttl } from './db';
 import { DEMO_SPEED, demoClock, demoNow, demoObservations, demoTrip } from './demo';
 import { UserError } from './errors';
@@ -8,6 +8,7 @@ import { pnrsFromImage, pnrsFromText } from './llm';
 import { queueHotels } from './recovery';
 import { addDays, istDate, validYmd } from './search';
 import { oldSchedule, oldTrainName } from './timetable';
+import { duePairs, KnownRoad, ROAD_TIMEOUT_MS, roadLookup, roadsFor } from './road';
 
 export { UserError };
 /** A leg as stored on a trip (rail.ts): ticket class, run date, where its stop times came from, and when. */
@@ -28,6 +29,11 @@ export interface TripMeta {
   ver?: number;
   /** read-only token for the family link /f/<family> (the trip token itself can change the trip) */
   family?: string;
+  /**
+   * Road times for changes between two different stations ('CBE>MTP'), from OSRM or Google (road.ts); a change without
+   * one uses the engine's estimate. roadTried: when each pair was last asked (the tick asks again at most hourly).
+   */
+  roads?: Record<string, KnownRoad>; roadTried?: Record<string, number>;
 }
 
 const B62 = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -85,7 +91,7 @@ export async function saveEvaluated(t: TripMeta): Promise<boolean> {
   if (await writeTrip(t)) return true;
   const fresh = await load(t.token);
   if (!fresh || legKey(fresh) !== legKey(t)) return false;
-  Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote });
+  Object.assign(fresh, { state: t.state, alerts: t.alerts, arrival: t.arrival, feedAt: t.feedAt, dataNote: t.dataNote, roads: { ...fresh.roads, ...t.roads }, roadTried: { ...fresh.roadTried, ...t.roadTried } });
   fresh.legs.forEach((l, i) => { l.checkedAt = t.legs[i].checkedAt; l.arrivedAt = t.legs[i].arrivedAt; });
   return writeTrip(fresh);
 }
@@ -313,19 +319,24 @@ const stationName = (code: string) => prettyStation(station(code)?.name ?? code)
 
 /**
  * Trains in time order, with a warning for each change between different stations. `broken` lists changes that
- * cannot work: the next train starts in another city than where the last one ends, or leaves before it arrives.
+ * cannot work: the next train starts in another city (beyond a nearby town) than where the last one ends, or leaves
+ * before it arrives. A change to a nearby town is made by road: the warning says how far and how long (`road`: known
+ * road times, else the estimate).
  */
-export function sortAndCheck(legs: Leg[]): { legs: Leg[]; warnings: string[]; broken: string[] } {
+export function sortAndCheck(legs: Leg[], road?: RoadLookup): { legs: Leg[]; warnings: string[]; broken: string[] } {
   const sorted = [...legs].sort((a, b) => a.schedDep - b.schedDep);
   const warnings: string[] = [], broken: string[] = [];
   const at = coordsIn(sorted);
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i], b = sorted[i + 1];
     if (a.schedArr > 0 && b.schedDep > 0 && b.schedDep < a.schedArr) broken.push(`Train ${b.trainNo} leaves before train ${a.trainNo} arrives.`);
-    const rel = cityRelation(a.to, b.from, at);
+    const rel = changeRelation(a.to, b.from, at);
     if (rel === 'same-station') continue;
     const end = stationName(a.to), next = stationName(b.from);
-    if (rel === 'same-city') warnings.push(`You change stations in ${cityOf(a.to)?.name ?? 'the same city'} (${end} → ${next}). We allow ${defaultTransfer(a.to, b.from, at)} min to cross town.`);
+    const plan = transferPlan(a.to, b.from, at, road), info = plan.info;
+    const by = info ? `about ${kmText(info.km)} and ${durText(roundRoadMin(info.roadMin))} by road${info.source === 'estimate' ? ' (estimate)' : ''}` : '';
+    if (rel === 'same-city') warnings.push(`You change stations in ${cityOf(a.to)?.name ?? 'the same city'} (${end} → ${next}${info && info.source !== 'estimate' ? `, ${by}` : ''}). We allow ${plan.min} min to cross town.`);
+    else if (rel === 'nearby') warnings.push(`You change stations by road: ${end} → ${next}, ${by}. We allow ${durText(plan.min!)} with getting out and in at the stations.`);
     else if (rel === 'different') {
       warnings.push(`Train ${a.trainNo} ends at ${end} but train ${b.trainNo} starts at ${next}: different cities. This change is not possible; check the tickets.`);
       broken.push(`Train ${a.trainNo} ends at ${end} but train ${b.trainNo} starts at ${next}.`);
@@ -344,13 +355,14 @@ export function assertCanChange(t: TripMeta, phone: string | undefined) {
 export const defaultTrackingFrom = (legs: Leg[]) => Math.min(...legs.map((l) => l.schedDep)) - 2 * H;
 export const trackingStarted = (t: TripMeta, now = Date.now()) => !!t.demo || now >= (t.trackingFrom ?? defaultTrackingFrom(t.legs));
 
-async function newTrip(legs: TripLeg[], opts: { lang?: 'en' | 'hi'; owner?: string; demo?: TripMeta['demo']; trackingFrom?: number }, token = rnd(16)): Promise<TripMeta> {
+async function newTrip(legs: TripLeg[], opts: { lang?: 'en' | 'hi'; owner?: string; demo?: TripMeta['demo']; trackingFrom?: number } & Pick<TripMeta, 'roads' | 'roadTried'>, token = rnd(16)): Promise<TripMeta> {
   // 8 characters (about 10^12 codes): a trip code links a WhatsApp number to the trip, so it must not be guessable
   const code = 'NR-' + rnd(8).toUpperCase();
   const now = Date.now();
   const t: TripMeta = {
     pk: `TRIP#${token}`, sk: 'META', token, code, createdAt: now, lang: opts.lang === 'hi' ? 'hi' : 'en', legs, state: emptyState(), demo: opts.demo, alerts: [],
     trackingFrom: opts.trackingFrom ?? defaultTrackingFrom(legs), owner: opts.owner, family: rnd(16),
+    ...(opts.roads && Object.keys(opts.roads).length ? { roads: opts.roads } : {}), ...(opts.roadTried && Object.keys(opts.roadTried).length ? { roadTried: opts.roadTried } : {}),
   };
   await save(t, true);
   await put({ pk: `CODE#${code}`, sk: 'META', token, ttl: ttl(30) });
@@ -375,19 +387,24 @@ export async function createTrip(input: CreateInput) {
   if (input.trains !== undefined) { const r = await legsFromTrains(input.trains); legs = r.legs; warnings.push(...r.warnings); }
   else if (input.image !== undefined) legs = await legsFromPnrs(await pnrsFromPicture(input.image), 0, started);
   else legs = await legsFromInput(input.text, input.pnrs, 0, started);
+  // changes between two different stations: the road time (OSRM or Google, road.ts), 4 s for the whole request
+  const roadsBy = Date.now() + ROAD_TIMEOUT_MS;
+  const roadsOf = async (ls: Leg[]) => { const r = await roadsFor([...ls].sort((a, b) => a.schedDep - b.schedDep), Math.max(0, roadsBy - Date.now())); return { roads: r.found, roadTried: r.tried }; };
   if (input.route === true && input.trains !== undefined && legs.length > 1) {
     // the user picked these trains as one journey: keep them together, in their order, and say what looks wrong
-    const c = sortAndCheck(legs);
+    const r = await roadsOf(legs);
+    const c = sortAndCheck(legs, roadLookup(r.roads));
     warnings.push(...c.warnings, ...c.broken.filter((b) => !c.warnings.some((w) => w.startsWith(b.slice(0, -1)))));
-    const t = await newTrip(legs, { lang: input.lang, owner: input.owner });
+    const t = await newTrip(legs, { lang: input.lang, owner: input.owner, ...r });
     return { token: t.token, code: t.code, warnings, trips: [{ token: t.token, code: t.code }] };
   }
   const groups = groupLegs(legs, station) as TripLeg[][];
   if (groups.length > 1) warnings.push(`These tickets do not connect, so they are saved as ${groups.length} separate trips.`);
   const trips: { token: string; code: string }[] = [];
   for (const g of groups) {
-    const { legs: sorted, warnings: w } = sortAndCheck(g); // groups connect by construction (groupLegs)
-    const t = await newTrip(renumber(sorted as TripLeg[]), { lang: input.lang, owner: input.owner });
+    const r: Pick<TripMeta, 'roads' | 'roadTried'> = g.length > 1 ? await roadsOf(g) : {};
+    const { legs: sorted, warnings: w } = sortAndCheck(g, roadLookup(r.roads)); // groups connect by construction (groupLegs)
+    const t = await newTrip(renumber(sorted as TripLeg[]), { lang: input.lang, owner: input.owner, ...r });
     warnings.push(...w);
     trips.push({ token: t.token, code: t.code });
   }
@@ -543,6 +560,18 @@ export async function refreshFeed(t: TripMeta, now = Date.now()): Promise<boolea
   return true;
 }
 
+/**
+ * Road times for a real trip's changes between two different stations that are still an estimate (none at creation, or
+ * a train added since): asked again at most hourly per pair, 4 s in all. The caller saves t. True when it asked.
+ */
+export async function refreshRoads(t: TripMeta, now = Date.now()): Promise<boolean> {
+  if (t.demo || !duePairs(t.legs, t.roads, t.roadTried, now).length) return false;
+  const r = await roadsFor(t.legs, ROAD_TIMEOUT_MS, t.roads, t.roadTried, now);
+  t.roads = { ...t.roads, ...r.found };
+  t.roadTried = { ...t.roadTried, ...r.tried };
+  return true;
+}
+
 export async function evaluate(t: TripMeta, realNow = Date.now()) {
   const now = tripNow(t, realNow);
   const obs = await observations(t, now);
@@ -554,7 +583,8 @@ export async function evaluate(t: TripMeta, realNow = Date.now()) {
     if (agg) obs.push({ trainNo: l.trainNo, at: now, delayMin: crowdDelay(l, agg.progressKm, now), source: 'crowd' });
   }
   // station positions and names for the change rules (same city, or impossible between two cities)
-  return { now, obs, ...tick(trip, obs, now, t.state, { coords: station, stationName: (c) => station(c)?.name }) };
+  // road times for changes between two different stations (else the engine's estimate)
+  return { now, obs, ...tick(trip, obs, now, t.state, { coords: station, stationName: (c) => station(c)?.name, road: roadLookup(t.roads) }) };
 }
 
 function crowdDelay(l: Leg, progressKm: number, now: number): number {
