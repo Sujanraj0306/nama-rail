@@ -1,0 +1,11 @@
+{
+  "note": "Changing trains between two different stations by road (packages/engine/src/transfer.ts). Fares are typical Indian rates in rupees (Dec 2026) and are always shown as approximate ranges: low and high per km. Change them here only.",
+  "nearbyKm": 60,
+  "stationBufferMin": 20,
+  "roadFactor": 1.3,
+  "avgSpeedKmh": 35,
+  "providerTimeFactor": 1.2,
+  "cab": { "base": 100, "perKmLow": 18, "perKmHigh": 24, "minFare": 150 },
+  "auto": { "base": 30, "perKmLow": 15, "perKmHigh": 22, "minFare": 40, "maxKm": 50 },
+  "bus": { "perKmLow": 0.6, "perKmHigh": 1.0, "minFare": 10 }
+}

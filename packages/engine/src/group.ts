@@ -1,16 +1,17 @@
-import { Coords, sameCity } from './cities';
+import { canChange, Coords } from './cities';
 import { Leg } from './types';
 
 const HOUR = 3_600_000;
 
 /**
- * Train b continues the journey of train a: same station or same city (cities.ts), leaving after a arrives and within 24 h.
+ * Train b continues the journey of train a: same station, same city or a nearby town by road (cities.ts canChange),
+ * leaving after a arrives and within 24 h.
  * When a time is unknown (0, e.g. no schedule could be found) only the stations decide.
  */
 export function connects(a: Leg, b: Leg, coords?: Coords): boolean {
   const gap = b.schedDep - a.schedArr;
   if (a.schedArr > 0 && b.schedDep > 0 && !(gap > 0 && gap <= 24 * HOUR)) return false;
-  return sameCity(a.to, b.from, (code) => coords?.(code) ?? stopAt(a, code) ?? stopAt(b, code));
+  return canChange(a.to, b.from, (code) => coords?.(code) ?? stopAt(a, code) ?? stopAt(b, code));
 }
 
 const stopAt = (l: Leg, code: string) => l.stops?.find((s) => s.code === code);
