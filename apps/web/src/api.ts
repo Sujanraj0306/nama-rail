@@ -1,6 +1,7 @@
 import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
 import type { ArrivalView, ConnectionResult, Level } from '@nama/engine';
 import { authHeader, refreshSession } from './session';
+import { deviceId } from './device';
 
 export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
 export interface LegView {
@@ -90,7 +91,8 @@ export class ApiError extends Error { constructor(message: string, public status
 
 async function req<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   const auth = await authHeader(); // signed in (optional): trips created now are linked to the account
-  const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  // x-device-id: trips made on this phone remember it, so its push subscription gets their alerts (no account needed)
+  const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, 'x-device-id': deviceId(), ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 401 && auth.authorization && !retried && (await refreshSession())) return req<T>(method, path, body, true);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError(j.error ?? `Request failed (${r.status})`, r.status, j.code, j.params); // code: errText (i18n.ts) words it in Hindi
@@ -111,8 +113,12 @@ async function cachedView(path: string, key: string): Promise<{ view: TripView; 
   }
 }
 
+/** GET /config. waEnabled: show WhatsApp (sign-in, Save contact, Say hi); off until Meta verifies the business. */
+export interface AppConfig { vapidPublic: string; whatsapp: string; waEnabled?: boolean }
 export const api = {
-  config: () => req<{ vapidPublic: string; whatsapp: string }>('GET', '/config'),
+  config: () => req<AppConfig>('GET', '/config'),
+  /** this phone's push subscription: every trip made here sends its alerts to it, signed in or not */
+  devicePush: (device: string, subscription: PushSubscriptionJSON) => req('POST', `/devices/${encodeURIComponent(device)}/push`, { subscription }),
   /** route: the trains are one searched route, kept as one trip */
   create: (b: { text?: string; demo?: boolean; lang?: string; pnrs?: string[]; trains?: TrainInput[]; image?: string; route?: boolean }) => req<Created>('POST', '/trips', b),
   addLegs: (token: string, text: string) => req<{ warnings: string[] }>('POST', `/trips/${token}/legs`, { text }),
