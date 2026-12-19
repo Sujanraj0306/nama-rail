@@ -40,7 +40,7 @@
 .tl-row:last-child{padding-bottom:0}
 .tl-row::before{content:'';position:absolute;left:15px;top:20px;bottom:-2px;width:4px;background:var(--c-timeline);border-radius:2px}
 .tl-row:last-child::before{display:none}
-.tl-leg{grid-column:1 / -1;margin:0 0 8px 46px;color:var(--c-accent)}
+.timeline .tl-leg{grid-column:1 / -1;margin:0 0 8px 46px;color:var(--c-accent)}
 .tl-dot{grid-column:1;width:34px;height:34px;border-radius:50%;background:#fff;border:2px solid var(--c-accent);position:relative;z-index:1}
 .tl-row.passed .tl-dot{background:var(--c-accent)}
 .tl-row.last .tl-dot{box-shadow:0 0 0 4px color-mix(in srgb,var(--c-accent) 22%,transparent)}
