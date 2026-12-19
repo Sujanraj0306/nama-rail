@@ -5,7 +5,7 @@ import { CallReminderCard } from './CallReminder';
 import { deviceId } from './device';
 import { loadConfig } from './flags';
 import { tripTimes } from './flow';
-import { dayTime, type Lang, LEVEL_UI } from './i18n';
+import { time, type Lang, LEVEL_UI } from './i18n';
 import { alertsText } from './i18n-alerts';
 import { shellText } from './i18n-shell';
 import { Icon } from './Icon';
@@ -75,15 +75,64 @@ function PushSwitch({ token, lang }: { token: string; lang: Lang }) {
   );
 }
 
+const WEATHER = new Set(['fog', 'rain', 'storm', 'heat', 'snow', 'landslide', 'flood']);
+const istDay = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+/** Day heading for a notification: Today, Yesterday, or the date (India time). */
+export function dayLabel(t: number, now: number, lang: Lang): string {
+  const a = alertsText(lang), d = istDay(t);
+  if (d === istDay(now)) return a.today;
+  if (d === istDay(now - 86_400_000)) return a.yesterday;
+  return new Date(t).toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+}
+
+/** Notifications newest first, in day groups (a group keeps the newest-first order). */
+export function groupByDay<T extends { time: number }>(list: T[], now: number, lang: Lang): { day: string; items: T[] }[] {
+  const out: { day: string; items: T[] }[] = [];
+  for (const x of [...list].sort((p, q) => q.time - p.time)) {
+    const day = dayLabel(x.time, now, lang);
+    const last = out[out.length - 1];
+    if (last && last.day === day) last.items.push(x); else out.push({ day, items: [x] });
+  }
+  return out;
+}
+
+function Notice({ x, lang }: { x: Alert; lang: Lang }) {
+  const a = alertsText(lang);
+  const arrival = x.kind === 'arrival', weather = WEATHER.has(x.kind);
+  const ui = arrival ? null : LEVEL_UI[x.to];
+  const label = arrival ? a.kindArrival : weather ? a.kindWeather : ui?.[lang];
+  const icon = arrival ? 'pin' : weather ? x.kind : null;
+  return (
+    <li>
+      <a className="al-item" {...linkTo(`/t/${x.token}`)} style={ui ? { borderLeftColor: ui.color } : undefined}>
+        <span className="al-ic" style={ui ? { background: ui.tint, color: ui.ink } : undefined}>
+          {icon ? <Icon name={icon as any} size={17} /> : <span className="dot" style={{ background: ui?.color }} />}
+        </span>
+        <span className="al-txt">
+          <span className="al-top">{label && <b style={ui ? { color: ui.ink } : undefined}>{label}</b>}{x.demo && <span className="chip cream al-sample">{a.sample}</span>}<time>{time(x.time, lang)}</time></span>
+          <span className="al-reason">{x.reason}</span>
+          <span className="al-trip">{x.title}<Icon name="chevron" size={14} /></span>
+        </span>
+      </a>
+    </li>
+  );
+}
+
 /**
- * Alerts tab (/alerts): every alert of this user's trips, newest first (level colour, time, reason), then each trip's
- * reminder switches (trip alerts on this phone, wake-up call, WhatsApp updates). The same switches as on the trip screen.
+ * Alerts tab (/alerts), a notification center. Top: the past notifications of all this user's trips (phone + account),
+ * newest first, grouped by day; a tap opens the trip. Bottom: alert settings, the switches of each current or upcoming
+ * trip (trip alerts on this phone, call before my station, WhatsApp updates). The same switches as on the trip screen.
  */
 export function Alerts({ lang }: { lang: Lang }) {
   const a = alertsText(lang), s = shellText(lang);
   const rows = useTripViews();
-  const alerts: Alert[] = (rows ?? []).flatMap((r) => (r.view?.alerts ?? []).map((x) => ({ ...x, token: r.token, title: r.title, demo: r.demo })))
-    .sort((x, y) => y.time - x.time);
+  const alerts: Alert[] = (rows ?? []).flatMap((r) => (r.view?.alerts ?? []).map((x) => ({ ...x, token: r.token, title: r.title, demo: r.demo })));
+  const groups = groupByDay(alerts, Date.now(), lang);
+  const active = (rows ?? []).filter((r) => {
+    const end = r.view ? tripTimes(r.view).lastArr : 0;
+    return !(r.view && end > 0 && r.view.now > end + 3_600_000);
+  });
   return (
     <main className="alerts-page">
       <h1 className="page-h">{s.alertsTitle}</h1>
@@ -98,52 +147,35 @@ export function Alerts({ lang }: { lang: Lang }) {
       )}
       {rows && rows.length > 0 && <>
         <section className="al-sec" aria-labelledby="al-latest">
-          <h2 id="al-latest" className="sec-h">{a.latest}</h2>
-          <p className="small muted">{a.latestSub}</p>
-          {alerts.length === 0 ? <p className="card slim muted">{a.noAlerts}</p> : (
-            <ul className="al-list">
-              {alerts.map((x, i) => {
-                const ui = x.kind === 'arrival' ? null : LEVEL_UI[x.to];
-                return (
-                  <li key={`${x.token}-${i}`} className="al-item" style={ui ? { borderLeftColor: ui.color } : undefined}>
-                    <span className="al-ic" style={ui ? { background: ui.tint, color: ui.ink } : undefined}>
-                      {ui ? <span className="dot" style={{ background: ui.color }} /> : <Icon name="pin" size={16} />}
-                    </span>
-                    <div className="al-txt">
-                      <div className="al-top">{ui && <b style={{ color: ui.ink }}>{ui[lang]}</b>}{x.demo && <span className="chip cream al-sample">{a.sample}</span>}<time>{dayTime(x.time, lang)}</time></div>
-                      <p>{x.reason}</p>
-                      <a className="al-trip" {...linkTo(`/t/${x.token}`)}>{x.title}</a>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          <h2 id="al-latest" className="sec-h">{a.history}</h2>
+          <p className="small muted">{a.historySub}</p>
+          {groups.length === 0 ? <p className="card slim muted al-empty">{a.noAlerts}</p> : groups.map((g) => (
+            <div key={g.day} className="al-day">
+              <h3 className="al-day-h">{g.day}</h3>
+              <ul className="al-list">{g.items.map((x, i) => <Notice key={`${x.token}-${x.time}-${i}`} x={x} lang={lang} />)}</ul>
+            </div>
+          ))}
         </section>
         <section className="al-sec" aria-labelledby="al-trips">
-          <h2 id="al-trips" className="sec-h">{a.perTrip}</h2>
-          <p className="small muted">{a.perTripSub}</p>
-          {rows.map((r) => {
-            const end = r.view ? tripTimes(r.view).lastArr : 0;
-            const over = !!r.view && end > 0 && r.view.now > end + 3_600_000;
-            return (
-              <article key={r.token} className="card al-trip-card" aria-label={r.title}>
-                <header className="al-trip-h">
-                  <Icon name="trainFront" size={20} />
-                  <b>{r.title}</b>
-                  {r.demo && <span className="chip cream al-sample">{a.sample}</span>}
-                  {over && <span className="chip">{a.ended}</span>}
-                  <a className="link al-open" {...linkTo(`/t/${r.token}`)}>{a.openTrip}<Icon name="chevron" size={16} /></a>
-                </header>
-                {r.err && <p className="small muted">{a.loadFailed}</p>}
-                {r.view && !over && <div className="al-switches">
-                  <PushSwitch token={r.token} lang={lang} />
-                  <CallReminderCard token={r.token} value={r.view.callReminder} lang={lang} />
-                  <WhatsAppUpdates token={r.token} lang={lang} />
-                </div>}
-              </article>
-            );
-          })}
+          <h2 id="al-trips" className="sec-h">{a.alertSettings}</h2>
+          <p className="small muted al-per-trip"><Icon name="info" size={15} /> {a.setPerTrip}</p>
+          {active.length === 0 && <p className="card slim muted">{a.noActive}</p>}
+          {active.map((r) => (
+            <article key={r.token} className="card al-trip-card" aria-label={r.title}>
+              <header className="al-trip-h">
+                <Icon name="trainFront" size={20} />
+                <b>{r.title}</b>
+                {r.demo && <span className="chip cream al-sample">{a.sample}</span>}
+                <a className="link al-open" {...linkTo(`/t/${r.token}`)}>{a.openTrip}<Icon name="chevron" size={16} /></a>
+              </header>
+              {r.err && <p className="small muted">{a.loadFailed}</p>}
+              {r.view && <div className="al-switches">
+                <PushSwitch token={r.token} lang={lang} />
+                <CallReminderCard token={r.token} value={r.view.callReminder} lang={lang} />
+                <WhatsAppUpdates token={r.token} lang={lang} />
+              </div>}
+            </article>
+          ))}
         </section>
       </>}
     </main>

@@ -16,6 +16,18 @@ const en = {
   offlineNone: 'No map saved yet: open a trip while online.',
   privacyData: 'Privacy and your data', privacySub: 'What we keep, for how long, and who helps us.', open: 'Open',
   profile: 'Profile', mobile: 'Mobile number', email: 'Email',
+  history: 'Past notifications', historySub: 'Every alert of your trips, newest first. Tap one to open its trip.',
+  today: 'Today', yesterday: 'Yesterday', alertSettings: 'Alert settings',
+  setPerTrip: 'These switches are set on each trip. Only current and upcoming trips are shown.',
+  noActive: 'No current or upcoming trip. Switches show up here when you add one.',
+  kindArrival: 'Your station is coming', kindWeather: 'Weather on the route',
+  appSec: 'App', language: 'Language', languageSub: 'Also on the top bar of every screen.',
+  notifSec: 'Notifications', notifTitle: 'Notifications on this phone', notifOn: 'Allowed. Trip alerts can reach this phone.',
+  notifOff: 'Not allowed yet. Turn on to get alerts when a level changes.', notifDenied: 'Blocked in the browser settings. Allow notifications for this site there.',
+  notifNone: 'This browser has no notifications. Add Nama Rail to your home screen.', enable: 'Turn on',
+  remindersTitle: 'Call and WhatsApp reminders', remindersSub: 'Set on each trip, on the Alerts tab or on the trip screen.', openAlerts: 'Alerts',
+  trainSec: 'On the train', waSec: 'WhatsApp', waTrial: 'WhatsApp updates are in limited testing. Turn them on for a trip on the Alerts tab.',
+  offlineMaps: 'Save maps for offline',
 };
 export type AlertsDict = typeof en;
 const hi: AlertsDict = {
@@ -33,5 +45,17 @@ const hi: AlertsDict = {
   offlineNone: 'अभी कोई नक्शा सेव नहीं: ऑनलाइन रहते हुए कोई यात्रा खोलें।',
   privacyData: 'प्राइवेसी और आपका डेटा', privacySub: 'हम क्या रखते हैं, कितने समय तक, और कौन मदद करता है।', open: 'खोलें',
   profile: 'प्रोफ़ाइल', mobile: 'मोबाइल नंबर', email: 'ईमेल',
+  history: 'पिछली सूचनाएँ', historySub: 'आपकी यात्राओं के सभी अलर्ट, नए पहले। यात्रा खोलने के लिए टैप करें।',
+  today: 'आज', yesterday: 'कल', alertSettings: 'अलर्ट सेटिंग',
+  setPerTrip: 'ये स्विच हर यात्रा पर अलग से लगते हैं। सिर्फ़ चल रही और आने वाली यात्राएँ दिखती हैं।',
+  noActive: 'कोई चल रही या आने वाली यात्रा नहीं। यात्रा जोड़ने पर स्विच यहाँ दिखेंगे।',
+  kindArrival: 'आपका स्टेशन आने वाला है', kindWeather: 'रास्ते का मौसम',
+  appSec: 'ऐप', language: 'भाषा', languageSub: 'हर स्क्रीन के ऊपर की पट्टी में भी।',
+  notifSec: 'सूचनाएँ', notifTitle: 'इस फ़ोन पर सूचनाएँ', notifOn: 'अनुमति है। यात्रा के अलर्ट इस फ़ोन पर आ सकते हैं।',
+  notifOff: 'अभी अनुमति नहीं। स्तर बदलने पर अलर्ट के लिए चालू करें।', notifDenied: 'ब्राउज़र सेटिंग में बंद है। वहाँ इस साइट की सूचनाएँ चालू करें।',
+  notifNone: 'इस ब्राउज़र में सूचनाएँ नहीं हैं। Nama Rail को होम स्क्रीन पर जोड़ें।', enable: 'चालू करें',
+  remindersTitle: 'कॉल और WhatsApp रिमाइंडर', remindersSub: 'हर यात्रा पर अलग से, अलर्ट टैब या यात्रा स्क्रीन पर।', openAlerts: 'अलर्ट',
+  trainSec: 'ट्रेन में', waSec: 'WhatsApp', waTrial: 'WhatsApp अपडेट सीमित जाँच में हैं। अलर्ट टैब पर किसी यात्रा के लिए चालू करें।',
+  offlineMaps: 'ऑफ़लाइन के लिए नक्शे सेव करें',
 };
 export const alertsText = (lang: Lang): AlertsDict => (lang === 'hi' ? hi : en);

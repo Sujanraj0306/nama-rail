@@ -48,7 +48,7 @@ export default function App() {
       {/* Account tab: sign in / profile, privacy, delete my data (the old header menu) */}
       {page === '/account' && <main className="account-page">
         <h1 className="page-h">{s.accountTitle}</h1><p className="muted">{s.accountSub}</p>
-        <AccountPanel lang={lang} />
+        <AccountPanel lang={lang} onLang={setLang} />
       </main>}
       {page === '/login' && <Login lang={lang} />}
       {page === '/privacy' && <Privacy lang={lang} />}

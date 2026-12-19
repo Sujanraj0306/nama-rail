@@ -91,3 +91,17 @@
 .acct-list .acct-row{min-height:0;margin:0}
 .acct-list label.acct-row{padding:14px 0!important;min-height:0!important}
 .acct-panel .item{text-align:left;justify-content:flex-start!important}.acct-panel .item>.ic{flex:none}
+/* Alerts notification center: day groups, whole notification is a link to its trip */
+.al-day{display:flex;flex-direction:column;gap:var(--sp-2)}
+.al-day-h{font-size:var(--fs-sm);font-weight:var(--fw-semibold);color:var(--c-mute);text-transform:uppercase;letter-spacing:.04em;margin:var(--sp-2) 0 0}
+a.al-item{text-decoration:none;color:inherit}
+a.al-item:active{background:var(--c-page)}
+.al-reason{margin:0;font-size:var(--fs-sm);color:var(--c-ink2);line-height:1.45}
+.al-per-trip{display:flex;gap:6px;align-items:flex-start}
+.al-per-trip .ic{flex:none;margin-top:2px;color:var(--c-accent)}
+/* Account settings rows with a cream action button or a switch */
+.acct-row>.secondary,.acct-row>.acct-lang{flex:none}
+.acct-row>.secondary{min-height:40px;padding:8px 14px}
+.acct-lang{display:flex;gap:4px;background:var(--c-chip);border-radius:12px;padding:3px}
+.acct-lang button{min-height:36px;padding:6px 12px;border-radius:9px;background:transparent;color:var(--c-ink2);font-size:var(--fs-sm);box-shadow:none}
+.acct-lang button.on{background:var(--c-card);color:var(--c-ink);font-weight:var(--fw-semibold)}
