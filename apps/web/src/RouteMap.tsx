@@ -194,8 +194,7 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
     d.dataset.lat = pt[1].toFixed(6); d.dataset.lon = pt[0].toFixed(6); d.dataset.kind = kind;
     if (train?.bearing !== undefined) { d.dataset.bearing = String(train.bearing); d.style.setProperty('--brg', `${train.bearing}deg`); d.classList.add('dir'); }
     d.setAttribute('aria-label', label || 'Train'); d.title = label || 'Train';
-    glide({ lat: pt[1], lon: pt[0], km: train?.km, legId: train?.legId });
-    paintProgress();
+    glide({ lat: pt[1], lon: pt[0], km: train?.km, legId: train?.legId }); // greys what is passed once it gets there
     followTrain(pt, first);
     placeLabel();
   }
@@ -204,14 +203,15 @@ export function RouteMap({ legs, now, progress, runningLegId, junctions = [], po
     cancelAnimationFrame(raf.current);
     const from = shown.current;
     const put = (p: Shown) => { shown.current = p; mk.setLngLat([p.lon, p.lat]); };
-    if (!from || reducedMotion() || distKm(from.lat, from.lon, to.lat, to.lon) > GLIDE_MAX_KM) { put(to); return; }
-    if (from.lat === to.lat && from.lon === to.lon) return;
+    // the grey line behind the train catches up when the icon arrives, never ahead of it
+    if (!from || reducedMotion() || distKm(from.lat, from.lon, to.lat, to.lon) > GLIDE_MAX_KM) { put(to); paintProgress(); return; }
+    if (from.lat === to.lat && from.lon === to.lon) { paintProgress(); return; }
     // along the track when both places are on the same leg's track, else in a straight line
     const tr = train?.track && from.legId === to.legId && from.km !== undefined && to.km !== undefined ? train.track : undefined;
     const t0 = performance.now();
     const step = (t: number) => {
       const f = ease(Math.min(1, (t - t0) / GLIDE_MS));
-      if (f >= 1) { put(to); return; }
+      if (f >= 1) { put(to); paintProgress(); return; }
       if (tr) { const p = pointAt(tr, from.km! + (to.km! - from.km!) * f); put({ lat: p.lat, lon: p.lon, km: p.km, legId: to.legId }); }
       else put({ lat: from.lat + (to.lat - from.lat) * f, lon: from.lon + (to.lon - from.lon) * f, legId: to.legId });
       raf.current = requestAnimationFrame(step);
