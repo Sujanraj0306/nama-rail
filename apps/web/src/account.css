@@ -119,3 +119,6 @@ dialog.sheet::backdrop{background:var(--c-scrim)}
 .station-alarm h1{margin:0;font-size:2rem;line-height:1.2}
 .station-alarm p{margin:0;font-size:1.1rem}
 .station-alarm .primary{max-width:320px;background:#fff;color:var(--c-primary-d)}
+.sheet-body{display:flex;flex-direction:column;gap:12px}
+button.item.danger{background:none;border:0;color:var(--c-danger)}
+button.item.danger:hover{background:var(--c-danger-50)}
