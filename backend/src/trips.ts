@@ -631,6 +631,14 @@ function dataNoteCodes(t: TripMeta): ('liveDown' | 'timetable2016')[] | undefine
   return codes.length ? codes : undefined;
 }
 
+/** Platform at a station: the live feed's, else the timetable's (`live: false`); undefined when neither gives one. */
+function platformAt(o: Observation | undefined, l: TripLeg, code: string): { no: string; live: boolean } | undefined {
+  const live = o?.platforms?.[code];
+  if (live) return { no: live, live: true };
+  const sched = l.stops?.find((s) => s.code === code)?.platform;
+  return sched ? { no: sched, live: false } : undefined;
+}
+
 /** Public view: never includes PNRs or phone numbers. */
 export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
   const latestBy = (trainNo: string) => ev.obs.filter((o) => o.trainNo === trainNo).sort((a, b) => b.at - a.at)[0];
@@ -642,7 +650,10 @@ export function view(t: TripMeta, ev: Awaited<ReturnType<typeof evaluate>>) {
     token: t.token, code: t.code, family: t.family, demo: !!t.demo, speed: t.demo ? DEMO_SPEED : 1, now: ev.now, lang: t.lang, level: ev.result.level,
     legs: t.legs.map((l) => { const o = latestBy(l.trainNo); return { id: l.id, pnr: l.pnr ? maskPnr(l.pnr) : undefined, trainNo: l.trainNo, trainName: l.trainName, from: l.from, to: l.to, fromName: station(l.from)?.name, toName: station(l.to)?.name, schedDep: l.schedDep, schedArr: l.schedArr, stops: l.stops?.map(({ code, name, lat, lon, arr, dep }) => ({ code, name, lat, lon, arr, dep })), delayMin: o?.delayMin, source: o?.source, dataAt: o?.at, cancelled: o?.cancelled,
       scheduleSource: t.demo ? 'demo' : l.scheduleSource, checkedAt: t.demo ? undefined : l.checkedAt,
-      history: t.demo ? undefined : l.history }; }),
+      history: t.demo ? undefined : l.history,
+      // last halt reached and platforms: only what the live feed or the timetable says, never a guess
+      lastStn: o?.lastStn ? { code: o.lastStn, name: station(o.lastStn)?.name ?? l.stops?.find((s) => s.code === o.lastStn)?.name ?? o.lastStn, at: o.at } : undefined,
+      platformFrom: platformAt(o, l, l.from), platformTo: platformAt(o, l, l.to) }; }),
     connections: ev.result.connections,
     alerts: t.alerts.slice(-10),
     /** stations still ahead where the passenger gets down (none after a missed change) */

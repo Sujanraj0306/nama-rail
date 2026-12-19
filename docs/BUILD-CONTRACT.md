@@ -137,6 +137,9 @@ Every unit builds against this file. If you must change a shape here, keep it ba
   avgArrDelayMin?, from, to, stations? }`: the train's average delays over its last 3 months (RailKit `getTrainDelays`,
   fetched by the tick once per leg, cached a day per train, retried every 12 h when unknown; `stations` = average arrival
   delay at this leg's stops). Live status (`trackTrainV2`) stops say `arrived` for reached stops and may carry `platform`.
+  `legs[].lastStn?: { code, name, at }` (last halt the live feed says the train reached) and `legs[].platformFrom?` /
+  `platformTo?: { no, live }`: the live feed's platform at the passenger's stations, else the timetable's (`live: false`,
+  RailKit train info); absent when neither gives one (never guessed).
   New, optional (Group 5): `weather?: { level: 'none'|'watch'|'warning', items: [{ legId, kind: 'fog'|'rain'|'storm'|'heat'|'snow',
   level: 'watch'|'warning', place, at (epoch ms, the hour), text, textHi }], checkedAt, credit: 'Weather data by Open-Meteo.com',
   sample?: true }`. Absent before the first check (or right after the trains changed); `level` is the worst item; items an

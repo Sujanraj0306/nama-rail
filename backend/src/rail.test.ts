@@ -5,7 +5,7 @@ const sdk = vi.hoisted(() => ({ configure: vi.fn(), checkPNRStatus: vi.fn(), get
 vi.mock('railkit', () => sdk);
 vi.mock('./db', () => import('./testing/memdb'));
 import { store } from './testing/memdb';
-import { availability, fare, legFromPnr, within, liveFeed, parseBetween, parsePnr, parseSchedule, parseTrack, pnrDate, pnrStatus, schedule, seats, trainsBetween } from './rail';
+import { availability, fare, legFromPnr, within, liveFeed, platformOf, parseBetween, parsePnr, parseSchedule, parseTrack, pnrDate, pnrStatus, schedule, seats, trainsBetween } from './rail';
 
 // Real RailKit responses (fixtures/railkit/*.json) unless the file name says synthetic.
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/railkit/${name}`, import.meta.url), 'utf8'));
@@ -116,6 +116,15 @@ describe('live status (trackTrainV2)', () => {
     expect(parseTrack('12637', '2026-12-18', withActual, IST('2026-12-19T02:15:00'))!.delayMin).toBe(21);
     // finished run (isLive false): no reading
     expect(parseTrack('12637', '2026-12-18', d, IST('2026-12-19T08:23:00'))).toBeNull();
+    // last halt reached and the passenger's platforms, as the feed gives them (Egmore 4; Madurai has none in this answer)
+    expect(o.lastStn).toBe('TPJ');
+    const pf = parseTrack('12637', '2026-12-18', mid, IST('2026-12-19T02:15:00'), { from: 'MS', to: 'TBM' })!;
+    expect(pf.platforms).toEqual({ MS: '4', TBM: '7' });
+  });
+  it('platforms: the timetable\'s per stop; 0, blanks and dashes are not platforms', () => {
+    const s = parseSchedule(fx('info-12637.scale.json').data, '2026-12-18')!;
+    expect(s.stops.find((x) => x.code === 'MS')?.platform).toBe('4');
+    expect(platformOf(0)).toBeUndefined(); expect(platformOf('--')).toBeUndefined(); expect(platformOf(' ')).toBeUndefined(); expect(platformOf('1A')).toBe('1A');
   });
   it('not started is null; cancelled is flagged; feed delay used when no stop has times; New Year rollover', () => {
     expect(parseTrack('1', '2026-12-17', { route: [route[3]] }, 1)).toBeNull();
