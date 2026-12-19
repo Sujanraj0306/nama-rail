@@ -1,0 +1,93 @@
+/* Trip screen (Figma 1-trip-overview, 3-map-tab, 4-more-tab): tabs Overview / Map / Tickets / More. Theme: theme.css. */
+.trip-screen{display:flex;flex-direction:column;gap:var(--sp-3)}
+.trip-screen [hidden]{display:none!important}
+.trip-screen .seg-tabs{position:sticky;top:0;z-index:5;margin:0 calc(-1 * var(--sp-1));padding:var(--sp-1);background:var(--c-page)}
+.ov-top,.ov-body,.tab-panel,.trip-tickets,.trip-more,.actions{display:flex;flex-direction:column;gap:var(--sp-3)}
+
+/* status + arrival card: "● On track" left, "4:40 pm · Get off at Erode" right, coloured by the risk level */
+.level.status-card{border-radius:var(--r-card);padding:var(--sp-4);gap:var(--sp-1);background:color-mix(in srgb,var(--lv-tint) 60%,#fff);border:1px solid color-mix(in srgb,var(--lv) 28%,#fff);box-shadow:var(--shadow-card)}
+.status-card .sc-row{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--sp-3)}
+.status-card .sc-main{min-width:0;display:flex;flex-direction:column;gap:2px}
+.level.status-card h1{display:flex;align-items:center;gap:8px;margin:0;font-size:var(--fs-2xl);font-weight:var(--fw-bold);letter-spacing:-.02em;line-height:1.2;color:var(--lv-ink)}
+.status-card .sc-dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--lv)}
+.status-card .sc-main p{font-size:var(--fs-xs);font-weight:var(--fw-semibold);letter-spacing:.03em;text-transform:uppercase;color:var(--c-mute)}
+.status-card .sc-main p:lang(hi){text-transform:none;letter-spacing:0}
+.status-card .sc-arr{flex:none;display:flex;flex-direction:column;align-items:flex-end;text-align:right;gap:2px;max-width:50%}
+.status-card .sc-arr b{font-size:var(--fs-time);font-weight:var(--fw-bold);color:var(--c-ink);letter-spacing:-.02em;line-height:1.15}
+.status-card .sc-arr span{font-size:var(--fs-sm);color:var(--c-ink2);font-weight:var(--fw-medium)}
+.level.status-card>small{font-size:var(--fs-xs)}
+.level.status-card>p{font-size:var(--fs-sm)}
+.status-card.arrived h1{font-size:var(--fs-xl)}
+.status-card.arrived h1 .ic{display:none}
+.planb-hot{border-radius:var(--r-card)}
+
+/* the one map: preview on Overview ("Open map"), large on the Map tab with its buttons under it */
+.trip-map .map{border-radius:var(--r-card);overflow:hidden;border:1px solid var(--c-line)}
+.trip-map .map-box.preview .map-label{top:auto;bottom:10px}
+.map-open{position:absolute;top:10px;left:10px;z-index:3;min-height:36px;padding:6px 14px;border-radius:var(--r-chip);background:#fff;color:var(--c-accent);font-size:var(--fs-sm);font-weight:var(--fw-semibold);border:1px solid var(--c-line);box-shadow:0 2px 8px rgba(28,45,65,.14)}
+.map-open:hover{background:var(--c-chip)}
+.trip-map .map-box.full .map-label{top:10px;bottom:auto}
+.trip-map .map-box.full .map-label.low{top:auto;bottom:70px}
+.map-ctrls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-2);margin-top:var(--sp-2)}
+.map-ctrl{min-height:48px;padding:8px 6px;border-radius:var(--r-btn);background:#fff;color:var(--c-accent);font-size:var(--fs-sm);font-weight:var(--fw-semibold);border:1px solid var(--c-line);box-shadow:var(--shadow-card);gap:6px;white-space:nowrap}
+.map-ctrl.on{background:var(--c-chip);border-color:var(--c-chip-line)}
+.map-ctrl:hover{background:var(--c-chip)}
+
+/* Map tab: vertical station timeline (passed stations filled) */
+.tl-wrap{display:flex;flex-direction:column;gap:var(--sp-2);scroll-margin-top:72px}
+.timeline{list-style:none;margin:0;padding:var(--sp-4) var(--sp-4) var(--sp-2);background:transparent}
+.tl-row{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr) auto;column-gap:var(--sp-3);align-items:start;padding-bottom:22px}
+.tl-row:last-child{padding-bottom:0}
+.tl-row::before{content:'';position:absolute;left:15px;top:20px;bottom:-2px;width:4px;background:var(--c-timeline);border-radius:2px}
+.tl-row:last-child::before{display:none}
+.tl-leg{grid-column:1 / -1;margin:0 0 8px 46px;color:var(--c-accent)}
+.tl-dot{grid-column:1;width:34px;height:34px;border-radius:50%;background:#fff;border:2px solid var(--c-accent);position:relative;z-index:1}
+.tl-row.passed .tl-dot{background:var(--c-accent)}
+.tl-row.last .tl-dot{box-shadow:0 0 0 4px color-mix(in srgb,var(--c-accent) 22%,transparent)}
+.tl-txt{grid-column:2;display:flex;flex-direction:column;gap:2px;min-width:0;padding-top:2px}
+.tl-txt b{font-size:var(--fs-lg);font-weight:var(--fw-bold);color:var(--c-ink);overflow-wrap:anywhere;line-height:1.25}
+.tl-sub{font-size:var(--fs-sm);color:var(--c-mute)}
+.tl-row.last .tl-sub{color:var(--c-accent);font-weight:var(--fw-semibold)}
+.tl-row.passed:not(.last) .tl-txt b{color:var(--c-ink2)}
+.tl-time{grid-column:3;font-size:var(--fs-md);font-weight:var(--fw-bold);color:var(--c-ink);padding-top:4px;white-space:nowrap}
+.tl-note{display:flex;align-items:center;gap:6px;padding:0 var(--sp-1)}
+
+/* Overview cards */
+.travel-opts{gap:var(--sp-2)}
+.travel-opts h3{font-size:var(--fs-lg);color:var(--c-ink)}
+.switch-card .toggle,.call-reminder .toggle,.wa-updates .toggle{display:flex}
+.switch-card .toggle>span{display:flex;flex-direction:column;gap:2px}
+.switch-card .sw-over{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);font-weight:var(--fw-semibold)}
+.switch-card b{font-size:var(--fs-md)}
+.switch-card .sw-sub{font-size:var(--fs-sm);color:var(--c-mute)}
+/* Wake-up call on: the same green "on" card (CallReminderCard's own switch) */
+.call-reminder:has(>.toggle input:checked){background:var(--c-primary-card);border-color:var(--c-primary-card);color:#fff}
+.call-reminder:has(>.toggle input:checked) .muted,.call-reminder:has(>.toggle input:checked) small{color:rgba(255,255,255,.85)}
+.call-reminder:has(>.toggle input:checked) input[type=checkbox]:checked{background:#1F4E47}
+.call-reminder:has(>.toggle input:checked) .secondary{background:#fff}
+.actions .tiles{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3)}
+.actions .tile{min-height:96px;border-radius:var(--r-card)}
+.actions .tile .ib{background:var(--c-chip);color:var(--c-accent)}
+.review-card{gap:var(--sp-3)}
+.review-card h3{font-size:var(--fs-lg)}
+.review-card .stars button{padding:4px 6px}
+.ov-body .delete-trip{align-self:flex-start;color:var(--c-mute)}
+
+/* Tickets tab */
+.ticket-card{gap:var(--sp-2)}
+.tc-head{display:flex;align-items:flex-start;gap:var(--sp-3)}
+.tc-ic{flex:none;width:40px;height:40px;border-radius:var(--r-chip);display:grid;place-items:center;background:var(--c-chip);color:var(--c-accent)}
+.tc-id{flex:1;min-width:0}.tc-id h3{font-size:var(--fs-md);overflow-wrap:anywhere}.tc-id .over{font-size:11px}
+.tc-head .chip{flex:none;min-height:28px;padding:4px 10px;font-size:var(--fs-xs)}
+.tc-route{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--c-ink)}.tc-route .ic{color:var(--c-accent)}
+.tc-pnr{font-weight:var(--fw-semibold);color:var(--c-ink2)}
+.tool-add{flex-direction:row!important;align-items:center;text-align:left;gap:var(--sp-3)!important;color:var(--c-ink);cursor:pointer;min-height:64px;font:inherit}
+.tool-add:hover{background:var(--c-chip)}
+.tool-add .tool-txt{flex:1;display:flex;flex-direction:column;gap:2px}
+.tool-add .tool-txt b{font-size:var(--fs-md)}.tool-add .tool-txt span{font-size:var(--fs-sm);color:var(--c-mute);font-weight:var(--fw-regular)}
+.tool-add>.ic{color:var(--c-mute)}
+.add-more.in-sheet{display:flex;flex-direction:column;gap:var(--sp-3)}
+
+/* More tab */
+.trip-more .tool-row .secondary{min-width:96px;justify-content:center}
+.trip-more .tool-row .secondary:disabled{opacity:.5}
