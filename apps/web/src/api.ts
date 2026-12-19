@@ -1,6 +1,7 @@
 import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
 import type { ArrivalView, ConnectionResult, Level, TransferInfo } from '@nama/engine';
 import { authHeader, refreshSession } from './session';
+import { simAllowed } from './gps';
 
 export type ScheduleSource = 'live' | 'railkit' | 'timetable2016' | 'demo';
 export interface LegView {
@@ -23,6 +24,7 @@ export interface TripView { token: string; code: string; /** read-only token for
   tracking?: { from: number; started: boolean };
   /** honest note when live data failed or the 2016 timetable was used; dataNotes: the same as codes (for Hindi) */
   dataNote?: string; dataNotes?: ('liveDown' | 'timetable2016')[];
+  /** the running train's place from RailKit's Live Train Map, only when its snapshot is under 15 min old */
   position?: PositionView;
   /** weather watch along the route (Open-Meteo; the demo: a sample). Never part of `level`. */
   weather?: WeatherView }
@@ -100,25 +102,54 @@ export interface Created { token: string; code: string; warnings: string[]; trip
 /** An API error with its HTTP status (404: the trip is gone, e.g. merged into another). */
 export class ApiError extends Error { constructor(message: string, public status: number, public code?: string, public params?: Record<string, string>) { super(message); } }
 
-async function req<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
+async function req<T>(method: string, path: string, body?: unknown, retried = false, timeoutMs?: number): Promise<T> {
   const auth = await authHeader(); // signed in (optional): trips created now are linked to the account
-  const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  if (r.status === 401 && auth.authorization && !retried && (await refreshSession())) return req<T>(method, path, body, true);
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(j.error ?? `Request failed (${r.status})`, r.status, j.code, j.params); // code: errText (i18n.ts) words it in Hindi
-  return j as T;
+  const ac = timeoutMs ? new AbortController() : undefined;
+  const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : undefined;
+  try {
+    const r = await fetch('/api' + path, { method, headers: { 'x-app-origin': location.origin, ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ac?.signal });
+    if (r.status === 401 && auth.authorization && !retried && (await refreshSession())) return req<T>(method, path, body, true, timeoutMs);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new ApiError(j.error ?? `Request failed (${r.status})`, r.status, j.code, j.params); // code: errText (i18n.ts) words it in Hindi
+    return j as T;
+  } finally { if (timer) clearTimeout(timer); }
 }
 
-/** A trip view, kept on the phone for when the network goes. */
-async function cachedView(path: string, key: string): Promise<{ view: TripView; offline: boolean; savedAt?: number }> {
+/**
+ * On a train the network rarely drops cleanly: requests hang for minutes or a gateway answers 502/504. A trip poll
+ * gives up after 12 s, and then (like with no network at all) the saved copy is used and the phone estimates.
+ */
+export const TRIP_TIMEOUT_MS = 12_000;
+/** Overlapping polls: start() numbers each one; use(n) is false for an answer older than one already used. */
+export function newestOnly() {
+  let started = 0, used = 0;
+  return { start: () => ++started, use: (n: number) => (n < used ? false : ((used = n), true)), isNewest: (n: number) => n >= used };
+}
+export function unreachable(e: unknown): boolean {
+  const name = (e as { name?: string } | null)?.name;
+  return e instanceof TypeError || name === 'AbortError' || name === 'TimeoutError' || (e instanceof ApiError && (e.status === 0 || e.status >= 500));
+}
+/** Dev only: `?simulateGps=1&blockNetwork=1` on localhost makes trip polls fail as if offline. */
+const blocked = () => typeof location !== 'undefined' && simAllowed(location.hostname, location.search) && new URLSearchParams(location.search).get('blockNetwork') === '1';
+
+/**
+ * A trip view, kept on the phone for when the network goes: every stop of every leg with its position and times, the
+ * last live delays, the connections and the alerts already sent (all in the view). savedAt: when it was fetched.
+ */
+async function cachedView(path: string, key: string): Promise<{ view: TripView; offline: boolean; savedAt: number }> {
+  const saved = () => idbGet<{ view: TripView; savedAt: number }>(key).catch(() => undefined);
+  if ((typeof navigator !== 'undefined' && navigator.onLine === false) || blocked()) {
+    const c = await saved();
+    if (c) return { view: c.view, offline: true, savedAt: c.savedAt };
+  }
   try {
-    const view = await req<TripView>('GET', path);
-    await idbSet(key, { view, savedAt: Date.now() });
-    return { view, offline: false };
+    const view = await req<TripView>('GET', path, undefined, false, TRIP_TIMEOUT_MS);
+    const savedAt = Date.now();
+    await idbSet(key, { view, savedAt }).catch(() => {}); // storage full or blocked: works while online
+    return { view, offline: false, savedAt };
   } catch (e) {
-    const cached = await idbGet<{ view: TripView; savedAt: number }>(key);
-    if (cached && !navigator.onLine) return { view: cached.view, offline: true, savedAt: cached.savedAt };
-    if (cached && e instanceof TypeError) return { view: cached.view, offline: true, savedAt: cached.savedAt };
+    const c = await saved();
+    if (c && (navigator.onLine === false || unreachable(e))) return { view: c.view, offline: true, savedAt: c.savedAt };
     throw e;
   }
 }

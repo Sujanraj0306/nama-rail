@@ -203,6 +203,8 @@ with sync_playwright() as pw:
     import account_steps; account_steps.run(p, ctx, BASE, step, lambda n: shot('a' + n))
     # ---- cross-unit wiring (integration): pop-up after the user's own trip, account trips in My trips, honest real-trip options
     import integration_steps; integration_steps.run(b, BASE, step, OUT, errs, TOMORROW)
+    # ---- offline tracking (g1-offline): GPS replay with the network cut moves the marker; back online, no alert twice
+    import offline_steps; offline_steps.run(b, BASE, step, OUT, errs)
 
     # ---- laptop layout
     lap = b.new_context(viewport={'width': 1280, 'height': 800}, geolocation={'latitude': 27.3, 'longitude': 79.1}, permissions=['geolocation'])

@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { arrivalText, type ArrivalState, type ConnectionResult, type Level, type MonitorState } from '@nama/engine';
-import { api, forgetTrip, LegView, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
+import { arrivalText, type ConnectionResult, type Level } from '@nama/engine';
+import { api, forgetTrip, LegView, newestOnly, rememberTrip, TripView, tripSummary, tripsAdded } from './api';
 import { checkedText, countdown, COUNTDOWN_TICK_MS, impossibleChange, istYmd, pretty, riskLine, short, tripTimes } from './flow';
 import { dayTime, Dict, errText, Lang, LEVEL_UI, mins, noteText, time } from './i18n';
-import { localArrivals, localEvaluate } from './offline';
+import { serverSig, simStartFor } from './offline';
 import { RouteMap, StopList } from './RouteMap';
+import { useGps } from './gps';
+import { markerLabel, useTracking } from './useTracking';
+import { OfflinePanel, OfflineReady, WakeLockToggle } from './OfflinePanel';
+import { prefetchRouteTiles, routeSig } from './tiles';
 import { Icon } from './Icon';
 import { navigate } from './nav';
 import { TrainForm, WARN_KEY } from './Tickets';
@@ -22,36 +26,43 @@ const lv = (l: Level) => ({ '--lv': LEVEL_UI[l].color, '--lv-tint': LEVEL_UI[l].
 export function Live({ token, t, lang, family }: { token: string; t: Dict; lang: Lang; family?: boolean }) {
   const [view, setView] = useState<TripView | null>(null);
   const [offline, setOffline] = useState<{ savedAt: number } | null>(null);
+  const [fetchedAt, setFetchedAt] = useState(() => Date.now());
   const [err, setErr] = useState('');
-  const [fix, setFix] = useState<{ lat: number; lon: number; at: number; speedKmh?: number } | null>(null);
   const [share, setShare] = useState(localStorage.getItem('nama:share') === '1');
   const [isNew, setIsNew] = useState(location.search.includes('new=1'));
   const [warn, setWarn] = useState<string[]>(() => { try { const w = JSON.parse(sessionStorage.getItem(WARN_KEY) ?? 'null'); return w?.token === token ? w.warnings : []; } catch { return []; } });
   const [toast, setToast] = useState('');
-  const localState = useRef<MonitorState | undefined>(undefined);
-  const localArr = useRef<ArrivalState | undefined>(undefined);
   const device = useDevice();
 
+  // polls overlap (the 30 s timer, the network coming back, a new train): an answer older than one already used is
+  // dropped, so a slow poll that times out after a newer one succeeded never puts the page back into offline mode
+  const polls = useRef(newestOnly()).current;
   async function load() {
+    const n = polls.start();
     try {
       const r = family ? await api.family(token) : await api.trip(token); // family: `token` is the read-only family token
-      setView(r.view); setOffline(r.offline ? { savedAt: r.savedAt! } : null); setErr('');
+      if (!polls.use(n)) return;
+      setView(r.view); setOffline(r.offline ? { savedAt: r.savedAt } : null); setErr(''); if (!r.offline) setFetchedAt(r.savedAt);
       if (!family) { const s = tripSummary(r.view, pretty); rememberTrip(token, s.title, { firstDep: s.firstDep, lastArr: s.lastArr, demo: s.demo }); }
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { if (polls.isNewest(n)) setErr(e.message); }
   }
   useEffect(() => { load(); const i = setInterval(load, view?.demo ? 5000 : 30000); return () => clearInterval(i); }, [token, view?.demo]);
   useEffect(() => { if (warn.length) sessionStorage.removeItem(WARN_KEY); }, []);
+  // the network went or came back: check at once (back online, the server's view replaces the phone's estimate)
+  useEffect(() => { const f = () => { load(); }; addEventListener('online', f); addEventListener('offline', f); return () => { removeEventListener('online', f); removeEventListener('offline', f); }; }, [token]);
 
-  // GPS while the page is open (works without internet)
-  useEffect(() => {
-    if (family || !('geolocation' in navigator)) return;
-    const id = navigator.geolocation.watchPosition((p) => setFix({ lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now(), speedKmh: p.coords.speed != null ? p.coords.speed * 3.6 : undefined }), () => {}, { enableHighAccuracy: true, maximumAge: 60_000, timeout: 30_000 });
-    return () => navigator.geolocation.clearWatch(id);
-  }, [family]);
+  // GPS while the page is open (works without internet); ?simulateGps=1 on localhost replays fixes along the route
+  const gps = useGps(!family, () => simStartFor(view, Date.now()));
+  const fix = gps.fix;
+  // the phone's own tracking: the server's view online, GPS and the saved trip offline (alerts never twice)
+  const tr = useTracking({ view, offline, fix, token, lang, fetchedAt, family, test: gps.simulated });
+  // while online, save the map tiles along the route for offline (once per route)
+  const sig = view ? routeSig(view) : '';
+  useEffect(() => { if (view && !family && !offline) prefetchRouteTiles(view, token); }, [sig, !!offline]);
 
-  // Opt-in anonymous position sharing, every 2 minutes
+  // Opt-in anonymous position sharing, every 2 minutes (never a replayed test fix)
   useEffect(() => {
-    if (!share || !fix || !view || offline || view.demo) return;
+    if (!share || !fix || fix.simulated || !view || offline || view.demo) return;
     const running = view.legs.find((l) => view.now >= l.schedDep && view.now <= l.schedArr + 3_600_000);
     if (!running) return;
     const k = 'nama:lastshare'; if (Date.now() - Number(localStorage.getItem(k) ?? 0) < 120_000) return;
@@ -63,22 +74,20 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
     <main><p className="error">{/not found/i.test(err) ? t.notFound : err}</p>
       <button className="secondary" onClick={() => { if (/not found/i.test(err)) forgetTrip(token); navigate('/'); }}><Icon name="back" size={16} />{lang === 'hi' ? 'होम' : 'Home'}</button></main>
   );
-  if (!view) return <main><div className="skeleton" /></main>;
+  if (!view || !tr) return <main><div className="skeleton" /></main>;
 
-  // offline: re-run the engine on the phone
-  let conns: ConnectionResult[] = view.connections;
-  let now = view.now, progress: number | undefined, runningLegId: string | undefined, srcLabel = '';
-  let arrivals = view.arrivals; // "your station is coming": the server's view, or offline the phone's GPS estimate
-  const running = view.legs.find((l) => now >= l.schedDep && now <= l.schedArr + (l.delayMin ?? 0) * 60_000 + 3_600_000);
-  runningLegId = running?.id;
+  // offline: the engine re-run on the phone (useTracking); online: the server's view with the clock moving
+  const conns: ConnectionResult[] = tr.conns;
+  const now = tr.now, runningLegId = tr.runningLegId;
+  let srcLabel = '';
+  const arrivals = tr.arrivals; // "your station is coming": the server's view, or offline the phone's GPS estimate
+  const running = view.legs.find((l) => l.id === runningLegId);
+  const last = view.legs[view.legs.length - 1];
+  const trackingNow = !family && (!!running || (!!view.tracking?.started && !!last && now <= last.schedArr + (last.delayMin ?? 0) * M + 3_600_000));
   if (offline) {
-    const r = localEvaluate(view, Date.now(), offline.savedAt, fix, localState.current);
-    localState.current = r.state; conns = r.result.connections; now = r.now; progress = r.progress; runningLegId = r.runningLegId;
-    srcLabel = r.source === 'gps' ? t.source.gps : t.source.estimate;
-    for (const a of r.alerts) navigator.serviceWorker?.ready.then((reg) => reg.showNotification(`Nama Rail · ${LEVEL_UI[a.to][lang]}`, { body: a.reason, tag: 'nama-local', icon: '/icon-192.png' })).catch(() => {});
-    // "your station is coming", from GPS; same tag as the server's push for that station, so never shown twice
-    const ar = localArrivals(view, r, fix, localArr.current); localArr.current = ar.state; arrivals = ar.arrivals;
-    for (const a of ar.alerts) navigator.serviceWorker?.ready.then((reg) => reg.showNotification(`${a.name} · ${a.minutes} ${lang === 'hi' ? 'मिनट' : 'min'}`, { body: arrivalText(a, lang), tag: `nama-/t/${token}?arrive=${a.code}`, icon: '/icon-192.png' })).catch(() => {});
+    srcLabel = tr.summary?.source === 'gps' ? t.posGps : t.posEstimate;
+  } else if (running && running.delayMin === undefined && !view.demo) {
+    srcLabel = `${t.posEstimate} · ${t.posEstimateSub}`; // no reading yet: never "Railway feed"
   } else if (running) {
     const age = running.dataAt ? Math.round((Date.now() - running.dataAt) / 60000) : undefined;
     srcLabel = `${(t.source as any)[running.source ?? 'feed'] ?? running.source}${age !== undefined && !view.demo ? ` · ${age} ${t.minAgo}` : ''}`;
@@ -105,16 +114,18 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
           <TripStatus view={view} now={now} t={t} lang={lang} family={family} onTrack={async () => { try { await api.track(token); await load(); } catch (e: any) { setToast(e.message); } }} />
           {view.dataNote && <div className="banner note"><Icon name="info" size={18} /><span>{lang === 'hi' && view.dataNotes?.length ? view.dataNotes.map((c) => noteText(c === 'timetable2016' ? 'tripTimetable2016' : c, '', lang)).join('। ') : view.dataNote}</span></div>}
           {conns.length ? <RiskLines conns={conns} legs={view.legs} token={token} t={t} lang={lang} family={family} /> : (
-            <section className="level" style={lv(view.level)}><h1>{running?.delayMin ? mins(running.delayMin, lang) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1><p>{view.legs[0]?.trainName}</p></section>
+            <HeadDelay delayMin={offline ? tr.summary?.delayMin : running?.delayMin} estimate={!!offline} name={view.legs[0]?.trainName} level={view.level} t={t} lang={lang} />
           )}
           <WeatherWatch weather={view.weather} now={now} t={t} lang={lang} />{/* weather watch: its own line, never part of the level */}
           {next && next.minutesAway <= 90 && !bannerShown && <p className="card slim arrive"><Icon name="pin" size={18} /><span><small className="over">{t.gettingDown}</small><br />{arrivalText({ name: next.name, minutes: next.minutesAway, final: next.final }, lang)}</span></p>}
           {srcLabel && <p className="src"><span className={`dot ${offline ? 'grey' : ''}`} />{srcLabel}</p>}
+          {offline && tr.summary && <OfflinePanel s={tr.summary} t={t} lang={lang} gpsError={gps.error} simulated={gps.simulated} />}
+          {trackingNow && <WakeLockToggle t={t} tracking={trackingNow}><OfflineReady view={view} token={token} t={t} lang={lang} /></WakeLockToggle>}
         </div>
 
         <div className="mapwrap">
-          <RouteMap legs={view.legs} now={now} progress={progress} runningLegId={runningLegId} junctions={junctions} estimated={!!offline} />
-          {offline && running && <StopList leg={running} now={now} />}
+          <RouteMap legs={view.legs} now={now} runningLegId={runningLegId} junctions={junctions} train={tr.marker && { ...tr.marker, label: markerLabel(tr.marker, t, lang) }} />
+          {offline && running && <StopList leg={running} now={now} delayMin={tr.summary?.delayMin} />}
         </div>
 
         <div className="col">
@@ -133,17 +144,32 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
               <Review view={view} t={t} />
             </div>
           )}
-          {view.alerts.length > 0 && (
-            <details className="card slim"><summary>{lang === 'hi' ? 'अलर्ट' : 'Alerts'} ({view.alerts.length})</summary>
+          {view.alerts.length + tr.localAlerts.length > 0 && (
+            <details className="card slim alerts"><summary>{lang === 'hi' ? 'अलर्ट' : 'Alerts'} ({view.alerts.length + tr.localAlerts.length})</summary>
+              {/* offline: the phone's own alerts first, labelled as estimates (gone once the server's view is back) */}
+              {tr.localAlerts.slice().reverse().map((a) => (
+                <p key={'l' + a.sig} className="alert local" data-sig={a.sig}>{a.kind === 'arrival' ? <Icon name="pin" size={14} /> : <span className="dot" style={{ background: LEVEL_UI[a.to ?? 'green'].color }} />}
+                  <span>{dayTime(a.time, lang)} · {a.arrival ? arrivalText(a.arrival, lang) : <><b>{LEVEL_UI[a.to ?? 'green'][lang]}</b> · {a.reason}</>} <span className="src-tag">{a.src === 'gps' ? t.posGps : t.posEstimate}</span></span></p>
+              ))}
               {view.alerts.slice().reverse().map((a, i) => a.kind === 'arrival'
-                ? <p key={i} className="alert"><Icon name="pin" size={14} /><span>{dayTime(a.time, lang)} · {a.reason}</span></p>
-                : <p key={i} className="alert"><span className="dot" style={{ background: LEVEL_UI[a.to].color }} /><span>{dayTime(a.time, lang)} · <b>{LEVEL_UI[a.to][lang]}</b> · {a.reason}</span></p>)}
+                ? <p key={i} className="alert" data-sig={serverSig(a)}><Icon name="pin" size={14} /><span>{dayTime(a.time, lang)} · {a.reason}</span></p>
+                : <p key={i} className="alert" data-sig={serverSig(a)}><span className="dot" style={{ background: LEVEL_UI[a.to].color }} /><span>{dayTime(a.time, lang)} · <b>{LEVEL_UI[a.to][lang]}</b> · {a.reason}</span></p>)}
             </details>
           )}
         </div>
       </div>
       {toast && <div className="toast" onAnimationEnd={() => setToast('')}>{toast}</div>}
     </main>
+  );
+}
+
+/** One train, no change: the delay as the headline (offline: the phone's estimate, labelled so). */
+function HeadDelay({ delayMin, estimate, name, level, t, lang }: { delayMin?: number; estimate: boolean; name?: string; level: Level; t: Dict; lang: Lang }) {
+  return (
+    <section className="level" style={lv(level)}>
+      <h1>{delayMin && delayMin > 0 ? mins(delayMin, lang) + (lang === 'hi' ? ' देर' : ' late') : LEVEL_UI.green[lang]}</h1>
+      <p>{name}{estimate ? ` · ${t.posEstimate}` : ''}</p>
+    </section>
   );
 }
 
