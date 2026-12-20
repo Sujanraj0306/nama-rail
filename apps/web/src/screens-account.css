@@ -105,3 +105,18 @@ a.al-item:active{background:var(--c-page)}
 .acct-lang{display:flex;gap:4px;background:var(--c-chip);border-radius:12px;padding:3px}
 .acct-lang button{min-height:36px;padding:6px 12px;border-radius:9px;background:transparent;color:var(--c-ink2);font-size:var(--fs-sm);box-shadow:none}
 .acct-lang button.on{background:var(--c-card);color:var(--c-ink);font-weight:var(--fw-semibold)}
+/* Report a bug, the crash screen and the error toast */
+.report-page,.crash-page{padding:16px 16px calc(var(--tabbar-h) + 24px)}
+.report-form{display:flex;flex-direction:column;gap:14px;margin-top:12px}
+.report-form textarea,.report-form input[type=email]{width:100%}
+.report-pick{display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+.report-shot{display:flex;align-items:center;gap:10px}
+.report-shot img{width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--c-line)}
+.report-tech summary{cursor:pointer;font-weight:600;color:var(--c-accent)}
+.report-tech pre{white-space:pre-wrap;word-break:break-word;font-size:12px;background:var(--c-inner);padding:10px;border-radius:10px;max-height:180px;overflow:auto}
+.report-done,.crash-card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;margin-top:24px}
+.crash-card h1{font-size:var(--fs-xl);margin:0}
+.err-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom));width:min(calc(100% - 24px),456px);
+  display:flex;align-items:center;gap:10px;background:var(--c-ink);color:#fff;padding:10px 12px;border-radius:14px;box-shadow:var(--shadow-sheet);z-index:40}
+.err-toast span{flex:1;font-weight:600;font-size:14px}
+.err-toast .x{background:none;color:#fff;min-height:28px;padding:2px}

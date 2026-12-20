@@ -213,6 +213,7 @@ export const api = {
   /** `google: false` (polls): the server answers from OpenStreetMap and the cache, never a new Google call */
   hotels: (code: string, night: number, opts: { google?: boolean } = {}) => req<HotelsResponse>('GET', `/hotels/${encodeURIComponent(code)}?night=${night}${opts.google === false ? '&google=0' : ''}`),
   record: (trainNo: string) => req<any>('GET', `/trains/${trainNo}/record`),
+  reportBug: (b: { what: string; steps?: string; contact?: string; image?: string; lang?: string; page: string; version: string; ua: string; error?: string }) => req<{ id: string }>('POST', '/bugs', b),
   push: (token: string, subscription: PushSubscriptionJSON) => req('POST', `/trips/${token}/push`, { subscription }),
   position: (token: string, b: { legId: string; lat: number; lon: number; device: string }) => req('POST', `/trips/${token}/position`, b),
   review: (token: string, b: { legId: string; stars: number; tags: string[] }) => req('POST', `/trips/${token}/review`, b),

@@ -20,6 +20,7 @@ import { callView, placeCall, testStation, voicePage } from '../callreminder';
 import { digits, waEnabled, waProvider, waTrialNumber } from '../flags';
 import { devLast, devMailOn } from '../devmail';
 import { existsSync } from 'node:fs';
+import { saveBug } from '../bugs';
 import { join } from 'node:path';
 
 // Without CloudFront the web app ships inside this function and API Gateway sends every non-/api path here.
@@ -190,6 +191,11 @@ export async function handler(e: APIGatewayProxyEventV2): Promise<APIGatewayProx
     }
     // Google Places is paid and capped for everyone (200 a day): each address gets a few live hotel lists, then OpenStreetMap
     const mayGoogle = async () => (await allows(ip, 'PLACES', PLACES_HOUR, H)) && (await allows(ip, 'PLACESD', PLACES_DAY, 24 * H));
+    // bug reports (Account -> Report a bug, or the crash screen): 10 per network an hour
+    if (path === '/bugs' && method === 'POST') {
+      if (!(await allows(ip, 'BUGS', 10, H))) throw new UserError('Too many reports from this network. Try again in an hour.', 429);
+      return json(200, { id: await saveBug(body) });
+    }
     if (path === '/stations' && method === 'GET') {
       const q = e.queryStringParameters?.q ?? '';
       // the bundled list always answers; RailKit's station search only within the address's share

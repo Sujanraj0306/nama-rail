@@ -19,6 +19,7 @@ import { alertsText } from './i18n-alerts';
 import { setWakePref, wakePref } from './wakeLock';
 import { tilesSaved } from './tiles';
 import './account.css';
+import { reportText } from './i18n-report';
 import './screens-account.css';
 
 /** "Delete my data" with a confirmation bottom sheet (no window.confirm): DELETE /me, then signed out on this phone. */
@@ -176,6 +177,12 @@ export function AccountPanel({ lang, onLang }: { lang: Lang; onLang?: (l: Lang) 
           <DeleteAccount lang={lang} onDone={setNote} />
           <button className="item" onClick={async () => { await signOut(); setNote(''); }}><Icon name="logout" size={18} />{t.signOut}</button>
         </div>}
+      </section>
+      {/* last, on purpose (owner): Report a bug at the bottom of Account */}
+      <section className="acct-sec" aria-labelledby="acct-help">
+        <h2 id="acct-help" className="sec-h">{reportText(lang).helpH}</h2>
+        <div className="tool-row"><Icon name="bug" size={22} /><div className="tool-txt"><b>{reportText(lang).rowTitle}</b><span>{reportText(lang).rowSub}</span></div>
+          <button className="secondary" onClick={() => navigate('/report')}>{reportText(lang).open}</button></div>
       </section>
     </section>
   );
