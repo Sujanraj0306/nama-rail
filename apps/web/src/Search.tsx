@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 import { ConfirmSheet } from './BottomSheet';
 import { StationInput } from './StationInput';
 import { opened } from './Tickets';
+import { Loader } from './Loader';
 import { shellText } from './i18n-shell';
 
 const CLASSES = ['SL', '3A', '2A'] as const;
@@ -25,6 +26,11 @@ export function Search({ t, lang, onClose }: { t: Dict; lang: Lang; onClose?: ()
   const [err, setErr] = useState('');
   const set = (p: Partial<Query>) => setQ((x) => ({ ...x, ...p }));
 
+  /** close the results and start again: empty form, nothing kept for the next visit */
+  function clear() {
+    setRes(null); setErr(''); setQ({ from: null, to: null, date: today, pax: 1, cls: 'SL' });
+    try { sessionStorage.removeItem(SAVED); } catch {}
+  }
   async function go() {
     if (!q.from || !q.to) { setErr(t.pickStation); return; }
     setBusy(true); setErr('');
@@ -71,9 +77,11 @@ export function Search({ t, lang, onClose }: { t: Dict; lang: Lang; onClose?: ()
             {CLASSES.map((c) => <button type="button" key={c} role="radio" aria-checked={q.cls === c} className={q.cls === c ? 'on' : ''} onClick={() => set({ cls: c })}><b>{c}</b><small>{t.clsNames[c]}</small></button>)}
           </div></div>
         <button className="primary wide" disabled={busy} onClick={go}>{busy ? t.searching : t.searchBtn}{!busy && <Icon name="arrow" size={17} />}</button>
+        {res && !busy && <button type="button" className="secondary wide search-clear" onClick={clear}><Icon name="x" size={16} />{lang === 'hi' ? 'खोज साफ़ करें' : 'Clear search'}</button>}
         {err && <p className="error" role="alert">{err}</p>}
       </section>
-      {res && <Results r={res} t={t} lang={lang} onChanges={() => withChanges(res)} />}
+      {busy && <Loader label={t.searching} />}
+      {res && !busy && <Results r={res} t={t} lang={lang} onChanges={() => withChanges(res)} />}
     </>
   );
 }

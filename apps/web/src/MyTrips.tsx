@@ -10,6 +10,7 @@ import { startDemo } from './Home';
 import { Icon } from './Icon';
 import { ConfirmSheet } from './BottomSheet';
 import { linkTo, navigate } from './nav';
+import { Loader } from './Loader';
 import { WX_ICON, wxText } from './weather';
 
 interface Item extends TripItem { view?: TripView; fetchedAt?: number; err?: string; device: boolean }
@@ -78,7 +79,7 @@ export function MyTrips({ t, lang, page, home }: { t: Dict; lang: Lang; page?: b
   const head = home
     ? <div className="mt-head"><h2>{shellText(lang).trips}</h2><a className="link small" {...linkTo('/trips')}>{h.viewAll}<Icon name="chevron" size={15} /></a></div>
     : <h2>{t.myTrips}</h2>;
-  if (!items) return page ? <section className="mytrips"><div className="skeleton short" /></section> : null;
+  if (!items) return page ? <section className="mytrips"><Loader label={lang === 'hi' ? 'लोड हो रहा है…' : 'Loading…'} /></section> : null;
   // Home: the demo is the "Try a demo trip" link at the bottom of Home
   if (!items.length) return page || home ? <section className="mytrips">{head}<div className="card slim empty-trips"><p className="muted">{home ? h.noTripsHome : t.noTrips}</p>
     {page && <DemoButton t={t} lang={lang} />}</div></section> : null;

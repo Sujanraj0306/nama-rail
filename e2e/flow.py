@@ -207,6 +207,17 @@ with sync_playwright() as pw:
         p.locator('.status .tracking.on').wait_for()
         no_sideways('tracked trip'); shot('10-tracked-trip')
     step('Track this trip creates a trip with a countdown', track_route)
+    def clear_search():
+        p.goto(BASE); pick_station('from', 'NDLS', 'NDLS'); pick_station('to', 'LKO', 'LKO')
+        p.get_by_role('button', name='Search trains', exact=True).click()
+        p.locator('.results').wait_for(timeout=30000)
+        p.get_by_role('button', name='Clear search').click()
+        p.locator('.results').wait_for(state='detached', timeout=5000)
+        # the station fields empty on the render after the results close
+        p.wait_for_function("() => !document.querySelector('input[name=from]').value && !document.querySelector('input[name=to]').value", timeout=5000)
+        p.reload(); p.locator('input[name=pnr]').wait_for()
+        if p.locator('.results').count(): raise Exception('cleared results came back after a reload')
+    step('Clear search closes the results and empties the form', clear_search)
     def add_by_number():
         p.goto(BASE); (p.locator('input[name=trainNo]').count() or p.get_by_role('button', name='Train number', exact=True).click())
         p.fill('input[name=trainNo]', '19165'); p.fill('input[name=trainDate]', TOMORROW)

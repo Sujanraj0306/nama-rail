@@ -6,6 +6,7 @@ import { Icon } from './Icon';
 import { navigate } from './nav';
 import { RetiringCard, StayTab } from './StayTab';
 import { mergeHotels, seatTone, stayPending } from './stay';
+import { Loader } from './Loader';
 import { tripScreenText } from './i18n-tripscreen';
 
 const POLL_MS = 5000, POLL_MAX = 36; // ask about the hotels and rooms for up to 3 minutes
@@ -53,7 +54,7 @@ export function RecoveryContent({ token, t, lang, index, initialTab = 'on', embe
   // a plain function, not a component: the 1 s clock re-render must not remount the tabs (the stay list keeps its state)
   const wrap = (children: ReactNode) => (embedded ? <div className="recovery embedded">{children}</div> : <main className="recovery">{children}</main>);
   if (err) return wrap(<>{back}<p className="error">{err}</p></>);
-  if (!r) return wrap(<><div className="skeleton" /></>);
+  if (!r) return wrap(<Loader label={lang === 'hi' ? 'लोड हो रहा है…' : 'Loading…'} />);
   if (r.none) return wrap(<>{back}<p className="card slim">{t.allOnTrack}</p></>);
   const x = tripScreenText(lang);
   const tripNow = (r.now ?? Date.now()) + (Date.now() - r.fetchedAt) * (r.speed ?? 1);

@@ -7,6 +7,7 @@ import type { Lang } from './i18n';
 import { Icon } from './Icon';
 import { session, useSession } from './session';
 import { BottomSheet } from './BottomSheet';
+import { Loader } from './Loader';
 import './account.css';
 
 /** Opens the "Save Nama Rail on WhatsApp" pop-up (after the first sign-in, and from the menu). */
@@ -82,7 +83,7 @@ export function Onboarding({ lang }: { lang: Lang }) {
         <span className="wa-badge big"><Icon name="message" size={26} /></span>
         <h2 id="ob-title">{t.obTitle}</h2>
         <p id="ob-line" className="muted">{t.obLine}</p>
-        {num === null && <div className="skeleton thin" />}
+        {num === null && <Loader inline label={lang === 'hi' ? 'लोड हो रहा है…' : 'Loading…'} />}
         {num === '' && <p className="small muted">{t.noWa}</p>}
         {num && (
           <div className="ob-actions">

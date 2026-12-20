@@ -1,0 +1,30 @@
+/* Splash (index.html, before the app loads) and the in-app loader: the owner's design */
+.nama-splash{position:fixed;inset:0;z-index:9999;pointer-events:none;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  background:radial-gradient(120% 55% at 50% 0%,#E2ECF1 0%,#F2F6F8 75%);font-family:Inter,-apple-system,sans-serif;transition:opacity .35s ease}
+.nama-splash.out{opacity:0}
+.nama-emblem{width:72px;height:72px;border-radius:20px;background:#fff;border:1px solid #E1E8ED;box-shadow:0 14px 32px -8px rgba(20,35,46,.1);display:flex;align-items:center;justify-content:center;
+  opacity:0;transform:scale(.86) translateY(8px);animation:nrIn .55s cubic-bezier(.16,1,.3,1) .35s forwards}
+.nr-body{stroke-dasharray:120;stroke-dashoffset:120;animation:nrDraw .6s ease .52s forwards}
+.nr-glass{stroke-dasharray:64;stroke-dashoffset:64;animation:nrDraw .45s ease .72s forwards}
+.nr-leg{stroke-dasharray:24;stroke-dashoffset:24;animation:nrDraw .35s ease .86s forwards}
+.nr-light{opacity:0;animation:nrFade .35s ease .92s forwards}
+.nama-wordmark{margin:20px 0 0;font-size:28px;font-weight:800;letter-spacing:-.025em;color:#346282;opacity:0;animation:nrUp .55s cubic-bezier(.16,1,.3,1) .95s forwards}
+.nama-wordmark span{color:#14232E}
+.nama-sub{margin:6px 0 0;font-size:13px;color:#5B6B77;opacity:0;animation:nrUp .5s cubic-bezier(.16,1,.3,1) 1.12s forwards}
+.nama-track{width:200px;height:2.5px;margin-top:48px;background:rgba(52,98,130,.14);border-radius:99px;overflow:hidden}
+.nama-fill{height:100%;background:#32746A;transform-origin:left;transform:scaleX(0);animation:nrSweep 1.05s cubic-bezier(.22,1,.36,1) 1.3s forwards}
+/* a quick splash (later opens in the same session): no slow intro */
+.nama-splash.quick *{animation-delay:0s!important;animation-duration:.2s!important}
+.nama-inline-loader{display:flex;justify-content:center;align-items:center;padding:48px 0}
+.nama-inline-loader.inline{padding:14px 0}
+.nama-pulse-track{width:168px;height:1.5px;background:rgba(52,98,130,.16);border-radius:99px;overflow:hidden;position:relative}
+.nama-pulse-beam{width:68px;height:100%;background:linear-gradient(90deg,transparent,#32746A 65%,#5FB3A5);animation:nrBeam 1.25s cubic-bezier(.4,0,.2,1) infinite}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@keyframes nrIn{to{opacity:1;transform:scale(1) translateY(0)}}
+@keyframes nrDraw{to{stroke-dashoffset:0}}
+@keyframes nrFade{to{opacity:1}}
+@keyframes nrUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+@keyframes nrSweep{to{transform:scaleX(1)}}
+@keyframes nrBeam{from{transform:translateX(-72px)}to{transform:translateX(176px)}}
+@media (prefers-reduced-motion:reduce){.nama-splash *,.nama-pulse-beam{animation-duration:.01s!important;animation-delay:0s!important;animation-iteration-count:1!important}}
+.search-clear{margin-top:10px}

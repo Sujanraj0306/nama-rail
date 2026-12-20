@@ -33,6 +33,7 @@ import { StationTimeline } from './TripMap';
 import { AddMore, TripTickets } from './TripTickets';
 import { TripMore } from './TripMore';
 import { RecoveryContent } from './Recovery';
+import { Loader } from './Loader';
 import './screens-trip.css';
 
 const M = 60_000;
@@ -107,7 +108,7 @@ export function Live({ token, t, lang, family }: { token: string; t: Dict; lang:
     <main><p className="error">{/not found/i.test(err) ? t.notFound : err}</p>
       <button className="secondary" onClick={() => { if (/not found/i.test(err)) forgetTrip(token); navigate('/'); }}><Icon name="back" size={16} />{lang === 'hi' ? 'होम' : 'Home'}</button></main>
   );
-  if (!view || !tr) return <main><div className="skeleton" /></main>;
+  if (!view || !tr) return <main><Loader label={lang === 'hi' ? 'लोड हो रहा है…' : 'Loading…'} /></main>;
 
   // offline: the engine re-run on the phone (useTracking); online: the server's view with the clock moving
   const conns: ConnectionResult[] = tr.conns;
