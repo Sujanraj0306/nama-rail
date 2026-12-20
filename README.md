@@ -72,5 +72,9 @@ it from `GET /api/config` at start.
 
 OpenStreetMap contributors, OpenFreeMap, MapLibre, datameet/railways (CC0), Workbox, web-push. AI tools used: Claude (product design, code, tests).
 
+## Contributing
+
+Create a focused branch for each change, run the relevant tests, and open a pull request with a short description of the change and its validation results.
+
 Old timetable: `backend/data/timetable2016.json` is built by `scripts/build-timetable.mjs` from the datameet/railways
 schedules (CC0, 2016). It is only used to suggest change stations and as a last-resort schedule, labelled "Old timetable (2016), check times".
