@@ -104,6 +104,11 @@ jobs:
           [ -n "${{ vars.RAILKIT_MONTHLY_LIMIT }}" ] && P+=("RailkitMonthlyLimit=${{ vars.RAILKIT_MONTHLY_LIMIT }}")
           # CloudWatch alarm emails (the address must confirm the AWS email once); unset: alarms only on the dashboard
           [ -n "${{ vars.ALERT_EMAIL }}" ] && P+=("AlertEmail=${{ vars.ALERT_EMAIL }}")
+          # custom domain (e.g. namarail.app): both variables set -> API Gateway domain names + mappings; USE_CUSTOM_DOMAIN_URL=true
+          # once DNS resolves, so alert and calendar links use it
+          [ -n "${{ vars.CUSTOM_DOMAIN }}" ] && P+=("CustomDomain=${{ vars.CUSTOM_DOMAIN }}")
+          [ -n "${{ vars.CERTIFICATE_ARN }}" ] && P+=("CertificateArn=${{ vars.CERTIFICATE_ARN }}")
+          [ -n "${{ vars.USE_CUSTOM_DOMAIN_URL }}" ] && P+=("UseCustomDomainUrl=${{ vars.USE_CUSTOM_DOMAIN_URL }}")
           P+=("UseCdn=${{ vars.USE_CDN || 'false' }}")  # set USE_CDN=true once AWS verifies the account for CloudFront
           sam deploy --template-file template.yaml --stack-name $STACK --resolve-s3 --capabilities CAPABILITY_IAM --region $AWS_REGION \
             --no-fail-on-empty-changeset --no-confirm-changeset --parameter-overrides "${P[@]}"

@@ -57,8 +57,16 @@ Parameters:
   # Optional address for alarm emails (SNS; AWS sends a confirmation email that must be clicked first).
   # Empty: the alarm topic has no subscribers and alarms only show on the dashboard and in the CloudWatch console.
   AlertEmail: { Type: String, Default: '' }
+  # Optional custom domain (e.g. namarail.app; DNS outside Route 53): both the apex and www are mapped to the HTTP API
+  # with a regional ACM certificate in this region. The execute-api address keeps working.
+  CustomDomain: { Type: String, Default: '' }
+  CertificateArn: { Type: String, Default: '' }
+  # 'true' once the domain resolves: links in alerts, calendar files and WhatsApp use https://<CustomDomain>
+  UseCustomDomainUrl: { Type: String, Default: 'false', AllowedValues: ['true', 'false'] }
 
 Conditions:
+  HasDomain: !And [!Not [!Equals [!Ref CustomDomain, '']], !Not [!Equals [!Ref CertificateArn, '']]]
+  UseDomainUrl: !And [!Condition HasDomain, !Equals [!Ref UseCustomDomainUrl, 'true']]
   HasCdn: !Equals [!Ref UseCdn, 'true']
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
   HasGoogleMaps: !Not [!Equals [!Ref GoogleMapsKey, '']]
@@ -106,6 +114,30 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration: { AllowOrigins: ['*'], AllowMethods: ['*'], AllowHeaders: ['*'] }
+
+  # Custom domain (regional, TLS 1.2): <CustomDomain> and www.<CustomDomain> -> the HTTP API's $default stage
+  DomainApex:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: HasDomain
+    Properties:
+      DomainName: !Ref CustomDomain
+      DomainNameConfigurations: [{ CertificateArn: !Ref CertificateArn, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2 }]
+  DomainWww:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: HasDomain
+    Properties:
+      DomainName: !Sub 'www.${CustomDomain}'
+      DomainNameConfigurations: [{ CertificateArn: !Ref CertificateArn, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2 }]
+  DomainApexMap:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: HasDomain
+    DependsOn: ApiApiGatewayDefaultStage
+    Properties: { ApiId: !Ref Api, DomainName: !Ref DomainApex, Stage: $default }
+  DomainWwwMap:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: HasDomain
+    DependsOn: ApiApiGatewayDefaultStage
+    Properties: { ApiId: !Ref Api, DomainName: !Ref DomainWww, Stage: $default }
 
   ApiFn:
     Type: AWS::Serverless::Function
@@ -170,7 +202,7 @@ Resources:
       # APP_URL only here: on ApiFn it would make a cycle (Api -> ApiFn -> Cdn -> Api). Tick stores it for the API.
       Environment:
         Variables:
-          APP_URL: !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com']
+          APP_URL: !If [UseDomainUrl, !Sub 'https://${CustomDomain}', !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com']]
           # no ANTHROPIC_API_KEY and no Bedrock: the tick never calls the model (it only reads tickets and writes plan B)
           RAPIDAPI_KEY: !Ref RapidApiKey
           VAPID_PRIVATE: !Ref VapidPrivate
@@ -551,8 +583,11 @@ Resources:
         }
 
 Outputs:
-  AppUrl: { Value: !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'] }
+  AppUrl: { Value: !If [UseDomainUrl, !Sub 'https://${CustomDomain}', !If [HasCdn, !Sub 'https://${Cdn.DomainName}', !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com']] }
   ApiUrl: { Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com' }
+  # DNS targets for the custom domain (CNAME for www, ANAME/ALIAS for the apex at the DNS provider)
+  DomainApexTarget: { Condition: HasDomain, Value: !GetAtt DomainApex.RegionalDomainName }
+  DomainWwwTarget: { Condition: HasDomain, Value: !GetAtt DomainWww.RegionalDomainName }
   WebBucketName: { Condition: HasCdn, Value: !Ref WebBucket }
   DistributionId: { Condition: HasCdn, Value: !Ref Cdn }
   UserPoolId: { Value: !Ref UserPool }
