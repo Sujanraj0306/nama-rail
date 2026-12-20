@@ -57,7 +57,8 @@ BASE=<app url> node scripts/coverage-check.mjs   # live check, about 150 RailKit
 Rule: after any change run tsc (engine, backend, web), vitest, sim, and e2e before pushing. Pushing main deploys.
 
 ## Status (19 Dec 2026, 01:00 IST)
-- Live: https://lu58qruhgf.execute-api.ap-southeast-2.amazonaws.com on Agilaa's AWS account 829075844143, Sydney only
+- Live: https://namarail.app (and www; custom domain at name.com, ACM cert in ap-southeast-2, API Gateway regional domains;
+  the old https://lu58qruhgf.execute-api.ap-southeast-2.amazonaws.com still works) on Agilaa's AWS account 829075844143, Sydney only
   (the Free-plan project allows only ap-southeast-2). CloudFront refused until AWS verifies that account. Budget alert $25.
 - Accounts 379454270135 (Sujanraj) and Sujitha's are on hold/closed by AWS fraud review; documents re-uploaded, case
   179760698700265 open. Do not deploy there.
