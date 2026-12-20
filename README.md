@@ -63,3 +63,7 @@ python3 e2e/flow.py   # 11-step UI test (Playwright for Python)
 ## Credits
 
 OpenStreetMap contributors, OpenFreeMap, MapLibre, datameet/railways (CC0), Workbox, web-push. AI tools used: Claude (product design, code, tests).
+
+## Contributors
+
+- Sujitha
